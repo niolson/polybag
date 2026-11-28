@@ -986,12 +986,6 @@ parameters:
 			path: app/Models/CarrierService.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Builder\<Illuminate\\Database\\Eloquent\\Model\>\:\:printable\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Models/LabelBatch.php
-
-		-
 			message: '#^Call to function in_array\(\) with string and array\{App\\Enums\\LabelBatchStatus\:\:Completed, App\\Enums\\LabelBatchStatus\:\:CompletedWithErrors, App\\Enums\\LabelBatchStatus\:\:Failed\} will always evaluate to false\.$#'
 			identifier: function.impossibleType
 			count: 1
