@@ -500,23 +500,23 @@ when dependencies change.
 
 - php - 8.4
 - filament/filament (FILAMENT) - v5.11.4
-- laravel/framework (LARAVEL) - v13.43.0
-- laravel/prompts (PROMPTS) - v0.3.27
-- laravel/scout (SCOUT) - v11.10.0
-- laravel/socialite (SOCIALITE) - v5.32.0
+- laravel/framework (LARAVEL) - v13.44.1
+- laravel/prompts (PROMPTS) - v0.3.28
+- laravel/scout (SCOUT) - v11.11.0
+- laravel/socialite (SOCIALITE) - v5.33.0
 - livewire/livewire (LIVEWIRE) - v4.4.8
-- larastan/larastan (LARASTAN) - v3.10.0
+- larastan/larastan (LARASTAN) - v3.15.0
 - laravel/boost (BOOST) - v2.10.4
 - laravel/mcp (MCP) - v1.2.1
 - laravel/pail (PAIL) - v1.3.0
-- laravel/pint (PINT) - v1.32.1
-- laravel/sail (SAIL) - v1.70.0
+- laravel/pint (PINT) - v1.32.3
+- laravel/sail (SAIL) - v1.71.0
 - pestphp/pest (PEST) - v4.7.5
 - phpunit/phpunit (PHPUNIT) - v12.5.30
 - rector/rector (RECTOR) - v2.8.5
 - saloonphp/laravel-plugin (SALOON_LARAVEL) - v5.0.1
 - saloonphp/saloon (SALOON) - v4.5.2
-- guzzlehttp/guzzle (GUZZLE) - v8.5.2
+- guzzlehttp/guzzle (GUZZLE) - v8.6.0
 - tailwindcss (TAILWINDCSS) - v4.3.5
 
 ## Conventions
