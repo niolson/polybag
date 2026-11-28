@@ -178,7 +178,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
     private const IMPORTED_FULFILLMENT_ORDER_FRAGMENT = <<<'GRAPHQL'
         fragment ImportedFulfillmentOrder on FulfillmentOrder {
           id status fulfillBy
-          deliveryMethod { presentedName maxDeliveryDateTime }
+          deliveryMethod { methodType presentedName maxDeliveryDateTime }
           order {
             id name email
             shippingAddress { provinceCode zip }
@@ -242,6 +242,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
     private const FULFILLMENT_ORDER_IDENTITY_FRAGMENT = <<<'GRAPHQL'
         fragment FulfillmentOrderIdentity on FulfillmentOrder {
           id status
+          deliveryMethod { methodType }
           order { id }
           assignedLocation { location { id } }
           lineItems(first: 40) {
@@ -353,6 +354,14 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
 
     /** Statuses the import imports. */
     private const IMPORTED_STATUSES = ['OPEN', 'IN_PROGRESS'];
+
+    /**
+     * Delivery methods with nothing to ship. Shopify gives the items that
+     * need no shipping a fulfillment order of their own, `NONE`, apart from
+     * a `SHIPPING` one holding the rest (probed 2026-11-28); `RETAIL` is an
+     * in-store sale.
+     */
+    private const UNSHIPPED_METHOD_TYPES = ['NONE', 'RETAIL'];
 
     /** How often a scheduled import reads every open fulfillment order, not only what changed. */
     public const FULL_READ_HOURS = 24;
@@ -1098,7 +1107,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
      */
     private function importedRow(array $fulfillmentOrder): ?array
     {
-        if (! in_array($fulfillmentOrder['status'] ?? '', self::IMPORTED_STATUSES, true)) {
+        if (! $this->isImported($fulfillmentOrder)) {
             return null;
         }
 
@@ -1122,13 +1131,13 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
 
     /**
      * The identity of a fulfillment order the import imports, or null when it
-     * imports none: the same statuses {@see importedRow()} imports.
+     * imports none: the same ones {@see importedRow()} imports.
      *
      * @param  array<string, mixed>  $fulfillmentOrder
      */
     private function importedIdentity(array $fulfillmentOrder): ?ShopifyFulfillmentOrderIdentity
     {
-        if (! in_array($fulfillmentOrder['status'] ?? '', self::IMPORTED_STATUSES, true)) {
+        if (! $this->isImported($fulfillmentOrder)) {
             return null;
         }
 
@@ -1141,6 +1150,18 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
         );
 
         return $this->identityFor($fulfillmentOrder);
+    }
+
+    /**
+     * Whether the import imports a fulfillment order: an open one with
+     * something to ship.
+     *
+     * @param  array<string, mixed>  $fulfillmentOrder
+     */
+    private function isImported(array $fulfillmentOrder): bool
+    {
+        return in_array($fulfillmentOrder['status'] ?? '', self::IMPORTED_STATUSES, true)
+            && ! in_array(data_get($fulfillmentOrder, 'deliveryMethod.methodType'), self::UNSHIPPED_METHOD_TYPES, true);
     }
 
     /**
@@ -1300,6 +1321,8 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
                 'shopify_order_id' => $identity->orderId,
                 'shopify_fulfillment_order_id' => $fulfillmentOrder['id'],
                 'shopify_location_id' => $identity->locationId,
+                // How the buyer chose to receive it: SHIPPING, PICK_UP, LOCAL or PICKUP_POINT.
+                'shopify_delivery_method' => data_get($fulfillmentOrder, 'deliveryMethod.methodType'),
                 // Recorded so a replacement fulfillment order can be told from
                 // a sibling later, when this one is closed and unreadable.
                 ShopifyGoodsFingerprint::METADATA_KEY => $identity->goodsFingerprint,

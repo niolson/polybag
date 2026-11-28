@@ -36,6 +36,7 @@ function shopifyFulfillmentOrderNode(array $overrides = []): array
     return array_merge([
         'id' => 'gid://shopify/FulfillmentOrder/7001',
         'status' => 'OPEN',
+        'deliveryMethod' => ['methodType' => 'SHIPPING'],
         'order' => [
             'id' => 'gid://shopify/Order/1001',
             'name' => '#1001',
@@ -395,6 +396,28 @@ it('filters fulfillment orders to OPEN and IN_PROGRESS only', function (): void 
         'gid://shopify/FulfillmentOrder/5001',
         'gid://shopify/FulfillmentOrder/5003',
     ]);
+});
+
+it('skips fulfillment orders with nothing to ship', function (): void {
+    // Shopify splits a mixed order: the items needing no shipping get a `NONE`
+    // fulfillment order of their own, still presented as the checkout's "Standard".
+    $digital = ['methodType' => 'NONE', 'presentedName' => 'Standard'];
+
+    Saloon::fake([
+        GraphQL::class => answeringShopifyScopes(mockShopifyFulfillmentOrders([
+            shopifyFulfillmentOrderNode(['id' => 'gid://shopify/FulfillmentOrder/6001']),
+            shopifyFulfillmentOrderNode(['id' => 'gid://shopify/FulfillmentOrder/6002', 'deliveryMethod' => $digital]),
+            shopifyFulfillmentOrderNode(['id' => 'gid://shopify/FulfillmentOrder/6003', 'deliveryMethod' => ['methodType' => 'RETAIL']]),
+            shopifyFulfillmentOrderNode(['id' => 'gid://shopify/FulfillmentOrder/6004', 'deliveryMethod' => ['methodType' => 'PICK_UP']]),
+        ])),
+    ]);
+
+    $shipments = (new ShopifySource(shopifyConfig()))->fetchShipments();
+
+    expect($shipments->pluck('source_record_id')->all())->toBe([
+        'gid://shopify/FulfillmentOrder/6001',
+        'gid://shopify/FulfillmentOrder/6004',
+    ])->and($shipments->pluck('metadata.shopify_delivery_method')->all())->toBe(['SHIPPING', 'PICK_UP']);
 });
 
 it('sends fulfillment mutation with correct carrier mapping', function (): void {
