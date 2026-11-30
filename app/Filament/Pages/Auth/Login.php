@@ -49,6 +49,7 @@ class Login extends BaseLogin
         $this->userUndertakingMultiFactorAuthentication = encrypt([
             'identifier' => $user->getAuthIdentifier(),
             'userKey' => Filament::getUserScopedAuthIdentifier($user),
+            'passwordKey' => $this->getUserUndertakingMultiFactorAuthenticationPasswordKey($user),
         ]);
 
         $this->prepareSsoChallenge($user);

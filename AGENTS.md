@@ -499,12 +499,12 @@ The package versions below reflect the lockfiles. Check `composer.lock` and
 when dependencies change.
 
 - php - 8.4
-- filament/filament (FILAMENT) - v5.11.4
+- filament/filament (FILAMENT) - v5.12.3
 - laravel/framework (LARAVEL) - v13.44.1
 - laravel/prompts (PROMPTS) - v0.3.28
 - laravel/scout (SCOUT) - v11.11.0
 - laravel/socialite (SOCIALITE) - v5.33.0
-- livewire/livewire (LIVEWIRE) - v4.4.8
+- livewire/livewire (LIVEWIRE) - v4.4.10
 - larastan/larastan (LARASTAN) - v3.15.0
 - laravel/boost (BOOST) - v2.10.4
 - laravel/mcp (MCP) - v1.2.1
