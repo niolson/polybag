@@ -89,10 +89,10 @@ class ViewShipment extends ViewRecord
                 ->color('gray')
                 ->visible(fn (): bool => $this->shipment()->status === ShipmentStatus::Open)
                 ->authorize(fn (): bool => auth()->user()->can('printPackSlip', $this->shipment()))
-                ->requiresConfirmation(fn (): bool => $this->shipment()->activePickBatch()?->pickBatchShipments()
-                    ->where('shipment_id', $this->shipment()->id)
-                    ->whereNotNull('tote_code')
-                    ->exists() ?? false)
+                // A custom heading or description opens a modal on its own, so the
+                // modal itself must be gated, not only the confirmation.
+                ->modal(fn (): bool => $this->slipWouldLoseToteCode())
+                ->requiresConfirmation(fn (): bool => $this->slipWouldLoseToteCode())
                 ->modalHeading('Print without the tote code?')
                 ->modalDescription(fn (): string => 'This Shipment is in pick batch #'.$this->shipment()->activePickBatch()?->id
                     .'. A slip printed here has no tote code; print the batch\'s pack slips for one that does.')
@@ -126,6 +126,18 @@ class ViewShipment extends ViewRecord
                 ->openUrlInNewTab(),
             Actions\EditAction::make(),
         ];
+    }
+
+    /**
+     * Whether this Shipment holds a tote in an active pick batch, so a slip printed
+     * here would lack the tote code the batch's own slips carry.
+     */
+    private function slipWouldLoseToteCode(): bool
+    {
+        return $this->shipment()->activePickBatch()?->pickBatchShipments()
+            ->where('shipment_id', $this->shipment()->id)
+            ->whereNotNull('tote_code')
+            ->exists() ?? false;
     }
 
     private function shipment(): Shipment

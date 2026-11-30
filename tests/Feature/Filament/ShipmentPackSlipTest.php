@@ -77,12 +77,16 @@ it('warns that a batched Shipment\'s slip prints without its tote code, and link
         ->assertDispatched('print-pack-slips');
 });
 
-it('does not ask for confirmation when the Shipment is in no active batch', function (): void {
+it('prints without a modal when the Shipment is in no active batch', function (): void {
+    fakePdfRenderer();
     $shipment = Shipment::factory()->create();
 
     Livewire::test(ViewShipment::class, ['record' => $shipment->id])
         ->assertDontSee('Pick Batch')
-        ->assertActionExists('printPackSlip', fn (Action $action): bool => ! $action->isConfirmationRequired());
+        ->assertActionExists('printPackSlip', fn (Action $action): bool => ! $action->isConfirmationRequired()
+            && ! $action->shouldOpenModal())
+        ->mountAction('printPackSlip')
+        ->assertDispatched('print-pack-slips');
 });
 
 it('hides printing for a shipped Shipment', function (): void {
