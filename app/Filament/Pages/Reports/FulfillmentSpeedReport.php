@@ -36,8 +36,9 @@ use UnitEnum;
  *
  * An order counts on the local day its first Label was bought. Its time to
  * ship runs from when PolyBag received it, `shipments.created_at`: the import
- * for an imported order, not when the customer placed it, which no source
- * reports consistently. The Orders filter keeps imported orders apart from
+ * for an imported order, not `ordered_at`, when the customer placed it: that
+ * includes time before PolyBag had the order, and a Database source need not
+ * supply it. The Orders filter keeps imported orders apart from
  * those created in PolyBag, by default showing only imported ones, since a
  * Manual Ship order is made at the bench and ships minutes later. On time
  * means the first package's ship date, the day its Label is dated to leave,

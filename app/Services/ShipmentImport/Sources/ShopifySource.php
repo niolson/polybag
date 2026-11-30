@@ -180,7 +180,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
           id status fulfillBy
           deliveryMethod { methodType presentedName maxDeliveryDateTime }
           order {
-            id name email
+            id name email processedAt
             shippingAddress { provinceCode zip }
             originalTotalDutiesSet { shopMoney { amount } }
             localizedFields(first: 10) { nodes { key value } }
@@ -1303,6 +1303,8 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
             'deliver_by' => Location::localDateFromTimestamp(data_get($fulfillmentOrder, 'deliveryMethod.maxDeliveryDateTime')),
             // Unset unless a merchant or an app set it on the fulfillment order.
             'ship_by' => Location::localDateFromTimestamp($fulfillmentOrder['fulfillBy'] ?? null),
+            // The date Shopify shows on the order: when it was placed, or the original date of an imported one.
+            'ordered_at' => $order['processedAt'] ?? null,
             'source_location' => [
                 'external_id' => $shopifyLocation['id'] ?? '',
                 'external_code' => null,
