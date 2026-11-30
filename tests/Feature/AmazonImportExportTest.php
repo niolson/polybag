@@ -534,6 +534,17 @@ it('records the deliver-by date and ship-by window from the Amazon fulfillment b
         ->and($shipment->metadata['amazon_deliver_by_window']['latestDateTime'])->toBe('2026-08-16T03:59:59Z');
 });
 
+it('records the order\'s createdTime as when it was placed', function (): void {
+    tap(Channel::factory()->create(['name' => 'Amazon']), fn ($c) => ChannelAlias::create(['reference' => 'Amazon', 'channel_id' => $c->id]));
+
+    Saloon::fake([SearchOrders::class => amazonOrdersResponse([v2026AmazonOrder(null)])]);
+
+    ShipmentImportService::forSource(amazonSourceForTest(), $this->dataSource)->import();
+
+    expect(Shipment::where('shipment_reference', '111-2222222-3333333')->firstOrFail()->ordered_at->toIso8601ZuluString())
+        ->toBe('2026-08-11T15:00:00Z');
+});
+
 it('leaves deliver_by null when Amazon returns no deliver-by window', function (): void {
     tap(Channel::factory()->create(['name' => 'Amazon']), fn ($c) => ChannelAlias::create(['reference' => 'Amazon', 'channel_id' => $c->id]));
 

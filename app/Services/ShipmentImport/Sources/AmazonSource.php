@@ -887,6 +887,7 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
             '_shipping_method_fallback' => $defaultShippingMethod,
             'deliver_by' => Location::localDateFromTimestamp($fulfillment['deliverByWindow']['latestDateTime'] ?? null),
             'ship_by' => Location::localDateFromTimestamp($fulfillment['shipByWindow']['latestDateTime'] ?? null),
+            'ordered_at' => $order['createdTime'] ?? null,
             '_preserve_existing_fields' => $preserveExistingFields,
             'metadata' => [
                 'amazon_order_id' => $order['orderId'] ?? null,

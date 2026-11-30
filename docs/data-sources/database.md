@@ -544,6 +544,7 @@ out of the box:
 | `source_record_id` | shipment | The key used for dedupe and bound as `:shipment_reference`. Defaults to `shipment_reference`. Map it separately when the ERP's stable internal ID differs from the human-facing order number. |
 | `phone_extension` | shipment | Otherwise parsed out of `phone` |
 | `deliver_by` | shipment | The date the order must arrive by |
+| `ordered_at` | shipment | When the customer placed the order. Printed on the pack slip, which otherwise shows the date PolyBag imported the order. A value without a UTC offset is read in the default location's timezone. |
 | `ship_by` | shipment | The date the order must leave by. Shown on the Shipments list, which can filter to orders due to ship today or overdue. |
 | `currency` | shipment | The ISO 4217 code the order was paid in (`CAD`, `EUR`), any case. The shipment's `value` and every item's `value` are in it. Unmapped, NULL or blank means `USD`; any value that is not three letters rejects the row. PolyBag converts at the ECB reference rate only where a rule is stated in another currency, such as the $2,500 export filing threshold. |
 | `metadata` | shipment | JSON-encoded as stored |

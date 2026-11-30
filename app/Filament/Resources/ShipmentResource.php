@@ -770,6 +770,10 @@ class ShipmentResource extends Resource
                             ->label('Deliver By')
                             ->date()
                             ->placeholder('—'),
+                        TextEntry::make('ordered_at')
+                            ->label('Ordered')
+                            ->dateTime('M j, Y g:i A', timezone: Location::timezone())
+                            ->placeholder('—'),
                         TextEntry::make('created_at')
                             ->dateTime('M j, Y g:i A', timezone: Location::timezone()),
                         TextEntry::make('updated_at')

@@ -8,11 +8,15 @@ use App\Enums\ShipmentStatus;
 use App\Enums\TaxRegistrationRegime;
 use App\Models\Client;
 use App\Models\DataSource;
+use App\Models\Location;
 use App\Models\Shipment;
 use App\Services\AddressReferenceService;
 use App\Services\PhoneParserService;
 use App\Support\ExportItn;
 use BackedEnum;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+use Throwable;
 
 class ShipmentRowPreparer
 {
@@ -29,7 +33,8 @@ class ShipmentRowPreparer
         $customs = $this->prepareCustomsFields($data);
         $currency = self::currencyFrom($data);
         $validationErrors = [...$validationErrors, ...($data['_row_errors'] ?? []), ...$currency['errors'], ...$customs['errors']];
-        $validationWarnings = [...$validationWarnings, ...$customs['warnings']];
+        $orderedAt = self::orderedAtFrom($data);
+        $validationWarnings = [...$validationWarnings, ...$customs['warnings'], ...$orderedAt['warnings']];
 
         if ($validationErrors !== []) {
             return new PreparedShipmentRow(errors: $validationErrors, warnings: $validationWarnings);
@@ -117,6 +122,7 @@ class ShipmentRowPreparer
                 'channel_id' => $channelId,
                 'deliver_by' => $data['deliver_by'] ?? null,
                 'ship_by' => $data['ship_by'] ?? null,
+                'ordered_at' => $orderedAt['ordered_at'],
                 ...$customs['attributes'],
                 'metadata' => isset($data['metadata']) ? json_encode($data['metadata']) : null,
                 'status' => $status->value,
@@ -125,6 +131,45 @@ class ShipmentRowPreparer
             ],
             warnings: $validationWarnings,
         );
+    }
+
+    /**
+     * When the customer placed the order, stored in UTC. A timestamp with an
+     * offset (Shopify, Amazon) keeps its moment; one without (a Database
+     * source's DATETIME column) is read as the default location's local time.
+     * One that cannot be read is left out with a warning, not a rejected row:
+     * the date is informational, so the order still ships.
+     *
+     * Only a value that starts with a digit is parsed, so a word such as `now`
+     * cannot move on every import, and only one from 2000 to a day ahead is
+     * kept: a legacy zero date or an out-of-range year would make MySQL refuse
+     * the whole batch. The warning leaves the value out, as a value that
+     * mentioned an email would clear the recipient's address below.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{ordered_at: ?string, warnings: list<string>}
+     */
+    private static function orderedAtFrom(array $data): array
+    {
+        $input = $data['ordered_at'] ?? null;
+
+        if (! $input instanceof DateTimeInterface && ! filled($input)) {
+            return ['ordered_at' => null, 'warnings' => []];
+        }
+
+        try {
+            $orderedAt = $input instanceof DateTimeInterface
+                ? CarbonImmutable::instance($input)
+                : (preg_match('/^\d/', trim((string) $input)) === 1 ? CarbonImmutable::parse(trim((string) $input), Location::timezone()) : null);
+        } catch (Throwable) {
+            $orderedAt = null;
+        }
+
+        if ($orderedAt === null || $orderedAt->year < 2000 || $orderedAt->isAfter(now()->addDay())) {
+            return ['ordered_at' => null, 'warnings' => ['Order date could not be read and was left blank']];
+        }
+
+        return ['ordered_at' => $orderedAt->utc()->toDateTimeString(), 'warnings' => []];
     }
 
     /**

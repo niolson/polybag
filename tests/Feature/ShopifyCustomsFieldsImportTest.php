@@ -518,6 +518,18 @@ describe('typed barcodes', function (): void {
     });
 });
 
+describe('ordered at', function (): void {
+    it('reads the order\'s processedAt as when it was placed', function (): void {
+        $fulfillmentOrder = customsFieldsFulfillmentOrder();
+        data_set($fulfillmentOrder, 'order.processedAt', '2026-11-27T18:30:00-05:00');
+
+        $requests = importCustomsFieldsFulfillmentOrder(customsFieldsShopifySource(), $fulfillmentOrder);
+
+        expect($requests[0]['query'])->toContain('processedAt')
+            ->and(Shipment::firstOrFail()->ordered_at->toIso8601ZuluString())->toBe('2026-11-27T23:30:00Z');
+    });
+});
+
 describe('ship by', function (): void {
     it('reads fulfillBy as a date in the default location timezone', function (): void {
         Location::factory()->create(['is_default' => true, 'timezone' => 'America/New_York']);
