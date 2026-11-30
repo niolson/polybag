@@ -2,6 +2,7 @@
 
 use App\DataTransferObjects\PackSlips\PackSlipRun;
 use App\Models\Client;
+use App\Models\Location;
 use App\Models\PickBatch;
 use App\Models\PickBatchShipment;
 use App\Models\Product;
@@ -94,6 +95,61 @@ it('puts the scan code, reference and items on every slip', function (): void {
         ->toContain("%S{$shipment->id}")
         ->toContain('SKU-RED')
         ->toContain('Red Widget');
+});
+
+it('prints the order number large and leaves the scan code to the barcode', function (): void {
+    $shipment = Shipment::factory()->create(['shipment_reference' => '#1247']);
+
+    $html = renderPackSlips(PackSlipRun::forShipment($shipment->id));
+
+    $outsideBarcodes = preg_replace('#<svg\b.*?</svg>#s', '', $html);
+
+    expect($html)->toContain('<div class="order-number size-lg">#1247</div>')
+        ->and(substr_count($html, '<svg'))->toBe(1)
+        ->and($outsideBarcodes)->not->toContain("%S{$shipment->id}");
+});
+
+it('dates the order in the warehouse timezone beside its number', function (): void {
+    Location::factory()->create(['is_default' => true, 'timezone' => 'America/Los_Angeles']);
+    $shipment = Shipment::factory()->create(['created_at' => '2026-11-28 03:00:00']);
+
+    expect(renderPackSlips(PackSlipRun::forShipment($shipment->id)))
+        ->toContain('<div class="order-date">Nov 27, 2026</div>');
+});
+
+it('dates the order by when it was placed, when the source said', function (): void {
+    Location::factory()->create(['is_default' => true, 'timezone' => 'America/Los_Angeles']);
+    $shipment = Shipment::factory()->create(['ordered_at' => '2026-11-20 20:00:00', 'created_at' => '2026-11-28 03:00:00']);
+
+    expect(renderPackSlips(PackSlipRun::forShipment($shipment->id)))
+        ->toContain('<div class="order-date">Nov 20, 2026</div>');
+});
+
+it('shrinks a long order number to fit the slip', function (): void {
+    $shipment = Shipment::factory()->create(['shipment_reference' => '113-1234567-1234567']);
+
+    expect(renderPackSlips(PackSlipRun::forShipment($shipment->id)))
+        ->toContain('<div class="order-number size-sm">113-1234567-1234567</div>');
+});
+
+it('shows the destination country only when it differs from the warehouse', function (): void {
+    Location::factory()->create(['is_default' => true, 'country' => 'US']);
+    $domestic = Shipment::factory()->create(['country' => 'US', 'postal_code' => '98101']);
+    $abroad = Shipment::factory()->create(['country' => 'CA', 'postal_code' => 'M5V 2T6']);
+
+    expect(renderPackSlips(PackSlipRun::forShipment($domestic->id)))->toContain('98101</div>')
+        ->and(renderPackSlips(PackSlipRun::forShipment($abroad->id)))->toContain('M5V 2T6 CA</div>');
+});
+
+it('totals units only when a slip has more than one line', function (): void {
+    $single = Shipment::factory()->create();
+    ShipmentItem::factory()->create(['shipment_id' => $single->id, 'quantity' => 2]);
+    $multi = Shipment::factory()->create();
+    ShipmentItem::factory()->create(['shipment_id' => $multi->id, 'quantity' => 2]);
+    ShipmentItem::factory()->create(['shipment_id' => $multi->id, 'quantity' => 3]);
+
+    expect(renderPackSlips(PackSlipRun::forShipment($single->id)))->not->toContain('units total')
+        ->and(renderPackSlips(PackSlipRun::forShipment($multi->id)))->toContain('<td class="qty">5</td>');
 });
 
 it('draws slips in run order and skips Shipments that no longer exist', function (): void {
