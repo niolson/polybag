@@ -315,25 +315,31 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
      * package-level references are only permitted when both ends sit inside one
      * domestic area — the fifty states, or Puerto Rico — while shipment-level
      * references are accepted everywhere but are not printed on labels for
-     * those same domestic lanes. Note that US↔PR is not domestic for this rule
-     * even though both ends carry country code US, so the comparison has to be
-     * zone against zone rather than country against country.
+     * those same domestic lanes. The lane is judged on the country codes UPS
+     * is sent ({@see UpsCountry}), so US↔PR is not domestic even when both
+     * ends are stored as country US, and a PR↔PR lane is domestic however
+     * either end was imported.
      */
     private function acceptsPackageLevelReferences(ShipRequest $request): bool
     {
         $origin = $request->fromAddress;
+        $destination = $request->toAddress;
+        $originCountry = UpsCountry::code($origin->country, $origin->stateOrProvince);
 
-        if ($origin->country !== 'US' || ! $origin->sharesCustomsZoneWith($request->toAddress)) {
+        if ($origin->isMilitary() || $destination->isMilitary()) {
             return false;
         }
 
-        if ($origin->isMilitary()) {
-            return false;
-        }
-
-        return ! $origin->isUsTerritory()
-            || strtoupper(trim((string) $origin->stateOrProvince)) === 'PR';
+        return in_array($originCountry, self::PACKAGE_REFERENCE_AREAS, true)
+            && $originCountry === UpsCountry::code($destination->country, $destination->stateOrProvince);
     }
+
+    /**
+     * The domestic areas whose lanes take package-level references.
+     *
+     * @var list<string>
+     */
+    private const PACKAGE_REFERENCE_AREAS = ['US', 'PR'];
 
     /**
      * UPS's packaging code for the shipper's own packaging, the same on the
@@ -1437,7 +1443,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
             'City' => $request->originCity,
             'StateProvinceCode' => $request->originStateOrProvince,
             'PostalCode' => $request->originPostalCode,
-            'CountryCode' => $request->originCountry,
+            'CountryCode' => UpsCountry::code($request->originCountry, $request->originStateOrProvince),
         ], fn ($value): bool => filled($value));
     }
 
@@ -1456,7 +1462,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
             'City' => $request->destinationCity === null ? null : LabelText::asciiDigits($request->destinationCity),
             'StateProvinceCode' => $request->destinationStateOrProvince,
             'PostalCode' => $request->destinationPostalCode,
-            'CountryCode' => $request->destinationCountry,
+            'CountryCode' => UpsCountry::code($request->destinationCountry, $request->destinationStateOrProvince),
             'ResidentialAddressIndicator' => $request->residential ? '' : null,
         ], fn (mixed $value): bool => $value !== null);
     }
@@ -1464,14 +1470,15 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
     /**
      * Whether a rate request leaves the country it ships from.
      *
-     * Puerto Rico reaches us under either encoding depending on the import
-     * source (country PR, or country US with state PR), so both count as
-     * leaving the origin's country.
+     * Compared as the country codes UPS is sent ({@see UpsCountry}): a
+     * territory reaches us under either encoding depending on the import
+     * source (country PR, or country US with state PR), and UPS rates every
+     * territory as a country of its own.
      */
     private function crossesBorder(RateRequest $request): bool
     {
-        return $request->originCountry !== $request->destinationCountry
-            || strtoupper(trim((string) $request->destinationStateOrProvince)) === 'PR';
+        return UpsCountry::code($request->originCountry, $request->originStateOrProvince)
+            !== UpsCountry::code($request->destinationCountry, $request->destinationStateOrProvince);
     }
 
     /**
@@ -1512,9 +1519,9 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
      * which came back "Invalid Shipment Contents Value" (111549) without it;
      * UPS documents the same requirement for Puerto Rico and Canada.
      *
-     * Puerto Rico reaches us under either encoding depending on the import
-     * source (country PR, or country US with state PR), so both are treated as
-     * leaving the origin's country.
+     * The territories count as leaving the origin's country under either
+     * encoding ({@see crossesBorder()}); without the value a US-encoded Virgin
+     * Islands, Guam, American Samoa or Northern Marianas quote fails too.
      *
      * @return array<string, mixed>
      */
@@ -1595,7 +1602,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
                 'City' => LabelText::asciiDigits($address->city),
                 'StateProvinceCode' => $address->stateOrProvince,
                 'PostalCode' => $address->postalCode,
-                'CountryCode' => $address->country,
+                'CountryCode' => UpsCountry::code($address->country, $address->stateOrProvince),
             ], fn (mixed $value): bool => filled($value)),
             ...($includeResidentialClassification && $address->isResidential() ? [
                 'ResidentialAddressIndicator' => '',
@@ -1852,7 +1859,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
             RecipientTaxIdType::Cnpj => true,
             RecipientTaxIdType::Vat, RecipientTaxIdType::Other => filled($request->toAddress->company),
         };
-        $country = strtoupper($request->toAddress->country);
+        $country = (string) UpsCountry::code(strtoupper($request->toAddress->country), $request->toAddress->stateOrProvince);
 
         return [
             'ConsigneeTypeValue' => $this->consigneeType($request->toAddress),

@@ -83,6 +83,23 @@ it('sends a request body that conforms to the UPS schema', function (): void {
     });
 });
 
+it('sends a Puerto Rico address filed under US as country PR', function (): void {
+    fakeUpsValidation(['NoCandidatesIndicator' => '']);
+
+    $shipment = Shipment::factory()->create([
+        'address1' => '52 Calle Venus',
+        'address2' => null,
+        'city' => 'Gurabo',
+        'state_or_province' => 'PR',
+        'postal_code' => '00778',
+        'country' => 'US',
+    ]);
+
+    $this->validator->validate($shipment);
+
+    Saloon::assertSent(fn (ValidateAddress $request): bool => $request->body()->all()['XAVRequest']['AddressKeyFormat']['CountryCode'] === 'PR');
+});
+
 it('omits empty fields UPS would reject', function (): void {
     fakeUpsValidation(['NoCandidatesIndicator' => '']);
 

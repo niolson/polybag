@@ -1016,6 +1016,143 @@ it('declares the contents value on rate requests that leave the origin country',
         'destinationCountry' => 'US',
         'destinationStateOrProvince' => 'PR',
     ]],
+    'virgin islands under US' => [['destinationPostalCode' => '00802', 'destinationCountry' => 'US', 'destinationStateOrProvince' => 'VI']],
+    'guam under US' => [['destinationPostalCode' => '96910', 'destinationCountry' => 'US', 'destinationStateOrProvince' => 'GU']],
+    'american samoa under US' => [['destinationPostalCode' => '96799', 'destinationCountry' => 'US', 'destinationStateOrProvince' => 'AS']],
+    'northern marianas under US' => [['destinationPostalCode' => '96950', 'destinationCountry' => 'US', 'destinationStateOrProvince' => 'MP']],
+]);
+
+// UPS refuses a territory filed under US with 111539 "Invalid Destination
+// Postal Code and City"; the same address under its own code rates (probed
+// against the UPS sandbox 2026-11-30 for all five).
+it('rates a US territory under its own country code', function (string $territory, string $postalCode): void {
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        Rate::class => MockResponse::make(['RateResponse' => ['RatedShipment' => []]]),
+    ]);
+
+    $this->adapter->getRates(new RateRequest(
+        originPostalCode: '98072',
+        destinationPostalCode: $postalCode,
+        destinationCountry: 'US',
+        destinationStateOrProvince: $territory,
+        packages: [new PackageData(weight: 2.0, length: 10, width: 8, height: 4)],
+        contentsValue: 24.61,
+    ), ['03']);
+
+    Saloon::assertSent(function ($request) use ($territory): bool {
+        if (! $request instanceof Rate) {
+            return false;
+        }
+
+        $shipment = $request->body()->all()['RateRequest']['Shipment'];
+
+        return $shipment['ShipTo']['Address']['CountryCode'] === $territory
+            && $shipment['ShipFrom']['Address']['CountryCode'] === 'US'
+            && isset($shipment['ShipmentTotalWeight']);
+    });
+})->with([
+    'puerto rico' => ['PR', '00778'],
+    'virgin islands' => ['VI', '00802'],
+    'guam' => ['GU', '96910'],
+    'american samoa' => ['AS', '96799'],
+    'northern marianas' => ['MP', '96950'],
+]);
+
+it('keeps the label reference on the package for a Puerto Rico lane however either end was filed', function (): void {
+    fakeUpsShipEndpoints();
+
+    $request = upsShipRequestTo(
+        new AddressData(
+            firstName: 'Ana',
+            lastName: 'Rivera',
+            streetAddress: '1 Calle Fortaleza',
+            city: 'Ponce',
+            stateOrProvince: '',
+            postalCode: '00716',
+            country: 'PR',
+        ),
+        fromAddress: new AddressData(
+            firstName: 'Shipping',
+            lastName: 'Center',
+            streetAddress: '500 Ave Ponce de Leon',
+            city: 'San Juan',
+            stateOrProvince: 'PR',
+            postalCode: '00901',
+        ),
+    );
+
+    expect($this->adapter->createShipment($request)->success)->toBeTrue();
+
+    $shipment = sentUpsShipment();
+
+    expect($shipment['Package'][0]['ReferenceNumber'] ?? null)->toBe([['Code' => 'TN', 'Value' => 'ORD-10042']])
+        ->and($shipment)->not->toHaveKey('ReferenceNumber')
+        ->and($shipment)->not->toHaveKey('InternationalForms');
+});
+
+it('rates a lane inside Puerto Rico as domestic', function (): void {
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        Rate::class => MockResponse::make(['RateResponse' => ['RatedShipment' => []]]),
+    ]);
+
+    $this->adapter->getRates(new RateRequest(
+        originPostalCode: '00901',
+        originStateOrProvince: 'PR',
+        destinationPostalCode: '00716',
+        destinationCountry: 'PR',
+        packages: [new PackageData(weight: 2.0, length: 10, width: 8, height: 4)],
+        contentsValue: 24.61,
+    ), ['03']);
+
+    Saloon::assertSent(function ($request): bool {
+        if (! $request instanceof Rate) {
+            return false;
+        }
+
+        $shipment = $request->body()->all()['RateRequest']['Shipment'];
+
+        return $shipment['ShipFrom']['Address']['CountryCode'] === 'PR'
+            && $shipment['ShipTo']['Address']['CountryCode'] === 'PR'
+            && ! isset($shipment['InvoiceLineTotal'])
+            && ! isset($shipment['ShipmentTotalWeight']);
+    });
+});
+
+it('ships to a US territory under its own country code', function (string $territory, string $postalCode): void {
+    fakeUpsShipEndpoints();
+
+    $destination = new AddressData(
+        firstName: 'Ana',
+        lastName: 'Rivera',
+        streetAddress: '1 Main St',
+        city: 'Somewhere',
+        stateOrProvince: $territory,
+        postalCode: $postalCode,
+        country: 'US',
+        phone: '6715551234',
+    );
+
+    expect($this->adapter->createShipment(upsShipRequestTo($destination))->success)->toBeTrue();
+
+    Saloon::assertSent(function ($request) use ($territory): bool {
+        if (! $request instanceof CreateShipment) {
+            return false;
+        }
+
+        $shipment = $request->body()->all()['ShipmentRequest']['Shipment'];
+
+        return $shipment['ShipTo']['Address']['CountryCode'] === $territory
+            && $shipment['ShipTo']['Address']['StateProvinceCode'] === $territory
+            && $shipment['Shipper']['Address']['CountryCode'] === 'US';
+    });
+})->with([
+    'puerto rico' => ['PR', '00778'],
+    'virgin islands' => ['VI', '00802'],
+    'guam' => ['GU', '96910'],
+    'american samoa' => ['AS', '96799'],
+    'northern marianas' => ['MP', '96950'],
 ]);
 
 it('sends the shipment total weight on international rate requests', function (): void {
@@ -2867,6 +3004,29 @@ it('sends the recipient tax ID as the consignee global tax information', functio
     'a CPF is personal' => [RecipientTaxIdType::Cpf, '12345678909', '0005'],
     'a CNPJ is a company' => [RecipientTaxIdType::Cnpj, '11222333000181', '1002'],
 ]);
+
+it('names a territory filed under US as the tax ID issuing country', function (): void {
+    fakeUpsShipEndpoints();
+
+    $this->adapter->createShipment(upsTermsShipRequest(
+        new AddressData(
+            firstName: 'Ana',
+            lastName: 'Rivera',
+            streetAddress: '5500 Veterans Dr',
+            city: 'Charlotte Amalie',
+            stateOrProvince: 'VI',
+            postalCode: '00802',
+            phone: '3405551234',
+        ),
+        null,
+        new RecipientTaxId(RecipientTaxIdType::Other, 'VI-12345'),
+    ));
+
+    $taxId = sentUpsShipment()['GlobalTaxInformation']['AgentTaxIdentificationNumber'][0]['TaxIdentificationNumber'][0];
+
+    expect($taxId['IDNumberIssuingCntryCd'])->toBe('VI')
+        ->and($taxId['IDNumberRequestingCntryCd'])->toBe('VI');
+});
 
 it('sends no global tax information without a recipient tax ID', function (): void {
     fakeUpsShipEndpoints();

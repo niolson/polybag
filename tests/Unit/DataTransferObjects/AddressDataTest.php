@@ -165,6 +165,14 @@ it('stays inside one customs area within a single territory', function (): void 
     expect(addressIn('PR', city: 'San Lorenzo')->sharesCustomsZoneWith(addressIn('PR', city: 'Ponce')))->toBeTrue();
 });
 
+it('stays inside one customs area for a territory filed as its own country', function (): void {
+    expect(addressIn('', country: 'PR')->sharesCustomsZoneWith(addressIn('PR', city: 'Ponce')))->toBeTrue()
+        ->and(addressIn('', country: 'PR')->sharesCustomsZoneWith(addressIn('WA')))->toBeFalse()
+        ->and(addressIn('', country: 'VI')->sharesCustomsZoneWith(addressIn('VI')))->toBeTrue()
+        ->and(addressIn('', country: 'VI')->sharesCustomsZoneWith(addressIn('PR')))->toBeFalse()
+        ->and(addressIn('', country: 'PR')->requiresCustomsDeclaration())->toBeTrue();
+});
+
 it('stays inside one customs area between two states', function (): void {
     expect(addressIn('WA')->sharesCustomsZoneWith(addressIn('PA')))->toBeTrue();
 });
