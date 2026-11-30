@@ -255,10 +255,15 @@ readonly class AddressData
      *
      * The fifty states share one area; every territory and the military post
      * offices are their own, which is why a country code alone cannot answer
-     * whether a shipment clears customs.
+     * whether a shipment clears customs. A territory filed as its own country
+     * (Shopify's `PR`) is the same area as one filed under US.
      */
     private function customsZone(): string
     {
+        if (in_array($this->country, DestinationZone::UsTerritories->states(), true)) {
+            return 'US-'.$this->country;
+        }
+
         if ($this->country !== 'US') {
             return $this->country;
         }

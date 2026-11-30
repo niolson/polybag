@@ -12,6 +12,7 @@ use App\Http\Integrations\Ups\UpsConnector;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\Shipment;
+use App\Services\Carriers\UpsCountry;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Log;
@@ -86,7 +87,7 @@ class UpsAddressValidator implements AddressValidationInterface
             'PoliticalDivision1' => $shipment->state_or_province,
             'PostcodePrimaryLow' => substr($digits, 0, 5),
             'PostcodeExtendedLow' => substr($digits, 5, 4),
-            'CountryCode' => $shipment->country ?? 'US',
+            'CountryCode' => UpsCountry::code($shipment->country ?? 'US', $shipment->state_or_province),
         ], fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []);
 
         return ['XAVRequest' => ['AddressKeyFormat' => $addressKeyFormat]];

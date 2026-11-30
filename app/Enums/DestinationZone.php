@@ -45,11 +45,19 @@ enum DestinationZone: string implements HasLabel
 
     /**
      * Check if a shipment's destination matches this zone.
+     *
+     * A territory arrives under either encoding depending on the import
+     * source — country `US` with state `PR`, or country `PR` as Shopify files
+     * it — and both are the US Territories zone, never International.
      */
     public static function matchesShipment(self $zone, Shipment $shipment): bool
     {
-        $country = $shipment->validated_country ?? $shipment->country;
+        $country = strtoupper(trim((string) ($shipment->validated_country ?? $shipment->country)));
         $state = $shipment->validated_state_or_province ?? $shipment->state_or_province;
+
+        if (in_array($country, self::UsTerritories->states(), true)) {
+            [$country, $state] = ['US', $country];
+        }
 
         if ($zone === self::International) {
             return $country !== 'US';
@@ -60,6 +68,6 @@ enum DestinationZone: string implements HasLabel
             return false;
         }
 
-        return in_array(strtoupper($state), $zone->states());
+        return in_array(strtoupper(trim((string) $state)), $zone->states(), true);
     }
 }

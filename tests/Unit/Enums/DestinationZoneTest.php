@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\DestinationZone;
+use App\Models\Shipment;
 
 it('has four cases', function (): void {
     expect(DestinationZone::cases())->toHaveCount(4);
@@ -38,3 +39,29 @@ it('returns correct labels', function (DestinationZone $zone, string $label): vo
     [DestinationZone::UsTerritories, 'US Territories'],
     [DestinationZone::International, 'International'],
 ]);
+
+it('places a territory in the US Territories zone under either encoding', function (array $address): void {
+    $shipment = new Shipment($address);
+
+    expect(DestinationZone::matchesShipment(DestinationZone::UsTerritories, $shipment))->toBeTrue()
+        ->and(DestinationZone::matchesShipment(DestinationZone::International, $shipment))->toBeFalse();
+})->with([
+    'filed under US' => [['country' => 'US', 'state_or_province' => 'VI']],
+    // Shopify files the territories as countries of their own.
+    'filed as its own country' => [['country' => 'VI', 'state_or_province' => null]],
+    'own country, validated' => [['country' => 'US', 'state_or_province' => 'PR', 'validated_country' => 'PR', 'validated_state_or_province' => null]],
+]);
+
+it('still treats a foreign country as international', function (): void {
+    $shipment = new Shipment(['country' => 'CA', 'state_or_province' => 'ON']);
+
+    expect(DestinationZone::matchesShipment(DestinationZone::International, $shipment))->toBeTrue()
+        ->and(DestinationZone::matchesShipment(DestinationZone::UsTerritories, $shipment))->toBeFalse();
+});
+
+it('does not place a US shipment with no state in a US zone', function (): void {
+    $shipment = new Shipment(['country' => 'US', 'state_or_province' => null]);
+
+    expect(DestinationZone::matchesShipment(DestinationZone::ContinentalUs, $shipment))->toBeFalse()
+        ->and(DestinationZone::matchesShipment(DestinationZone::International, $shipment))->toBeFalse();
+});
