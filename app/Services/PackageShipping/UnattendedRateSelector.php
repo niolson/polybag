@@ -8,6 +8,7 @@ use App\DataTransferObjects\Shipping\DroppedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
+use App\DataTransferObjects\Shipping\UnreadableRule;
 use App\Models\Package;
 use App\Services\AddressReferenceService;
 use App\Services\Customs\CustomsTermsResolver;
@@ -74,6 +75,15 @@ class UnattendedRateSelector
         $package->load(['location', 'packageItems.product', 'packageItems.shipmentItem', 'shipment.shippingMethod']);
 
         $ruleResult = $this->ruleEvaluator->evaluate($package->shipment, $package);
+
+        // A rule nobody can check might have excluded, held or chosen
+        // anything, so automation buys nothing rather than guess, and says
+        // which rule (shipping-rules PRD decision 8). Before any quote: no
+        // answer from a carrier changes that.
+        if ($ruleResult->hasUnreadableRules()) {
+            return UnattendedRateSelection::declinedForUnreadableRules($ruleResult->unreadableRules);
+        }
+
         $method = $package->shipment->shippingMethod
             ?? throw new \LogicException('autoShip() refuses a shipment with no shipping method before selecting a rate.');
         $sourceTermsDestination = $this->customsTerms->unverifiedSourceTermsDestination($package);
@@ -233,6 +243,23 @@ class UnattendedRateSelector
      */
     public function refusal(Package $package, UnattendedRateSelection $selection): PackageShippingResult
     {
+        if ($selection->hasUnreadableRules()) {
+            logger()->warning('Declined an automated purchase because a shipping rule has a condition that cannot be checked', [
+                'package_id' => $package->id,
+                'rules' => array_map(fn (UnreadableRule $rule): array => [
+                    'shipping_rule_id' => $rule->ruleId,
+                    'condition_type' => $rule->conditionType,
+                ], $selection->unreadableRules),
+            ]);
+
+            return PackageShippingResult::attendedSelectionRequired(
+                'Shipping Rule Can\'t Be Checked',
+                implode(' ', array_map(fn (UnreadableRule $rule): string => $rule->message(), $selection->unreadableRules))
+                .' Automation does not buy while it can\'t tell what the rule would do. '
+                .'Fix or disable the rule, or ship this package from the Ship page, where a person chooses the rate.',
+            );
+        }
+
         // Rates the Shipment's customs terms ruled out are the reason, not a
         // carrier that quoted nothing: no duties terms for an EU destination,
         // or a carrier that cannot ship on the term the order resolved to

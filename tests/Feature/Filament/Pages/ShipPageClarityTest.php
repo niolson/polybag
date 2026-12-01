@@ -309,3 +309,22 @@ describe('an unfinished Shopify purchase', function (): void {
             ->assertSee('Do not buy another label');
     });
 });
+
+it('warns that a rule cannot be checked, above the rates', function (): void {
+    $package = clarityPackage();
+
+    app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(new PackageShippingOptions(
+        rateOptions: [0 => (new RateResponse('USPS', 'GROUND', 'Ground Advantage', 6.10))->toArray()],
+        rateOptionLabels: [0 => '[USPS] Ground Advantage'],
+        rateOptionDescriptions: [0 => ''],
+        deliverByDate: null,
+        allRatesLate: false,
+        ruleWarnings: ["Rule “Hold oversize” has a condition that can't be checked."],
+    )));
+
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->assertSeeHtml('data-testid="rule-warnings"')
+        ->assertSee("Rule “Hold oversize” has a condition that can't be checked.")
+        ->assertSee('You can still choose a rate here.')
+        ->assertSee('$6.10');
+});

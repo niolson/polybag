@@ -26,6 +26,7 @@ use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\RuleEvaluationResult;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
+use App\DataTransferObjects\Shipping\UnreadableRule;
 use App\Enums\CustomsTermsOrigin;
 use App\Enums\DeliveryEstimate;
 use App\Enums\DutiesTerms;
@@ -103,6 +104,17 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $exclusions = $this->shippingRateService->getExclusions();
 
         $ruleResult = $this->ruleEvaluator->evaluate($package->shipment, $package);
+
+        if ($ruleResult->hasUnreadableRules()) {
+            logger()->warning('Showed rates for a package whose shipping rules include one with a condition that cannot be checked', [
+                'package_id' => $package->id,
+                'rules' => array_map(fn (UnreadableRule $rule): array => [
+                    'shipping_rule_id' => $rule->ruleId,
+                    'condition_type' => $rule->conditionType,
+                ], $ruleResult->unreadableRules),
+            ]);
+        }
+
         if ($ruleResult->shouldFilterRates()) {
             $rates = $rates->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate));
         }
@@ -205,6 +217,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ),
             allRatesDroppedForCustomsTerms: $this->shippingRateService->allRatesDroppedForCustomsTerms(),
             unratedSources: $this->shippingRateService->getUnratedSources(),
+            ruleWarnings: $ruleResult->unreadableRuleMessages(),
         );
     }
 
@@ -478,6 +491,10 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             $offer = $inspection->offer;
 
             if ($rejection = $this->accountNoLongerResolves($offer, $package)) {
+                return $rejection;
+            }
+
+            if ($rejection = $this->excludedByShippingRule($offer, $package)) {
                 return $rejection;
             }
 
@@ -951,6 +968,38 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         return PackageShippingResult::offerUnavailable(
             'Rate Unavailable',
             $exclusion['reason'] ?? "{$requested->sourceLabel} is not offering this option for this package. Get rates again and choose from what comes back.",
+        );
+    }
+
+    /**
+     * The refusal to redeem an Offer an *Exclude* rule now matches, or null.
+     *
+     * The Ship page drops excluded rates from its list, but an Offer issued
+     * before the rule (or before the Shipment changed to match it) is still
+     * redeemable from a stale page. Checked again here, as a blind purchase
+     * already is in {@see resolveBlindOffer()}. A rule that can't be checked
+     * excludes nothing, so a packer can still buy.
+     */
+    private function excludedByShippingRule(ShippingOffer $offer, Package $package): ?PackageShippingResult
+    {
+        // Read afresh: a Ship page left open holds the Shipment as it was.
+        $shipment = $package->shipment()->first();
+
+        if ($shipment === null || ! $this->ruleEvaluator->evaluate($shipment, $package)->excludesOffer($offer)) {
+            return null;
+        }
+
+        logger()->info('Refused to redeem an Offer a shipping rule excludes', [
+            'package_id' => $package->id,
+            'offer' => $offer->public_id,
+            'carrier_service_id' => $offer->carrier_service_id,
+            'carrier_id' => $offer->carrier_id,
+        ]);
+
+        return PackageShippingResult::offerUnavailable(
+            'Excluded by Shipping Rule',
+            trim("A shipping rule excludes {$offer->carrier} {$offer->service_name}").' for this package. Get rates again and choose another.',
+            requiresRequote: true,
         );
     }
 

@@ -299,6 +299,22 @@
                         </div>
                     @endif
 
+                    {{-- A rule that can't be checked stops automation, not the
+                         packer: said here so the choice is made knowing it. --}}
+                    @if(!empty($ruleWarnings))
+                        <div class="rounded-lg bg-warning-50 dark:bg-warning-950 p-3 mb-4 border border-warning-300 dark:border-warning-700" data-testid="rule-warnings">
+                            <div class="flex items-start gap-2">
+                                <x-filament::icon icon="heroicon-o-exclamation-triangle" class="w-5 h-5 flex-shrink-0 text-warning-600 dark:text-warning-400" />
+                                <div class="text-sm text-warning-800 dark:text-warning-200 space-y-1">
+                                    @foreach($ruleWarnings as $warning)
+                                        <p>{{ $warning }}</p>
+                                    @endforeach
+                                    <p>Automation won't buy a label for this package until the rule is fixed. You can still choose a rate here.</p>
+                                </div>
+                            </div>
+                        </div>
+                    @endif
+
                     @if(!empty($unratedSources))
                         <p class="text-sm text-gray-500 dark:text-gray-400 mb-4" data-testid="unrated-sources">
                             No rate from {{ \Illuminate\Support\Arr::join($unratedSources, ', ', ' or ') }} for this package.

@@ -113,6 +113,14 @@ class Ship extends Page
      */
     public array $unratedSources = [];
 
+    /**
+     * Shipping rules in scope that can't be checked. Automation declines on
+     * them; the packer is told and can still buy.
+     *
+     * @var list<string>
+     */
+    public array $ruleWarnings = [];
+
     /** Rates were quoted and the customs terms dropped every one. */
     public bool $allRatesDroppedForCustomsTerms = false;
 
@@ -667,6 +675,7 @@ class Ship extends Page
         $this->droppedRates = $options->droppedRates;
         $this->allRatesDroppedForCustomsTerms = $options->allRatesDroppedForCustomsTerms;
         $this->unratedSources = $options->unratedSources;
+        $this->ruleWarnings = $options->ruleWarnings;
         $this->selectedBlindOfferId = null;
         $this->confirmedBlindPurchase = false;
     }
