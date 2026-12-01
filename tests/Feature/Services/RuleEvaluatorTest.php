@@ -1270,6 +1270,7 @@ it('matches an Offer at redemption by the kind of source that sold it', function
             'postage_data_source_id' => DataSource::factory()->amazon()->create()->id,
             'purchase_context' => [AmazonBuyShippingService::CHANNEL_TYPE_KEY => AmazonChannelType::External->value],
         ]),
+        default => throw new InvalidArgumentException("Unknown offer kind {$offerKind}"),
     };
     $offer->update(['carrier_service_id' => $service->id, 'carrier_id' => $service->carrier_id]);
 
