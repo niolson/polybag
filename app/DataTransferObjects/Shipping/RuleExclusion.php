@@ -3,6 +3,7 @@
 namespace App\DataTransferObjects\Shipping;
 
 use App\Enums\PostageSourceKind;
+use App\Models\ShippingOffer;
 
 /**
  * What one *Exclude* rule matches — `carrier-catalog-reset/07`.
@@ -26,9 +27,22 @@ readonly class RuleExclusion
 
     public function matchesRate(RateResponse $rate): bool
     {
-        return ($this->kind === null || $rate->sourceKind() === $this->kind)
-            && ($this->carrierId === null || $rate->carrierId === $this->carrierId)
-            && ($this->carrierServiceId === null || $rate->carrierServiceId === $this->carrierServiceId);
+        return $this->matches($rate->sourceKind(), $rate->carrierId, $rate->carrierServiceId);
+    }
+
+    /**
+     * An Offer at purchase, by what the server recorded when it was issued.
+     */
+    public function matchesOffer(ShippingOffer $offer): bool
+    {
+        return $this->matches($offer->sourceKind(), $offer->carrier_id, $offer->carrier_service_id);
+    }
+
+    private function matches(PostageSourceKind $kind, ?int $carrierId, ?int $carrierServiceId): bool
+    {
+        return ($this->kind === null || $kind === $this->kind)
+            && ($this->carrierId === null || $carrierId === $this->carrierId)
+            && ($this->carrierServiceId === null || $carrierServiceId === $this->carrierServiceId);
     }
 
     /**

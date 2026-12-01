@@ -3,6 +3,7 @@
 use App\DataTransferObjects\PostageSources\ObservedServiceIdentity;
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\Enums\AmazonChannelType;
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSource;
@@ -10,17 +11,21 @@ use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Channel;
 use App\Models\Client;
+use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
+use App\Models\ShippingOffer;
 use App\Models\ShippingRule;
 use App\Models\SourceServiceMapping;
+use App\Services\AmazonBuyShippingService;
 use App\Services\Carriers\ShopifyAdapter;
 use App\Services\RuleEvaluator;
 use Database\Factories\ShipmentFactory;
+use Illuminate\Support\Facades\DB;
 
 it('returns empty result when no rules exist', function (): void {
     $shipment = Shipment::factory()->withoutShippingMethod()->create();
@@ -172,7 +177,7 @@ it('matches global rules with null shipping_method_id', function (): void {
         ->and($result->preSelectedScope->carrierServiceId)->toBe($service->id);
 });
 
-it('collects exclude codes before UseService stops evaluation', function (): void {
+it('collects an Exclude rule ranked above the Use rule that wins', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'FedEx']);
     $excludeService = CarrierService::factory()->fedexGround()->create(['carrier_id' => $carrier->id]);
     $useService = CarrierService::factory()->fedexExpress()->create(['carrier_id' => $carrier->id]);
@@ -646,22 +651,88 @@ it('uses validated address fields when available for destination conditions', fu
     expect($result->hasPreSelectedScope())->toBeTrue();
 });
 
-it('passes unknown condition types (forward compatibility)', function (): void {
+it('applies nothing for a rule with a condition it cannot read, and names the rule', function (array $condition): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->create([
+    $use = ShippingRule::factory()->create([
+        'name' => 'Unreadable use',
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
+        'conditions' => [$condition],
+    ]);
+    $exclude = ShippingRule::factory()->excludeService()->create([
+        'name' => 'Unreadable exclude',
+        'carrier_service_id' => $service->id,
+        'conditions' => [$condition],
+    ]);
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    // Neither a match nor a non-match: an Exclude rule read as "no match"
+    // would silently lapse, and one read as a match would apply unchecked.
+    expect($result->hasPreSelectedScope())->toBeFalse()
+        ->and($result->excludes(ruleDirectRate($service)))->toBeFalse()
+        ->and($result->hasUnreadableRules())->toBeTrue()
+        ->and(array_map(fn ($rule) => $rule->ruleId, $result->unreadableRules))->toEqualCanonicalizing([$use->id, $exclude->id])
+        ->and($result->unreadableRuleMessages())->toContain("Rule “Unreadable exclude” for every shipping method has a condition that can't be checked.");
+})->with([
+    'an unknown type' => [['type' => 'future_condition_type', 'data' => ['foo' => 'bar']]],
+    'no type' => [['data' => ['zone' => 'continental_us']]],
+    'an empty state list' => [['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => []]]],
+    'an unknown state operator' => [['type' => 'destination_state', 'data' => ['operator' => 'near', 'states' => ['CA']]]],
+    'an unknown zone' => [['type' => 'destination_zone', 'data' => ['zone' => 'atlantis']]],
+    'an unknown Amazon program' => [['type' => 'amazon_program', 'data' => ['program' => 'not_a_program']]],
+    'a missing channel' => [['type' => 'channel', 'data' => ['operator' => 'is']]],
+    'a deleted channel' => [['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => 999999]]],
+    'no residential answer' => [['type' => 'residential', 'data' => []]],
+    'no weight to compare' => [['type' => 'weight', 'data' => ['operator' => '>=']]],
+    'an unknown numeric operator' => [['type' => 'order_value', 'data' => ['operator' => '!=', 'value' => 10]]],
+]);
+
+it('treats a rule as not matching when another condition definitely does not match', function (): void {
+    $carrier = Carrier::factory()->create(['name' => 'USPS']);
+    $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
+    $shipment = ruleShipment()->create(['state_or_province' => 'CA', 'validated_state_or_province' => 'CA']);
+
+    ShippingRule::factory()->excludeService()->create([
+        'carrier_service_id' => $service->id,
         'conditions' => [
-            ['type' => 'future_condition_type', 'data' => ['foo' => 'bar']],
+            ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['NY']]],
+            ['type' => 'future_condition_type', 'data' => []],
         ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
-    expect($result->hasPreSelectedScope())->toBeTrue();
+    // Whatever the unreadable condition says, the rule would not apply.
+    expect($result->hasUnreadableRules())->toBeFalse()
+        ->and($result->excludes(ruleDirectRate($service)))->toBeFalse();
+});
+
+it('applies an Exclude rule ranked below the Use rule that wins', function (): void {
+    $carrier = Carrier::factory()->create(['name' => 'FedEx']);
+    $useService = CarrierService::factory()->fedexExpress()->create(['carrier_id' => $carrier->id]);
+    $excludeService = CarrierService::factory()->fedexGround()->create(['carrier_id' => $carrier->id]);
+    $shipment = ruleShipment()->create();
+
+    ShippingRule::factory()->create([
+        'action' => ShippingRuleAction::UseService,
+        'carrier_service_id' => $useService->id,
+        'priority' => 0,
+    ]);
+    ShippingRule::factory()->excludeService()->create([
+        'carrier_service_id' => $excludeService->id,
+        'priority' => 10,
+    ]);
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    expect($result->hasPreSelectedScope())->toBeTrue()
+        ->and($result->preSelectedScope->carrierServiceId)->toBe($useService->id)
+        ->and($result->excludes(ruleDirectRate($excludeService)))->toBeTrue()
+        ->and($result->excludes(ruleDirectRate($useService)))->toBeFalse();
 });
 
 it('does not apply a client-specific rule to a shipment belonging to a different client', function (): void {
@@ -1119,3 +1190,99 @@ it('excludes Shopify blind purchases by source, by carrier or by the service a r
         ->and($bySource->excludesBlindOffer($auto))->toBeTrue()
         ->and($bySource->excludes(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
+
+it('reads conditions stored as anything but a list as unreadable, not as no conditions', function (string $stored): void {
+    $service = ruleUpsGround();
+    $shipment = ruleShipment()->create();
+    $rule = ShippingRule::factory()->excludeService()->create(['carrier_service_id' => $service->id]);
+
+    // Written past the model's cast, as a hand-edited or future row would be.
+    DB::table('shipping_rules')->where('id', $rule->id)->update(['conditions' => $stored]);
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    expect($result->hasUnreadableRules())->toBeTrue()
+        ->and($result->excludes(ruleDirectRate($service)))->toBeFalse();
+})->with([
+    'an empty object' => ['{}'],
+    'a grouped shape' => ['{"match":"all","conditions":[]}'],
+    'a scalar' => ['"weight"'],
+]);
+
+it('still reads a stored empty list or null as no conditions', function (?string $stored): void {
+    $service = ruleUpsGround();
+    $shipment = ruleShipment()->create();
+    $rule = ShippingRule::factory()->excludeService()->create(['carrier_service_id' => $service->id]);
+
+    DB::table('shipping_rules')->where('id', $rule->id)->update(['conditions' => $stored]);
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    expect($result->hasUnreadableRules())->toBeFalse()
+        ->and($result->excludes(ruleDirectRate($service)))->toBeTrue();
+})->with([
+    'an empty list' => ['[]'],
+    'null' => [null],
+]);
+
+it('names the shipping method an unreadable rule is on', function (): void {
+    $method = ShippingMethod::factory()->create(['name' => 'Economy']);
+    $shipment = ruleShipment()->create(['shipping_method_id' => $method->id]);
+
+    ShippingRule::factory()->excludeService()->create([
+        'name' => 'Hold oversize',
+        'shipping_method_id' => $method->id,
+        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
+    ]);
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    expect($result->unreadableRuleMessages())->toBe(["Rule “Hold oversize” on the shipping method “Economy” has a condition that can't be checked."]);
+});
+
+it('ignores an unreadable rule outside the shipment\'s scope', function (array $scope): void {
+    $method = ShippingMethod::factory()->create();
+    $client = Client::factory()->create();
+    $shipment = ruleShipment()->create(['shipping_method_id' => $method->id, 'client_id' => $client->id]);
+
+    ShippingRule::factory()->excludeService()->create([
+        ...$scope,
+        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
+    ]);
+
+    expect(app(RuleEvaluator::class)->evaluate($shipment)->hasUnreadableRules())->toBeFalse();
+})->with([
+    'another shipping method' => [fn (): array => ['shipping_method_id' => ShippingMethod::factory()->create()->id]],
+    'another client' => [fn (): array => ['client_id' => Client::factory()->create()->id]],
+]);
+
+it('matches an Offer at redemption by the kind of source that sold it', function (string $offerKind, ShippingRuleSource $ruleSource, bool $excluded): void {
+    $service = ruleUpsGround();
+    $shipment = ruleShipment()->create();
+
+    $offer = match ($offerKind) {
+        'direct' => ShippingOffer::factory()->direct()->create(),
+        'buy shipping' => ShippingOffer::factory()->create([
+            'postage_data_source_id' => DataSource::factory()->amazon()->create()->id,
+            'purchase_context' => [AmazonBuyShippingService::CHANNEL_TYPE_KEY => AmazonChannelType::Amazon->value],
+        ]),
+        'amazon shipping' => ShippingOffer::factory()->create([
+            'postage_data_source_id' => DataSource::factory()->amazon()->create()->id,
+            'purchase_context' => [AmazonBuyShippingService::CHANNEL_TYPE_KEY => AmazonChannelType::External->value],
+        ]),
+        default => throw new InvalidArgumentException("Unknown offer kind {$offerKind}"),
+    };
+    $offer->update(['carrier_service_id' => $service->id, 'carrier_id' => $service->carrier_id]);
+
+    ShippingRule::factory()->excludeService()->source($ruleSource)->create(['carrier_service_id' => $service->id]);
+
+    expect(app(RuleEvaluator::class)->evaluate($shipment)->excludesOffer($offer->fresh()))->toBe($excluded);
+})->with([
+    'direct, by a direct rule' => ['direct', ShippingRuleSource::Direct, true],
+    'direct, by an Amazon rule' => ['direct', ShippingRuleSource::Amazon, false],
+    'Buy Shipping, by an Amazon rule' => ['buy shipping', ShippingRuleSource::Amazon, true],
+    'Buy Shipping, by a direct rule' => ['buy shipping', ShippingRuleSource::Direct, false],
+    'Amazon Shipping on a connection, by a direct rule' => ['amazon shipping', ShippingRuleSource::Direct, true],
+    'Amazon Shipping on a connection, by an Amazon rule' => ['amazon shipping', ShippingRuleSource::Amazon, false],
+    'any source' => ['buy shipping', ShippingRuleSource::Any, true],
+]);

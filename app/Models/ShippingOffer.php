@@ -5,6 +5,7 @@ namespace App\Models;
 use App\DataTransferObjects\Shipping\RateRequest;
 use App\Enums\AmazonChannelType;
 use App\Enums\PostageSource;
+use App\Enums\PostageSourceKind;
 use App\Enums\SourceEnvironment;
 use App\Exceptions\MissingDeclaredValueException;
 use App\Services\AmazonBuyShippingService;
@@ -177,6 +178,31 @@ class ShippingOffer extends Model
         $channelType = $this->purchase_context[AmazonBuyShippingService::CHANNEL_TYPE_KEY] ?? null;
 
         return is_string($channelType) ? AmazonChannelType::tryFrom($channelType) : null;
+    }
+
+    /**
+     * The kind of source that sells it, as shipping rules name one.
+     *
+     * Amazon Shipping sold on a connection to another channel's order is a
+     * direct sale (`carrier-catalog-reset/15`), so only Buy Shipping for an
+     * Amazon order is the Amazon kind. Read from what the server recorded,
+     * never from the rate the browser sent back.
+     */
+    public function sourceKind(): PostageSourceKind
+    {
+        if ($this->postage_source !== PostageSource::PostageDataSource) {
+            return PostageSourceKind::Direct;
+        }
+
+        return match ($this->amazonChannelType()) {
+            AmazonChannelType::Amazon => PostageSourceKind::Amazon,
+            AmazonChannelType::External => PostageSourceKind::Direct,
+            null => match ($this->postageDataSource?->source_type) {
+                ShopifySource::class => PostageSourceKind::Shopify,
+                AmazonSource::class => PostageSourceKind::Amazon,
+                default => PostageSourceKind::Direct,
+            },
+        };
     }
 
     /**

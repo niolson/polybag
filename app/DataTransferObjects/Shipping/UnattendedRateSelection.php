@@ -38,6 +38,7 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, RateResponse>|null  $heldForSourceTerms  Rates whose source decides the duties terms, refused because the destination is one whose source-decided terms nobody has verified (ADR-0008 decision 5). Decided before the allowance, so not `notAllowed`: no method can release them
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersHeldForSourceTerms  Blind offers a rule or the sole-choice rule would have bought, refused for the same reason
      * @param  string|null  $sourceTermsDestination  The destination country that held them
+     * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition that can't be checked. Automation declines while there is one
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -54,10 +55,33 @@ readonly class UnattendedRateSelection
         public ?Collection $heldForSourceTerms = null,
         public ?Collection $blindOffersHeldForSourceTerms = null,
         public ?string $sourceTermsDestination = null,
+        public array $unreadableRules = [],
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
         }
+    }
+
+    /**
+     * Nothing bought because a shipping rule in scope can't be checked: which
+     * way it would go is unknown, so automation buys nothing rather than
+     * guess. A person can still buy from the Ship page.
+     *
+     * @param  list<UnreadableRule>  $unreadableRules
+     */
+    public static function declinedForUnreadableRules(array $unreadableRules): self
+    {
+        return new self(
+            rate: null,
+            notAllowed: collect(),
+            attendedAlternativeAvailable: true,
+            unreadableRules: $unreadableRules,
+        );
+    }
+
+    public function hasUnreadableRules(): bool
+    {
+        return $this->unreadableRules !== [];
     }
 
     /**

@@ -20,6 +20,7 @@ use App\Enums\PostageSource;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleSource;
 use App\Exceptions\Carriers\UnclassifiablePackagingException;
 use App\Exceptions\NoActiveCarrierServicesException;
 use App\Exceptions\PackageDraftIncompleteException;
@@ -1343,4 +1344,109 @@ it('refuses an unready package on auto ship without quoting it, and keeps it for
     expect($result->success)->toBeFalse()
         ->and($result->title)->toBe('Not Ready')
         ->and(Package::find($package->id))->not->toBeNull();
+});
+
+it('declines auto ship without quoting when a rule in scope has a condition it cannot read, and names the rule', function (array $condition): void {
+    $this->actingAs($user = User::factory()->create());
+    $package = createWorkflowPackage();
+
+    ShippingRule::factory()->excludeService()->create([
+        'name' => 'Hold oversize',
+        'carrier_service_id' => CarrierService::where('service_code', 'GROUND')->value('id'),
+        'priority' => 50,
+        'conditions' => [$condition],
+    ]);
+
+    $adapter = Mockery::mock(DirectCarrierAdapter::class);
+    $adapter->shouldReceive('getRates')->never();
+    $adapter->shouldReceive('createShipment')->never();
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $result = app(PackageShippingWorkflow::class)->autoShip(
+        $package,
+        new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
+    );
+
+    expect($result->success)->toBeFalse()
+        ->and($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe("Shipping Rule Can't Be Checked")
+        ->and($result->message)->toContain("Rule “Hold oversize” for every shipping method has a condition that can't be checked.")
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+})->with([
+    'an unknown type' => [['type' => 'future_condition_type', 'data' => []]],
+    'an empty state list' => [['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => []]]],
+    'an unknown zone' => [['type' => 'destination_zone', 'data' => ['zone' => 'atlantis']]],
+    'an unknown Amazon program' => [['type' => 'amazon_program', 'data' => ['program' => 'not_a_program']]],
+    'a missing channel' => [['type' => 'channel', 'data' => ['operator' => 'is']]],
+]);
+
+it('warns the packer about a rule it cannot read, and still offers the rates', function (): void {
+    $package = createWorkflowPackage();
+
+    ShippingRule::factory()->excludeService()->create([
+        'name' => 'Hold oversize',
+        'carrier_service_id' => CarrierService::where('service_code', 'GROUND')->value('id'),
+        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
+    ]);
+
+    $adapter = Mockery::mock(DirectCarrierAdapter::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    quotingWorkflowGround($adapter);
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($package);
+
+    expect($options->ruleWarnings)->toBe(["Rule “Hold oversize” for every shipping method has a condition that can't be checked."])
+        ->and($options->rateOptions)->toHaveCount(1);
+});
+
+it('refuses to redeem a quoted Offer an Exclude rule matches', function (): void {
+    $this->actingAs($user = User::factory()->create());
+    $package = createWorkflowPackage();
+    $ground = CarrierService::where('service_code', 'GROUND')->sole();
+    $rate = quotedDirectly($package, new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days', carrierServiceId: $ground->id));
+    ShippingOffer::sole()->update(['carrier_service_id' => $ground->id, 'carrier_id' => $ground->carrier_id]);
+
+    // Written after the Ship page listed the rate, so only the purchase can catch it.
+    ShippingRule::factory()->excludeService()->create(['carrier_service_id' => $ground->id, 'priority' => 50]);
+
+    $adapter = Mockery::mock(CarrierAdapterInterface::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    $adapter->shouldReceive('createShipment')->never();
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $result = app(PackageShippingWorkflow::class)->ship(
+        $package,
+        new PackageShippingRequest(selectedRate: $rate, userId: $user->id),
+    );
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Excluded by Shipping Rule')
+        ->and($result->requiresRequote)->toBeTrue()
+        ->and(ShippingOffer::sole()->purchase_reference)->toBeNull()
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
+it('redeems a quoted Offer an Exclude rule for another source does not match', function (): void {
+    $this->actingAs($user = User::factory()->create());
+    $package = createWorkflowPackage();
+    $ground = CarrierService::where('service_code', 'GROUND')->sole();
+    $rate = quotedDirectly($package, new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days', carrierServiceId: $ground->id));
+    ShippingOffer::sole()->update(['carrier_service_id' => $ground->id, 'carrier_id' => $ground->carrier_id]);
+
+    ShippingRule::factory()->excludeService()->source(ShippingRuleSource::Amazon)->create(['carrier_service_id' => $ground->id]);
+
+    $adapter = Mockery::mock(CarrierAdapterInterface::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    $adapter->shouldReceive('createShipment')->once()->andReturn(
+        ShipResponse::success(trackingNumber: 'TRACK9', cost: 7.25, carrier: 'MockCarrier', service: 'Ground', labelData: base64_encode('label')),
+    );
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $result = app(PackageShippingWorkflow::class)->ship(
+        $package,
+        new PackageShippingRequest(selectedRate: $rate, userId: $user->id),
+    );
+
+    expect($result->success)->toBeTrue();
 });
