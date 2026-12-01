@@ -30,10 +30,14 @@ use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\Pages\ListShippingMethods;
 use App\Filament\Resources\ShippingMethodResource\Pages\ViewShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\AliasesRelationManager;
+use App\Filament\Resources\ShippingMethodResource\RelationManagers\ApplicableShippingRulesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\CarrierServicesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\PostageSourcesRelationManager;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ShippingRulesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\SpecialServicesRelationManager;
+use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
+use App\Filament\Resources\ShippingRules\Pages\EditShippingRule;
+use App\Filament\Resources\ShippingRules\Pages\ListShippingRules;
+use App\Filament\Resources\ShippingRules\Pages\ViewShippingRule;
 use App\Filament\Resources\SpecialServices\Pages\ListSpecialServices;
 use App\Filament\Resources\SpecialServices\SpecialServiceResource;
 use App\Filament\Resources\UserResource\Pages\EditUser;
@@ -42,6 +46,7 @@ use App\Filament\Widgets\CarrierBreakdownChart;
 use App\Filament\Widgets\CostPerPackageTrend;
 use App\Filament\Widgets\ExceptionsWidget;
 use App\Filament\Widgets\ShippedShipmentsChart;
+use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
 use App\Models\DataSource;
@@ -579,7 +584,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
      * On the Edit page, not the View page, so the policy refuses the actions
      * rather than the View page's read-only relation managers.
      */
-    it('lets a Manager read a method\'s aliases, postage sources and rules but not change them', function (string $manager, Closure $record): void {
+    it('lets a Manager read a method\'s aliases and postage sources but not change them', function (string $manager, Closure $record): void {
         $this->actingAs(User::factory()->manager()->create());
         $method = ShippingMethod::factory()->create();
         $row = $record($method);
@@ -597,10 +602,9 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     })->with([
         'aliases' => [AliasesRelationManager::class, fn (ShippingMethod $method) => ShippingMethodAlias::factory()->for($method)->create()],
         'postage sources' => [PostageSourcesRelationManager::class, fn (ShippingMethod $method) => ShippingMethodPostageSource::factory()->amazon()->for($method)->create()],
-        'rules' => [ShippingRulesRelationManager::class, fn (ShippingMethod $method) => ShippingRule::factory()->for($method)->create()],
     ]);
 
-    it('lets an Admin change a method\'s aliases, postage sources and rules', function (string $manager, Closure $record): void {
+    it('lets an Admin change a method\'s aliases and postage sources', function (string $manager, Closure $record): void {
         $this->actingAs(User::factory()->admin()->create());
         $method = ShippingMethod::factory()->create();
         $row = $record($method);
@@ -614,16 +618,49 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     })->with([
         'aliases' => [AliasesRelationManager::class, fn (ShippingMethod $method) => ShippingMethodAlias::factory()->for($method)->create()],
         'postage sources' => [PostageSourcesRelationManager::class, fn (ShippingMethod $method) => ShippingMethodPostageSource::factory()->amazon()->for($method)->create()],
-        'rules' => [ShippingRulesRelationManager::class, fn (ShippingMethod $method) => ShippingRule::factory()->for($method)->create()],
     ]);
+
+    it('lets a Manager view rules but not create, edit or delete them', function (): void {
+        $this->actingAs(User::factory()->manager()->create());
+        $rule = ShippingRule::factory()->dontOffer()->targetingCarriers(Carrier::factory()->create())->create();
+
+        Livewire::test(ListShippingRules::class)
+            ->assertCanSeeTableRecords([$rule])
+            ->assertActionHidden('create')
+            ->assertActionVisible(TestAction::make('view')->table($rule))
+            ->assertActionHidden(TestAction::make('edit')->table($rule))
+            ->assertActionHidden(TestAction::make('delete')->table($rule))
+            // Straight through Livewire, as a crafted request would.
+            ->call('mountAction', 'delete', [], ['table' => true, 'recordKey' => (string) $rule->getKey()])
+            ->call('callMountedAction');
+        Livewire::test(ViewShippingRule::class, ['record' => $rule->getKey()])
+            ->assertSuccessful()
+            ->assertActionHidden('edit');
+        Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])->assertForbidden();
+        Livewire::test(CreateShippingRule::class)->assertForbidden();
+
+        expect($rule->fresh())->not->toBeNull();
+    });
+
+    it('lets an Admin create, edit and delete rules', function (): void {
+        $this->actingAs(User::factory()->admin()->create());
+        $rule = ShippingRule::factory()->dontOffer()->targetingCarriers(Carrier::factory()->create())->create();
+
+        Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])->assertSuccessful();
+        Livewire::test(CreateShippingRule::class)->assertSuccessful();
+        Livewire::test(ListShippingRules::class)
+            ->assertActionVisible('create')
+            ->callAction(TestAction::make('delete')->table($rule));
+
+        expect($rule->fresh())->toBeNull();
+    });
 
     it('lets only an Admin reorder rules', function (Role $role, bool $reorders): void {
         $this->actingAs(User::factory()->create(['role' => $role]));
-        $method = ShippingMethod::factory()->create();
-        $first = ShippingRule::factory()->for($method)->create(['priority' => 1]);
-        $second = ShippingRule::factory()->for($method)->create(['priority' => 2]);
+        $first = ShippingRule::factory()->dontOffer()->create(['priority' => 1]);
+        $second = ShippingRule::factory()->dontOffer()->create(['priority' => 2]);
 
-        Livewire::test(ShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
+        Livewire::test(ListShippingRules::class)
             ->call('reorderTable', [(string) $second->getKey(), (string) $first->getKey()]);
 
         expect($second->fresh()->priority < $first->fresh()->priority)->toBe($reorders);
@@ -632,19 +669,38 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
         'Admin' => [Role::Admin, true],
     ]);
 
-    it('lets only an Admin switch a rule on or off', function (Role $role, string $page, bool $switches): void {
+    it('lets only an Admin switch a rule on or off', function (Role $role, bool $switches): void {
         $this->actingAs(User::factory()->create(['role' => $role]));
-        $method = ShippingMethod::factory()->create();
-        $rule = ShippingRule::factory()->for($method)->create(['enabled' => true]);
+        $rule = ShippingRule::factory()->dontOffer()->create(['enabled' => true]);
 
-        Livewire::test(ShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
+        Livewire::test(ListShippingRules::class)
             ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
 
         expect($rule->fresh()->enabled)->toBe(! $switches);
     })->with([
-        'Manager on the View page' => [Role::Manager, ViewShippingMethod::class, false],
-        'Manager on the Edit page' => [Role::Manager, EditShippingMethod::class, false],
-        'Admin' => [Role::Admin, EditShippingMethod::class, true],
+        'Manager' => [Role::Manager, false],
+        'Admin' => [Role::Admin, true],
+    ]);
+
+    it('shows a Manager the rules that apply to a method, read-only', function (string $page): void {
+        $this->actingAs(User::factory()->manager()->create());
+        $method = ShippingMethod::factory()->create();
+        $rule = ShippingRule::factory()->dontOffer()->forMethods($method)->create(['enabled' => true, 'priority' => 1]);
+
+        expect(ApplicableShippingRulesRelationManager::canViewForRecord($method, $page))->toBeTrue();
+
+        Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
+            ->assertCanSeeTableRecords([$rule])
+            ->assertActionDoesNotExist(TestAction::make('create')->table())
+            ->assertActionDoesNotExist(TestAction::make('edit')->table($rule))
+            ->assertActionDoesNotExist(TestAction::make('delete')->table($rule))
+            ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
+
+        expect($rule->fresh())->not->toBeNull()
+            ->and($rule->fresh()->enabled)->toBeTrue();
+    })->with([
+        'View page' => [ViewShippingMethod::class],
+        'Edit page' => [EditShippingMethod::class],
     ]);
 
     it('shows the services tabs to an Admin only', function (Role $role, bool $sees): void {

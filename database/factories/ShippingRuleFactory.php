@@ -3,13 +3,19 @@
 namespace Database\Factories;
 
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierService;
+use App\Models\Client;
+use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
+ * A rule with no methods, clients or targets applies everywhere and names
+ * nothing: give it an action's state and its targets.
+ *
  * @extends Factory<ShippingRule>
  */
 class ShippingRuleFactory extends Factory
@@ -20,50 +26,78 @@ class ShippingRuleFactory extends Factory
     {
         return [
             'name' => fake()->words(3, true),
-            'shipping_method_id' => null,
             'priority' => 0,
             'conditions' => null,
-            'action' => ShippingRuleAction::UseService,
-            'source' => ShippingRuleSource::Direct,
-            'carrier_service_id' => CarrierService::factory(),
-            'any_service' => false,
-            'carrier_id' => null,
+            'action' => ShippingRuleAction::Prefer,
+            'target_kind' => ShippingRuleTargetKind::Services,
+            'sold_through' => ShippingRuleSoldThrough::Any,
             'enabled' => true,
         ];
     }
 
     public function disabled(): static
     {
-        return $this->state(fn () => ['enabled' => false]);
+        return $this->state(fn (): array => ['enabled' => false]);
     }
 
-    public function excludeService(): static
+    public function prefer(CarrierService ...$services): static
     {
-        return $this->state(fn () => [
-            'action' => ShippingRuleAction::ExcludeService,
-            'source' => ShippingRuleSource::Any,
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::Prefer])->targetingServices(...$services);
+    }
+
+    public function dontOffer(): static
+    {
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::DontOffer]);
+    }
+
+    public function dontAutoBuy(): static
+    {
+        return $this->state(fn (): array => [
+            'action' => ShippingRuleAction::DontAutoBuy,
+            'target_kind' => ShippingRuleTargetKind::Services,
         ]);
-    }
-
-    public function source(ShippingRuleSource $source): static
-    {
-        return $this->state(fn () => ['source' => $source]);
-    }
-
-    public function anyService(): static
-    {
-        return $this->state(fn () => ['carrier_service_id' => null, 'any_service' => true]);
     }
 
     /**
-     * An *Exclude* rule matching every offer this carrier carries.
+     * Don't auto-buy *everything*: how "hold for a person" is written.
      */
-    public function excludeCarrier(Carrier $carrier, ShippingRuleSource $source = ShippingRuleSource::Any): static
+    public function dontAutoBuyEverything(): static
     {
-        return $this->excludeService()->anyService()->state(fn () => [
-            'source' => $source,
-            'carrier_id' => $carrier->id,
+        return $this->state(fn (): array => [
+            'action' => ShippingRuleAction::DontAutoBuy,
+            'target_kind' => ShippingRuleTargetKind::Everything,
         ]);
+    }
+
+    public function soldThrough(ShippingRuleSoldThrough $soldThrough): static
+    {
+        return $this->state(fn (): array => ['sold_through' => $soldThrough]);
+    }
+
+    public function targetingServices(CarrierService ...$services): static
+    {
+        return $services === [] ? $this : $this->hasAttached($services, [], 'targetServices');
+    }
+
+    public function targetingCarriers(Carrier ...$carriers): static
+    {
+        return $carriers === [] ? $this : $this->hasAttached($carriers, [], 'targetCarriers');
+    }
+
+    /**
+     * Scoped to these methods; with none, the rule applies to every method.
+     */
+    public function forMethods(ShippingMethod ...$methods): static
+    {
+        return $methods === [] ? $this : $this->hasAttached($methods, [], 'shippingMethods');
+    }
+
+    /**
+     * Scoped to these clients; with none, the rule applies to every client.
+     */
+    public function forClients(Client ...$clients): static
+    {
+        return $clients === [] ? $this : $this->hasAttached($clients, [], 'clients');
     }
 
     /**
@@ -73,11 +107,11 @@ class ShippingRuleFactory extends Factory
      */
     public function withConditions(array $conditions): static
     {
-        return $this->state(fn () => ['conditions' => ShippingRule::allOf($conditions)]);
+        return $this->state(fn (): array => ['conditions' => ShippingRule::allOf($conditions)]);
     }
 
     public function priority(int $priority): static
     {
-        return $this->state(fn () => ['priority' => $priority]);
+        return $this->state(fn (): array => ['priority' => $priority]);
     }
 }

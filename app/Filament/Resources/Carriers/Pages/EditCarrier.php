@@ -32,9 +32,9 @@ class EditCarrier extends EditRecord
                         return;
                     }
 
-                    // A rule's foreign keys restrict deletion of the carrier
-                    // and of the services deleted with it.
-                    $rule = ShippingRule::query()->with('shippingMethod')->namingCarrier($this->carrier())->first();
+                    // A rule's targets restrict deletion of the carrier and of
+                    // the services deleted with it.
+                    $rule = ShippingRule::query()->with('shippingMethods')->namingCarrier($this->carrier())->first();
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()

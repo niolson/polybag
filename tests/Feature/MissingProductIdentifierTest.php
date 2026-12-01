@@ -7,7 +7,6 @@ use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\CustomsDocumentDelivery;
 use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
-use App\Enums\ShippingRuleAction;
 use App\Filament\Pages\Ship;
 use App\Jobs\GenerateLabelJob;
 use App\Models\BoxSize;
@@ -59,11 +58,7 @@ function mockCarrierMethod(): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $service->id,
-    ]);
+    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
 
     return $method;
 }

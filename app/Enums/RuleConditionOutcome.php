@@ -7,7 +7,7 @@ namespace App\Enums;
  *
  * Unreadable is not a non-match: an unregistered type, data the condition
  * needs and does not have, or a channel that no longer exists. Reading it as
- * "no match" would let an *Exclude* rule silently lapse, and reading it as a
+ * "no match" would let an exclusion silently lapse, and reading it as a
  * match would apply a rule nobody can check (shipping-rules PRD decision 8).
  */
 enum RuleConditionOutcome

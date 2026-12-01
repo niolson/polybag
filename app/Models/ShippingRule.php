@@ -3,26 +3,29 @@
 namespace App\Models;
 
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\ShippingRuleTargetKind;
 use App\Services\RuleEvaluator;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
- * A rule names a source and a service — `carrier-catalog-reset/07`.
+ * One shipping rule: a scope, conditions, an action and its targets
+ * (shipping-rules PRD decisions 2, 6 and 7).
  *
- * A *Use* rule picks within what the shipment's method allows and grants
- * nothing. An *Exclude* rule matches a source, a carrier, a service, or any
- * combination of them.
+ * Its methods and clients are scope, each meaning *all* when it lists none.
+ * Its targets are services and carriers: an offer matches when its service is
+ * listed or its carrier is. Sold through narrows that to one kind of source,
+ * and with no targets it is the whole match.
  *
  * @property ShippingRuleAction $action
- * @property ShippingRuleSource $source
- * @property int|null $carrier_service_id
- * @property bool $any_service
- * @property int|null $carrier_id
+ * @property ShippingRuleTargetKind $target_kind
+ * @property ShippingRuleSoldThrough $sold_through
  * @property array{match: 'all', conditions: list<array{type: string, data: array<string, mixed>}>}|null $conditions
  *
  * Conditions are stored as `{match: "all", conditions: [...]}`, leaving room
@@ -34,25 +37,26 @@ class ShippingRule extends Model
     use HasFactory;
 
     protected $fillable = [
-        'client_id',
         'name',
-        'shipping_method_id',
         'priority',
         'conditions',
         'action',
-        'source',
-        'carrier_service_id',
-        'any_service',
-        'carrier_id',
+        'target_kind',
+        'sold_through',
         'enabled',
+    ];
+
+    protected $attributes = [
+        'target_kind' => 'services',
+        'sold_through' => 'any',
     ];
 
     protected function casts(): array
     {
         return [
             'action' => ShippingRuleAction::class,
-            'source' => ShippingRuleSource::class,
-            'any_service' => 'boolean',
+            'target_kind' => ShippingRuleTargetKind::class,
+            'sold_through' => ShippingRuleSoldThrough::class,
             'conditions' => 'array',
             'enabled' => 'boolean',
         ];
@@ -61,43 +65,79 @@ class ShippingRule extends Model
     protected static function booted(): void
     {
         static::saving(function (ShippingRule $rule): void {
-            $rule->assertCoherent();
+            if ($rule->getAttribute('action') === null) {
+                throw new DomainException('A shipping rule must name an action.');
+            }
+
+            // Only Don't auto-buy has target kinds, and *everything* names no
+            // source: it withholds every offer, whoever sells it.
+            if ($rule->action !== ShippingRuleAction::DontAutoBuy) {
+                $rule->target_kind = ShippingRuleTargetKind::Services;
+            }
+
+            if ($rule->withholdsEverything()) {
+                $rule->sold_through = ShippingRuleSoldThrough::Any;
+            }
+        });
+
+        // A form hides the targets an action can't name, and a hidden field
+        // is never synced, so what it held would otherwise outlive the switch.
+        static::saved(function (ShippingRule $rule): void {
+            if ($rule->withholdsEverything()) {
+                $rule->targetRows()->delete();
+            } elseif ($rule->action === ShippingRuleAction::Prefer) {
+                $rule->targetRows()->whereNotNull('carrier_id')->delete();
+            }
         });
     }
 
     /**
-     * @return BelongsTo<Client, $this>
-     */
-    public function client(): BelongsTo
-    {
-        return $this->belongsTo(Client::class);
-    }
-
-    /**
-     * @return BelongsTo<ShippingMethod, $this>
-     */
-    public function shippingMethod(): BelongsTo
-    {
-        return $this->belongsTo(ShippingMethod::class);
-    }
-
-    /**
-     * @return BelongsTo<CarrierService, $this>
-     */
-    public function carrierService(): BelongsTo
-    {
-        return $this->belongsTo(CarrierService::class);
-    }
-
-    /**
-     * The carrier an *Exclude* rule matches, whether or not the offer's
-     * service is mapped.
+     * The methods it applies to; none means every method.
      *
-     * @return BelongsTo<Carrier, $this>
+     * @return BelongsToMany<ShippingMethod, $this>
      */
-    public function carrier(): BelongsTo
+    public function shippingMethods(): BelongsToMany
     {
-        return $this->belongsTo(Carrier::class);
+        return $this->belongsToMany(ShippingMethod::class);
+    }
+
+    /**
+     * The clients it applies to; none means every client.
+     *
+     * @return BelongsToMany<Client, $this>
+     */
+    public function clients(): BelongsToMany
+    {
+        return $this->belongsToMany(Client::class);
+    }
+
+    /**
+     * @return BelongsToMany<CarrierService, $this>
+     */
+    public function targetServices(): BelongsToMany
+    {
+        return $this->belongsToMany(CarrierService::class, 'shipping_rule_targets')
+            ->wherePivotNotNull('carrier_service_id');
+    }
+
+    /**
+     * A carrier matches every offer it carries, unmapped Amazon services
+     * included.
+     *
+     * @return BelongsToMany<Carrier, $this>
+     */
+    public function targetCarriers(): BelongsToMany
+    {
+        return $this->belongsToMany(Carrier::class, 'shipping_rule_targets')
+            ->wherePivotNotNull('carrier_id');
+    }
+
+    /**
+     * Every target row, service or carrier.
+     */
+    private function targetRows(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('shipping_rule_targets')->where('shipping_rule_id', $this->getKey());
     }
 
     /**
@@ -156,7 +196,48 @@ class ShippingRule extends Model
 
     public function scopeActive(Builder $query): Builder
     {
-        return $query->where('enabled', true)->orderBy('priority');
+        return $query->where('enabled', true)->orderBy('priority')->orderBy('id');
+    }
+
+    /**
+     * Rules in scope on this method: its own and every all-method rule.
+     *
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopeForMethod(Builder $query, ?int $shippingMethodId): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereDoesntHave('shippingMethods')
+            ->when($shippingMethodId !== null, fn (Builder $query) => $query
+                ->orWhereHas('shippingMethods', fn (Builder $query) => $query->whereKey($shippingMethodId))));
+    }
+
+    /**
+     * Rules in scope for this client: its own and every all-client rule.
+     *
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopeForClient(Builder $query, ?int $clientId): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereDoesntHave('clients')
+            ->when($clientId !== null, fn (Builder $query) => $query
+                ->orWhereHas('clients', fn (Builder $query) => $query->whereKey($clientId))));
+    }
+
+    /**
+     * Rules whose only method (`shippingMethods`) or only client (`clients`)
+     * is this one. Deleting it would leave them listing none, which means
+     * every one, so they stop the deletion. A rule listing others too only
+     * narrows when this one goes.
+     *
+     * @param  Builder<ShippingRule>  $query
+     * @param  'shippingMethods'|'clients'  $relation
+     */
+    public function scopeScopedOnlyTo(Builder $query, string $relation, int $id): void
+    {
+        $query->whereHas($relation, fn (Builder $query) => $query->whereKey($id))
+            ->has($relation, '=', 1);
     }
 
     /**
@@ -168,8 +249,24 @@ class ShippingRule extends Model
     public function scopeNamingCarrier(Builder $query, Carrier $carrier): void
     {
         $query->where(fn (Builder $query) => $query
-            ->where('carrier_id', $carrier->getKey())
-            ->orWhereIn('carrier_service_id', $carrier->carrierServices()->select('id')));
+            ->whereHas('targetCarriers', fn (Builder $query) => $query->whereKey($carrier->getKey()))
+            ->orWhereHas('targetServices', fn (Builder $query) => $query->where('carrier_services.carrier_id', $carrier->getKey())));
+    }
+
+    /**
+     * Rules that name this service, which would stop it being deleted.
+     *
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopeNamingService(Builder $query, int $carrierServiceId): void
+    {
+        $query->whereHas('targetServices', fn (Builder $query) => $query->whereKey($carrierServiceId));
+    }
+
+    public function withholdsEverything(): bool
+    {
+        return $this->action === ShippingRuleAction::DontAutoBuy
+            && $this->target_kind === ShippingRuleTargetKind::Everything;
     }
 
     /**
@@ -177,76 +274,100 @@ class ShippingRule extends Model
      */
     public function describe(): string
     {
-        $method = $this->shippingMethod?->name;
+        $methods = $this->shippingMethods->pluck('name');
 
-        return $method !== null ? "“{$this->name}” on {$method}" : "“{$this->name}” (every shipping method)";
+        return $methods->isEmpty()
+            ? "“{$this->name}” (every shipping method)"
+            : "“{$this->name}” on {$methods->implode(', ')}";
     }
 
     /**
-     * How a person reads the rule's target: "Direct · UPS Ground".
+     * How a person reads the rule's targets: "UPS · USPS Priority Mail ·
+     * sold through Amazon Buy Shipping".
      */
-    public function describeTarget(): string
+    public function describeTargets(): string
     {
-        $parts = [$this->source->getLabel()];
-
-        if ($this->carrier_id !== null) {
-            $parts[] = $this->carrier?->label() ?? 'Unknown carrier';
+        if ($this->withholdsEverything()) {
+            return 'Everything';
         }
 
-        $parts[] = $this->any_service
-            ? ($this->source === ShippingRuleSource::Shopify && $this->action === ShippingRuleAction::UseService ? "Shopify's choice (auto)" : 'Any service')
-            : ($this->carrierService ? "{$this->carrierService->carrier->label()} {$this->carrierService->name}" : 'Unknown service');
+        $parts = $this->targetCarriers
+            ->toBase()
+            ->map(fn (Carrier $carrier): string => $carrier->label())
+            ->merge($this->targetServices->loadMissing('carrier')->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}"));
 
-        return implode(' · ', $parts);
+        if ($this->sold_through !== ShippingRuleSoldThrough::Any) {
+            $parts->push($parts->isEmpty() && $this->action === ShippingRuleAction::Prefer && $this->sold_through === ShippingRuleSoldThrough::Shopify
+                ? "Shopify's own choice"
+                : "sold through {$this->sold_through->getLabel()}");
+        }
+
+        return $parts->implode(' · ');
     }
 
     /**
-     * Refuse a rule that says nothing, or two things at once.
+     * Why a rule with these targets can't be saved, or null when it can
+     * (shipping-rules PRD decision 7).
+     *
+     * A rule must name something: a service or carrier, or a Sold through
+     * narrower than Any; Don't auto-buy *everything* names nothing. A Prefer
+     * rule names services only, and since blind purchases can't be compared,
+     * one sold through Shopify names one service at most.
+     *
+     * @param  Collection<int, int>|array<int, int>  $serviceIds
+     * @param  Collection<int, int>|array<int, int>  $carrierIds
+     */
+    public static function incoherence(
+        ShippingRuleAction $action,
+        ShippingRuleTargetKind $targetKind,
+        ShippingRuleSoldThrough $soldThrough,
+        Collection|array $serviceIds,
+        Collection|array $carrierIds,
+    ): ?string {
+        $serviceCount = count(collect($serviceIds)->filter());
+        $carrierCount = count(collect($carrierIds)->filter());
+
+        if ($action === ShippingRuleAction::DontAutoBuy && $targetKind === ShippingRuleTargetKind::Everything) {
+            return null;
+        }
+
+        if ($action === ShippingRuleAction::Prefer && $carrierCount > 0) {
+            return 'A Prefer rule names services, not carriers. To prefer every service of a carrier, list them.';
+        }
+
+        if ($action === ShippingRuleAction::Prefer && $soldThrough === ShippingRuleSoldThrough::Shopify && $serviceCount > 1) {
+            return 'A Prefer rule sold through Shopify names one service at most: Shopify Shipping quotes no prices, so there is nothing to choose between them by.';
+        }
+
+        if ($serviceCount === 0 && $carrierCount === 0 && $soldThrough === ShippingRuleSoldThrough::Any) {
+            return $action === ShippingRuleAction::Prefer
+                ? 'Name at least one service, or a source to sell it.'
+                : 'Name at least one service or carrier, or a source that sells it.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Replace the rule's targets, refusing a set the rule can't name.
+     *
+     * @param  array<int, int>  $serviceIds
+     * @param  array<int, int>  $carrierIds
      *
      * @throws DomainException
      */
-    private function assertCoherent(): void
+    public function syncTargets(array $serviceIds, array $carrierIds = []): void
     {
-        if ($this->getAttribute('action') === null || $this->getAttribute('source') === null) {
-            throw new DomainException('A shipping rule must name an action and a source.');
+        if (($problem = self::incoherence($this->action, $this->target_kind, $this->sold_through, $serviceIds, $carrierIds)) !== null) {
+            throw new DomainException($problem);
         }
 
-        $action = $this->action;
-        $source = $this->source;
+        DB::transaction(function () use ($serviceIds, $carrierIds): void {
+            $this->targetServices()->sync($this->withholdsEverything() ? [] : $serviceIds);
+            $this->targetCarriers()->sync($this->withholdsEverything() || $this->action === ShippingRuleAction::Prefer ? [] : $carrierIds);
+        });
 
-        if (! $source->allowedFor($action)) {
-            throw new DomainException("A {$action->getLabel()} rule cannot name {$source->getLabel()}.");
-        }
-
-        if (($this->carrier_service_id !== null) === (bool) $this->any_service) {
-            throw new DomainException('A shipping rule must name one service or any service, never both or neither.');
-        }
-
-        if ($action === ShippingRuleAction::UseService) {
-            if ($this->carrier_id !== null) {
-                throw new DomainException('Only an Exclude rule can name a carrier.');
-            }
-
-            // Amazon Buy Shipping discovers its services per quote, and Shopify
-            // may choose for itself (`auto`), so they are the only sources a
-            // *Use* rule can leave to choose. Whether the method allows
-            // Shopify's choice is the evaluator's question, not this one's.
-            if ($this->any_service && ! in_array($source, [ShippingRuleSource::Amazon, ShippingRuleSource::Shopify], true)) {
-                throw new DomainException("A Use rule must name a service, except for Amazon Buy Shipping or Shopify's choice.");
-            }
-
-            return;
-        }
-
-        // Every field an *Exclude* rule names must match one rate, and a rate
-        // has one carrier: a service of another carrier would match nothing.
-        if ($this->carrier_id !== null && $this->carrier_service_id !== null
-            && (int) CarrierService::whereKey($this->carrier_service_id)->value('carrier_id') !== (int) $this->carrier_id) {
-            throw new DomainException('An Exclude rule cannot name a carrier and a service of another carrier.');
-        }
-
-        if ($source === ShippingRuleSource::Any && $this->carrier_id === null && $this->any_service) {
-            throw new DomainException('An Exclude rule must name a source, a carrier or a service.');
-        }
+        $this->unsetRelation('targetServices');
+        $this->unsetRelation('targetCarriers');
     }
 }

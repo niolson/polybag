@@ -15,7 +15,6 @@ use App\Enums\CustomsDocumentDelivery;
 use App\Enums\DutiesTerms;
 use App\Enums\PackageStatus;
 use App\Enums\RecipientTaxIdType;
-use App\Enums\ShippingRuleAction;
 use App\Http\Integrations\USPS\Requests\InternationalLabel;
 use App\Http\Integrations\USPS\Requests\PaymentAuthorization;
 use App\Models\BoxSize;
@@ -80,11 +79,7 @@ function snapshotPackage(Client $client, array $shipmentAttributes, string $carr
         ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $service->id,
-    ]);
+    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
 
     $shipment = Shipment::factory()->create($shipmentAttributes + [
         'client_id' => $client->id,

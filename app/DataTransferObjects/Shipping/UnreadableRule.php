@@ -14,20 +14,14 @@ readonly class UnreadableRule
         public int $ruleId,
         public string $ruleName,
         public ?string $conditionType,
-        public ?string $shippingMethodName = null,
     ) {}
 
     /**
-     * Names where the rule lives, so whoever reads it can find it: a rule on
-     * one method is on that method's page, and a rule for every method is
-     * on none (until `shipping-rules/03`).
+     * Names the rule, which lives on the Shipping Rules page whatever its
+     * scope, so whoever reads this can find it there.
      */
     public function message(): string
     {
-        $where = $this->shippingMethodName !== null
-            ? "on the shipping method “{$this->shippingMethodName}”"
-            : 'for every shipping method';
-
-        return "Rule “{$this->ruleName}” {$where} has a condition that can't be checked.";
+        return "Rule “{$this->ruleName}” has a condition that can't be checked.";
     }
 }

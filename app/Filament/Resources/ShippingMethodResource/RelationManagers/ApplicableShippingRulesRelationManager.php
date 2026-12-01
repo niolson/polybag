@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
+
+use App\Enums\ShippingRuleAction;
+use App\Filament\Resources\ShippingRules\ShippingRuleResource;
+use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
+use App\Models\ShippingMethod;
+use App\Models\ShippingRule;
+use App\Services\PostageSources\MethodSourceAllowance;
+use Filament\Resources\RelationManagers\RelationManager;
+use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
+
+/**
+ * Every rule that applies on this method, read-only: its own and every
+ * all-method rule, in priority order (shipping-rules PRD decision 6).
+ *
+ * This is the one place derived warnings belong. Rules are changed on the
+ * Shipping Rules page, which each row links to.
+ */
+class ApplicableShippingRulesRelationManager extends RelationManager
+{
+    protected static string $relationship = 'shippingRules';
+
+    protected static ?string $title = 'Rules that apply here';
+
+    public function isReadOnly(): bool
+    {
+        return true;
+    }
+
+    public function table(Table $table): Table
+    {
+        // Not the `shippingRules` relationship, which holds only the rules
+        // that list this method: rules for every method list none.
+        return $table
+            ->relationship(null)
+            ->query(fn () => ShippingRule::query()
+                ->forMethod($this->method()->id)
+                ->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers'])
+                ->orderBy('priority')
+                ->orderBy('id'))
+            ->description('Change these on the Shipping Rules page. Every matching Don\'t offer and Don\'t auto-buy rule applies; of the matching Prefer rules, only the highest counts.')
+            ->recordUrl(fn (ShippingRule $record): string => self::urlFor($record))
+            ->paginated(false)
+            ->columns([
+                ...ShippingRulesTable::columns(withEnabledToggle: false),
+                IconColumn::make('enabled')
+                    ->boolean(),
+                TextColumn::make('warning')
+                    ->label('Warning')
+                    ->state(fn (ShippingRule $record): ?string => $this->warningFor($record))
+                    ->color('warning')
+                    ->icon('heroicon-o-exclamation-triangle')
+                    ->wrap(),
+            ]);
+    }
+
+    /**
+     * Shown on the Edit page and on the Manager's read-only View page.
+     */
+    public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
+    {
+        return auth()->user()?->can('viewAny', ShippingRule::class) ?? false;
+    }
+
+    /**
+     * What a Prefer target this method's allowance doesn't permit does:
+     * nothing, on this method.
+     */
+    private function warningFor(ShippingRule $rule): ?string
+    {
+        if ($rule->action !== ShippingRuleAction::Prefer) {
+            return null;
+        }
+
+        $unpermitted = app(MethodSourceAllowance::class)->unpermittedPreferTargets($rule, $this->method());
+
+        return $unpermitted === []
+            ? null
+            : implode(', ', $unpermitted).' does nothing here: this method doesn\'t let automation buy it.';
+    }
+
+    private static function urlFor(ShippingRule $rule): string
+    {
+        return ShippingRuleResource::getUrl(
+            auth()->user()?->can('update', $rule) ? 'edit' : 'view',
+            ['record' => $rule],
+        );
+    }
+
+    private function method(): ShippingMethod
+    {
+        /** @var ShippingMethod */
+        return $this->getOwnerRecord();
+    }
+}

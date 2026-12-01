@@ -8,7 +8,7 @@ use App\Filament\Resources\PackageResource\RelationManagers\PackageItemsRelation
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
 use App\Filament\Resources\ShipmentResource\Pages\ViewShipment;
 use App\Filament\Resources\ShipmentResource\RelationManagers\ShipmentItemsRelationManager;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ShippingRulesRelationManager;
+use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Models\DataSource;
 use App\Models\ObservedService;
 use App\Models\Package;
@@ -159,7 +159,7 @@ describe('Shipping rules', function (): void {
      */
     function amazonProgramPickerOffered(): bool
     {
-        $block = collect(ShippingRulesRelationManager::conditionBlocks())
+        $block = collect(ShippingRuleForm::conditionBlocks())
             ->sole(fn (Block $block): bool => $block->getName() === 'amazon_program');
 
         return $block->getMaxItems() !== 0;

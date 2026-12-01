@@ -11,8 +11,7 @@ use App\Enums\CustomsDocumentDelivery;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\StoreWritePermission;
 use App\Filament\Pages\Ship;
 use App\Filament\Resources\DataSources\Pages\EditDataSource;
@@ -241,12 +240,7 @@ it('keeps a rule that selects Shopify Shipping from buying it on a live store in
     $package = liveStoreDemoPackage();
     $source = registerLiveStoreDemoBlindSource();
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,

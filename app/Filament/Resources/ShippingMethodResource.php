@@ -5,9 +5,9 @@ namespace App\Filament\Resources;
 use App\Enums\PostageSourceKind;
 use App\Filament\Resources\ShippingMethodResource\Pages;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\AliasesRelationManager;
+use App\Filament\Resources\ShippingMethodResource\RelationManagers\ApplicableShippingRulesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\CarrierServicesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\PostageSourcesRelationManager;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ShippingRulesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\SpecialServicesRelationManager;
 use App\Models\Location;
 use App\Models\ShippingMethod;
@@ -133,7 +133,7 @@ class ShippingMethodResource extends Resource
             SpecialServicesRelationManager::class,
             AliasesRelationManager::class,
             PostageSourcesRelationManager::class,
-            ShippingRulesRelationManager::class,
+            ApplicableShippingRulesRelationManager::class,
         ];
     }
 
