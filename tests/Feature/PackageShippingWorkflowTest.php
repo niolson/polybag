@@ -1350,11 +1350,10 @@ it('declines auto ship without quoting when a rule in scope has a condition it c
     $this->actingAs($user = User::factory()->create());
     $package = createWorkflowPackage();
 
-    ShippingRule::factory()->excludeService()->create([
+    ShippingRule::factory()->excludeService()->withConditions([$condition])->create([
         'name' => 'Hold oversize',
         'carrier_service_id' => CarrierService::where('service_code', 'GROUND')->value('id'),
         'priority' => 50,
-        'conditions' => [$condition],
     ]);
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
@@ -1383,10 +1382,9 @@ it('declines auto ship without quoting when a rule in scope has a condition it c
 it('warns the packer about a rule it cannot read, and still offers the rates', function (): void {
     $package = createWorkflowPackage();
 
-    ShippingRule::factory()->excludeService()->create([
+    ShippingRule::factory()->excludeService()->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
         'name' => 'Hold oversize',
         'carrier_service_id' => CarrierService::where('service_code', 'GROUND')->value('id'),
-        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
     ]);
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);

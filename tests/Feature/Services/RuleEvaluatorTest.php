@@ -211,12 +211,11 @@ it('matches rule with weight condition when package weight satisfies operator', 
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment, $package);
@@ -230,12 +229,11 @@ it('skips rule with weight condition when weight does not match', function (): v
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 10]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment, $package);
@@ -249,12 +247,11 @@ it('matches weight between condition', function (): void {
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 12]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => 'between', 'value' => 8, 'max_value' => 16]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => 'between', 'value' => 8, 'max_value' => 16]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment, $package);
@@ -270,12 +267,11 @@ it('matches destination_zone condition for continental US', function (): void {
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -291,12 +287,11 @@ it('skips destination_zone condition for non-continental shipment when rule requ
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -312,12 +307,11 @@ it('matches destination_zone condition for non-continental US (AK)', function ()
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_zone', 'data' => ['zone' => 'non_continental_us']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_zone', 'data' => ['zone' => 'non_continental_us']],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -330,12 +324,11 @@ it('matches destination_zone condition for international', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->international()->create();
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_zone', 'data' => ['zone' => 'international']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_zone', 'data' => ['zone' => 'international']],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -351,12 +344,11 @@ it('matches destination_state in condition', function (): void {
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['CA', 'NY', 'TX']]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['CA', 'NY', 'TX']]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -372,12 +364,11 @@ it('skips destination_state not_in condition when state is excluded', function (
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_state', 'data' => ['operator' => 'not_in', 'states' => ['CA', 'NY']]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_state', 'data' => ['operator' => 'not_in', 'states' => ['CA', 'NY']]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -390,12 +381,11 @@ it('matches order_value condition', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['value' => 150.00]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -412,12 +402,11 @@ it('matches item_count condition', function (): void {
         'quantity' => 2,
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'item_count', 'data' => ['operator' => '>=', 'value' => 5]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'item_count', 'data' => ['operator' => '>=', 'value' => 5]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -432,12 +421,11 @@ it('matches channel condition', function (): void {
     $channel = Channel::factory()->create();
     $shipment = ruleShipment()->create(['channel_id' => $channel->id]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'channel', 'data' => ['operator' => 'is', 'channel_id' => $channel->id]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'channel', 'data' => ['operator' => 'is', 'channel_id' => $channel->id]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -451,12 +439,11 @@ it('skips channel is_not condition when channel matches', function (): void {
     $channel = Channel::factory()->create();
     $shipment = ruleShipment()->create(['channel_id' => $channel->id]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => $channel->id]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => $channel->id]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -469,12 +456,11 @@ it('matches residential condition', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->residential()->create();
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'address_type', 'data' => ['type' => 'residential']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'residential', 'data' => ['is_residential' => true]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -490,12 +476,11 @@ it('uses the conservative residential fallback when classification is unknown', 
         'validated_residential' => null,
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'address_type', 'data' => ['type' => 'residential']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'residential', 'data' => ['is_residential' => true]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -508,12 +493,11 @@ it('skips residential condition when shipment is commercial', function (): void 
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->commercial()->create();
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'address_type', 'data' => ['type' => 'residential']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'residential', 'data' => ['is_residential' => true]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -531,14 +515,13 @@ it('requires all conditions to match (AND logic)', function (): void {
     ]);
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+        ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-            ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
-            ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment, $package);
@@ -556,14 +539,13 @@ it('skips rule when one of multiple conditions fails', function (): void {
     ]);
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']], // Fails
+        ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-            ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']], // Fails
-            ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment, $package);
@@ -571,7 +553,7 @@ it('skips rule when one of multiple conditions fails', function (): void {
     expect($result->hasPreSelectedScope())->toBeFalse();
 });
 
-it('matches rule with null conditions (backward compatible)', function (): void {
+it('matches rule with null conditions', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
@@ -587,15 +569,14 @@ it('matches rule with null conditions (backward compatible)', function (): void 
     expect($result->hasPreSelectedScope())->toBeTrue();
 });
 
-it('matches rule with empty conditions array (backward compatible)', function (): void {
+it('matches rule with all of no conditions', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -616,12 +597,11 @@ it('uses calculated weight from items when no package provided', function (): vo
     ]);
 
     // Total calculated weight = 4 * 5 = 20 lbs
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -638,12 +618,11 @@ it('uses validated address fields when available for destination conditions', fu
         'validated_state_or_province' => 'NY', // Corrected by validation
     ]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -656,16 +635,14 @@ it('applies nothing for a rule with a condition it cannot read, and names the ru
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    $use = ShippingRule::factory()->create([
+    $use = ShippingRule::factory()->withConditions([$condition])->create([
         'name' => 'Unreadable use',
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [$condition],
     ]);
-    $exclude = ShippingRule::factory()->excludeService()->create([
+    $exclude = ShippingRule::factory()->excludeService()->withConditions([$condition])->create([
         'name' => 'Unreadable exclude',
         'carrier_service_id' => $service->id,
-        'conditions' => [$condition],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -686,7 +663,7 @@ it('applies nothing for a rule with a condition it cannot read, and names the ru
     'an unknown Amazon program' => [['type' => 'amazon_program', 'data' => ['program' => 'not_a_program']]],
     'a missing channel' => [['type' => 'channel', 'data' => ['operator' => 'is']]],
     'a deleted channel' => [['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => 999999]]],
-    'no residential answer' => [['type' => 'residential', 'data' => []]],
+    'no address type' => [['type' => 'address_type', 'data' => []]],
     'no weight to compare' => [['type' => 'weight', 'data' => ['operator' => '>=']]],
     'an unknown numeric operator' => [['type' => 'order_value', 'data' => ['operator' => '!=', 'value' => 10]]],
 ]);
@@ -696,12 +673,11 @@ it('treats a rule as not matching when another condition definitely does not mat
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['state_or_province' => 'CA', 'validated_state_or_province' => 'CA']);
 
-    ShippingRule::factory()->excludeService()->create([
+    ShippingRule::factory()->excludeService()->withConditions([
+        ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['NY']]],
+        ['type' => 'future_condition_type', 'data' => []],
+    ])->create([
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['NY']]],
-            ['type' => 'future_condition_type', 'data' => []],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -796,12 +772,11 @@ it('matches an Amazon program condition only on an order enrolled in that progra
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['metadata' => $metadata]);
 
-    ShippingRule::factory()->create([
+    ShippingRule::factory()->withConditions([
+        ['type' => 'amazon_program', 'data' => ['program' => $program]],
+    ])->create([
         'action' => ShippingRuleAction::UseService,
         'carrier_service_id' => $service->id,
-        'conditions' => [
-            ['type' => 'amazon_program', 'data' => ['program' => $program]],
-        ],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -1191,7 +1166,7 @@ it('excludes Shopify blind purchases by source, by carrier or by the service a r
         ->and($bySource->excludes(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
 
-it('reads conditions stored as anything but a list as unreadable, not as no conditions', function (string $stored): void {
+it('reads conditions stored in any shape but match-all as unreadable, not as no conditions', function (string $stored): void {
     $service = ruleUpsGround();
     $shipment = ruleShipment()->create();
     $rule = ShippingRule::factory()->excludeService()->create(['carrier_service_id' => $service->id]);
@@ -1205,11 +1180,19 @@ it('reads conditions stored as anything but a list as unreadable, not as no cond
         ->and($result->excludes(ruleDirectRate($service)))->toBeFalse();
 })->with([
     'an empty object' => ['{}'],
-    'a grouped shape' => ['{"match":"all","conditions":[]}'],
+    'the old empty list' => ['[]'],
+    'the old list of conditions' => ['[{"type":"weight","data":{"operator":">=","value":1}}]'],
+    'match any' => ['{"match":"any","conditions":[]}'],
+    'no match' => ['{"conditions":[]}'],
+    'no conditions key' => ['{"match":"all"}'],
+    'conditions as an object' => ['{"match":"all","conditions":{"a":{"type":"weight","data":{}}}}'],
+    'conditions as an empty object' => ['{"match":"all","conditions":{}}'],
+    'conditions as null' => ['{"match":"all","conditions":null}'],
+    'invalid JSON' => ['{"match":'],
     'a scalar' => ['"weight"'],
 ]);
 
-it('still reads a stored empty list or null as no conditions', function (?string $stored): void {
+it('reads all of no conditions, or null, as no conditions', function (?string $stored): void {
     $service = ruleUpsGround();
     $shipment = ruleShipment()->create();
     $rule = ShippingRule::factory()->excludeService()->create(['carrier_service_id' => $service->id]);
@@ -1221,7 +1204,7 @@ it('still reads a stored empty list or null as no conditions', function (?string
     expect($result->hasUnreadableRules())->toBeFalse()
         ->and($result->excludes(ruleDirectRate($service)))->toBeTrue();
 })->with([
-    'an empty list' => ['[]'],
+    'all of nothing' => ['{"match":"all","conditions":[]}'],
     'null' => [null],
 ]);
 
@@ -1229,10 +1212,9 @@ it('names the shipping method an unreadable rule is on', function (): void {
     $method = ShippingMethod::factory()->create(['name' => 'Economy']);
     $shipment = ruleShipment()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->excludeService()->create([
+    ShippingRule::factory()->excludeService()->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
         'name' => 'Hold oversize',
         'shipping_method_id' => $method->id,
-        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -1245,9 +1227,8 @@ it('ignores an unreadable rule outside the shipment\'s scope', function (array $
     $client = Client::factory()->create();
     $shipment = ruleShipment()->create(['shipping_method_id' => $method->id, 'client_id' => $client->id]);
 
-    ShippingRule::factory()->excludeService()->create([
+    ShippingRule::factory()->excludeService()->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
         ...$scope,
-        'conditions' => [['type' => 'future_condition_type', 'data' => []]],
     ]);
 
     expect(app(RuleEvaluator::class)->evaluate($shipment)->hasUnreadableRules())->toBeFalse();

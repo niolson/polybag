@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\ShippingRuleCondition;
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSource;
 use App\Filament\Resources\Carriers\Pages\EditCarrier;
@@ -12,11 +13,15 @@ use App\Models\Client;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\User;
+use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\EditAction;
 use Filament\Actions\Testing\TestAction;
+use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
+use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
@@ -47,9 +52,115 @@ it('creates a rule with an Amazon program condition', function (): void {
 
     $rule = ShippingRule::where('shipping_method_id', $method->id)->sole();
 
-    expect(array_values($rule->conditions))->toBe([
-        ['type' => 'amazon_program', 'data' => ['program' => 'prime']],
+    expect($rule->conditions)->toBe([
+        'match' => 'all',
+        'conditions' => [['type' => 'amazon_program', 'data' => ['program' => 'prime']]],
     ]);
+});
+
+it('stores a rule with no conditions as all of nothing', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $service = CarrierService::factory()->uspsPriority()->create();
+    $method->carrierServices()->attach($service);
+
+    rulesManager($method)
+        ->callAction(TestAction::make(CreateAction::class)->table(), [
+            'name' => 'Always Priority',
+            'action' => ShippingRuleAction::UseService->value,
+            'source' => ShippingRuleSource::Direct->value,
+            'carrier_service_id' => $service->id,
+            'enabled' => true,
+        ])
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::where('shipping_method_id', $method->id)->sole()->conditions)
+        ->toBe(['match' => 'all', 'conditions' => []]);
+});
+
+it('loads a rule\'s conditions into the form and saves them back in the stored shape', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $service = CarrierService::factory()->uspsPriority()->create();
+    $method->carrierServices()->attach($service);
+    $conditions = [
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+        ['type' => 'address_type', 'data' => ['type' => 'commercial']],
+    ];
+    $rule = ShippingRule::factory()->withConditions($conditions)->create([
+        'shipping_method_id' => $method->id,
+        'carrier_service_id' => $service->id,
+    ]);
+
+    rulesManager($method)
+        ->mountAction(TestAction::make(EditAction::class)->table($rule))
+        ->assertSchemaStateSet(fn (array $state): bool => array_values($state['conditions']) === $conditions)
+        ->callMountedAction()
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->conditions)->toBe(['match' => 'all', 'conditions' => $conditions]);
+});
+
+/**
+ * A rule whose stored conditions are in the format from before
+ * `shipping-rules/02`, written past the model's cast.
+ */
+function oldFormatRule(ShippingMethod $method): ShippingRule
+{
+    $service = CarrierService::factory()->upsGround()->create();
+    $rule = ShippingRule::factory()->excludeService()->create([
+        'name' => 'Old heavy exclusion',
+        'shipping_method_id' => $method->id,
+        'carrier_service_id' => $service->id,
+        'priority' => 5,
+    ]);
+    DB::table('shipping_rules')->where('id', $rule->id)
+        ->update(['conditions' => '[{"type":"weight","data":{"operator":">=","value":50}}]']);
+
+    return $rule->fresh();
+}
+
+it('marks a rule whose conditions can\'t be read instead of showing it as always', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $rule = oldFormatRule($method);
+
+    rulesManager($method)
+        ->assertTableColumnStateSet('conditions_summary', "Can't be checked — delete or rebuild", $rule);
+});
+
+it('refuses to save a rule whose conditions can\'t be read with no conditions', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $rule = oldFormatRule($method);
+    $stored = DB::table('shipping_rules')->where('id', $rule->id)->value('conditions');
+
+    rulesManager($method)
+        ->mountAction(TestAction::make(EditAction::class)->table($rule))
+        ->assertSchemaStateSet(['conditions' => []])
+        ->fillForm(['priority' => 1])
+        ->callMountedAction()
+        ->assertHasFormErrors(['conditions']);
+
+    // Saved as "all of nothing", the exclusion would match every shipment.
+    expect(DB::table('shipping_rules')->where('id', $rule->id)->value('conditions'))->toBe($stored);
+});
+
+it('saves a rule whose conditions can\'t be read once its conditions are added again', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $rule = oldFormatRule($method);
+    $conditions = [['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 50]]];
+
+    rulesManager($method)
+        ->callAction(TestAction::make(EditAction::class)->table($rule), ['conditions' => $conditions])
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->conditionList())->toBe($conditions);
+});
+
+it('offers one condition block per registered condition', function (): void {
+    $blocks = array_map(fn (Block $block): string => $block->getName(), ShippingRulesRelationManager::conditionBlocks());
+
+    expect($blocks)->toBe(array_map(
+        fn (ShippingRuleCondition $condition): string => $condition->key(),
+        app(ShippingRuleConditions::class)->all(),
+    ));
 });
 
 it('requires a program on an Amazon program condition', function (): void {
@@ -75,14 +186,15 @@ it('requires a program on an Amazon program condition', function (): void {
     expect(ShippingRule::where('shipping_method_id', $method->id)->exists())->toBeFalse();
 });
 
-it('summarizes an Amazon program condition by the program name', function (): void {
-    expect(ShippingRulesRelationManager::summarizeConditions([
-        ['type' => 'amazon_program', 'data' => ['program' => 'prime']],
-    ]))->toBe('Amazon Prime')
-        ->and(ShippingRulesRelationManager::summarizeConditions([
-            ['type' => 'amazon_program', 'data' => ['program' => 'premium']],
-            ['type' => 'residential', 'data' => ['is_residential' => true]],
-        ]))->toBe('Amazon Premium, Residential');
+it('summarizes a rule\'s conditions in the table', function (): void {
+    $method = ShippingMethod::factory()->create();
+    $rule = ShippingRule::factory()->withConditions([
+        ['type' => 'amazon_program', 'data' => ['program' => 'premium']],
+        ['type' => 'address_type', 'data' => ['type' => 'residential']],
+    ])->create(['shipping_method_id' => $method->id]);
+
+    rulesManager($method)
+        ->assertTableColumnStateSet('conditions_summary', 'Amazon Premium, Residential', $rule);
 });
 
 function rulesManager(ShippingMethod $method): Testable

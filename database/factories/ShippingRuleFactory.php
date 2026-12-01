@@ -66,6 +66,16 @@ class ShippingRuleFactory extends Factory
         ]);
     }
 
+    /**
+     * Conditions that must all match, in the stored shape.
+     *
+     * @param  list<array{type: string, data: array<string, mixed>}>  $conditions
+     */
+    public function withConditions(array $conditions): static
+    {
+        return $this->state(fn () => ['conditions' => ShippingRule::allOf($conditions)]);
+    }
+
     public function priority(int $priority): static
     {
         return $this->state(fn () => ['priority' => $priority]);
