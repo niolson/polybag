@@ -49,6 +49,7 @@ use App\Filament\Widgets\ShippedShipmentsChart;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
+use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Location;
 use App\Models\Package;
@@ -701,6 +702,33 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     })->with([
         'View page' => [ViewShippingMethod::class],
         'Edit page' => [EditShippingMethod::class],
+    ]);
+
+    it('lets only an Admin exclude a service from rate shopping', function (Role $role, bool $changes): void {
+        $this->actingAs(User::factory()->admin()->create());
+        $method = ShippingMethod::factory()->create();
+        $service = CarrierService::factory()->create();
+        $method->carrierServices()->attach($service);
+        $tab = Livewire::test(CarrierServicesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class]);
+
+        $this->actingAs(User::factory()->create(['role' => $role]));
+
+        // A Manager never sees this tab, but an editable column never asks
+        // the policy, so the column says it too.
+        $relationManager = $tab->instance();
+
+        if (! $relationManager instanceof CarrierServicesRelationManager) {
+            throw new LogicException('Expected the services tab.');
+        }
+
+        expect($relationManager->getTable()->getColumn('excluded_from_rate_shopping')?->isDisabled())->toBe(! $changes);
+
+        $tab->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $service->getKey(), true);
+
+        expect($method->serviceIdsExcludedFromRateShopping() === [$service->id])->toBe($changes);
+    })->with([
+        'Manager' => [Role::Manager, false],
+        'Admin' => [Role::Admin, true],
     ]);
 
     it('shows the services tabs to an Admin only', function (Role $role, bool $sees): void {

@@ -533,3 +533,122 @@ it('still refuses a Don\'t offer rule\'s service at purchase', function (): void
         ->and($result->title)->toBe('Excluded by Shipping Rule')
         ->and($result->message)->toContain('“No Ground”');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Exclude from rate shopping — `shipping-rules/04`
+|--------------------------------------------------------------------------
+|
+| A service the method lists can be reserved for rules: rate shopping skips
+| it whichever source sells it, a Prefer rule buys it, and a packer can
+| still choose it (PRD decision 1).
+|
+*/
+
+function excludeFromRateShopping(ShippingMethod $method, CarrierService $service): void
+{
+    $method->carrierServices()->updateExistingPivot($service->id, ['excluded_from_rate_shopping' => true]);
+}
+
+it('never rate shops a service the method excludes from rate shopping, direct or mapped Amazon', function (bool $soldByAmazon): void {
+    excludeFromRateShopping($this->method, $this->ground);
+    sourceRuleAdapter([
+        $soldByAmazon ? sourceRuleAmazonRate($this->ground, 3.00) : sourceRuleDirectRate($this->ground, 3.00),
+        sourceRuleDirectRate($this->express, 12.00),
+    ]);
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+})->with(['direct' => false, 'mapped Amazon' => true]);
+
+it('leaves an unmapped Amazon service to rate shopping, since it names no catalog service', function (): void {
+    excludeFromRateShopping($this->method, $this->ground);
+    $this->method->postageSources()->where('source_kind', PostageSourceKind::Amazon)->update(['unlisted_services' => UnlistedServices::Any]);
+    sourceRuleAdapter([
+        new RateResponse(
+            carrier: 'MockCarrier',
+            serviceCode: 'MYSTERY',
+            serviceName: 'Mystery',
+            price: 2.00,
+            observedService: new ObservedServiceIdentity(source: 'amazon', externalCarrierId: 'MOCK', externalServiceId: 'MYSTERY'),
+        ),
+        sourceRuleDirectRate($this->ground, 1.00),
+        sourceRuleDirectRate($this->express, 12.00),
+    ]);
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(2.00);
+});
+
+it('buys a service excluded from rate shopping when a Prefer rule picks it', function (bool $soldByAmazon): void {
+    excludeFromRateShopping($this->method, $this->express);
+    sourceRuleAdapter([
+        sourceRuleDirectRate($this->ground, 3.00),
+        $soldByAmazon ? sourceRuleAmazonRate($this->express, 12.00) : sourceRuleDirectRate($this->express, 12.00),
+    ]);
+
+    ShippingRule::factory()->prefer($this->express)->forMethods($this->method)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+})->with(['direct' => false, 'mapped Amazon' => true]);
+
+it('rate shops past a late Prefer target excluded from rate shopping', function (): void {
+    $this->package->shipment->update(['deliver_by' => now()->addDays(3)]);
+    excludeFromRateShopping($this->method, $this->express);
+    sourceRuleAdapter([sourceRuleDatedRate($this->express, 3.00, days: 5), sourceRuleDatedRate($this->ground, 12.00, days: 2)]);
+
+    ShippingRule::factory()->prefer($this->express)->forMethods($this->method)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+});
+
+it('declines honestly when only a service excluded from rate shopping is quoted, and a packer can still buy it', function (): void {
+    excludeFromRateShopping($this->method, $this->ground);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00)]);
+
+    $selection = app(UnattendedRateSelector::class)->select($this->package);
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($selection->rate)->toBeNull()
+        ->and($selection->attendedAlternativeAvailable)->toBeTrue()
+        ->and($result->success)->toBeFalse()
+        ->and($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe('Reserved for Shipping Rules')
+        ->and($result->message)->toContain('MockCarrier Ground')
+        ->and($result->message)->toContain('excludes it from rate shopping')
+        ->and($result->message)->not->toContain('No shipping rates available')
+        ->and($this->package->fresh()->status)->toBe(PackageStatus::Unshipped);
+
+    // Packers are unaffected: the Ship page lists it, and buying it goes through.
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+    $bought = app(PackageShippingWorkflow::class)->ship(
+        $this->package,
+        new PackageShippingRequest(selectedRate: quotedDirectly($this->package, sourceRuleDirectRate($this->ground, 9.00)), userId: auth()->id()),
+    );
+
+    expect($options->rateOptions)->toHaveCount(1)
+        ->and($bought->success)->toBeTrue("{$bought->title}: {$bought->message}")
+        ->and($this->package->fresh()->status)->toBe(PackageStatus::Shipped);
+});
+
+it('names a service excluded from rate shopping beside another reason nothing was bought', function (): void {
+    $this->package->shipment->update(['deliver_by' => now()->addDays(1)]);
+    $this->method->update(['excludes_late_rates' => true]);
+    excludeFromRateShopping($this->method, $this->ground);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 3.00, days: 1), sourceRuleDatedRate($this->express, 12.00, days: 5)]);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($result->title)->toBe('No On-Time Rates')
+        ->and($result->message)->toContain('Automation buys MockCarrier Ground only when a Prefer shipping rule picks it');
+});
+
+it('reports a deactivated service as inactive, never as reserved for rules', function (): void {
+    excludeFromRateShopping($this->method, $this->ground);
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 3.00)]);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Inactive Services Only')
+        ->and($result->message)->not->toContain('rate shopping');
+});

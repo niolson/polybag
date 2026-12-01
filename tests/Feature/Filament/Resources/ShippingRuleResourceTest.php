@@ -327,6 +327,58 @@ it('warns that a Prefer target the method\'s allowance doesn\'t permit does noth
         ->assertTableColumnStateSet('warning', null, $amazon);
 });
 
+it('warns about a service excluded from rate shopping until an enabled Prefer rule that could buy it targets it', function (): void {
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $method = ShippingMethod::factory()->create();
+    $method->carrierServices()->attach($priority, ['excluded_from_rate_shopping' => true]);
+    $warning = "Automation never buys {$priority->carrier->label()} {$priority->name} on this method";
+
+    $see = fn (bool $warns) => Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method->fresh(), 'pageClass' => ViewShippingMethod::class])
+        ->{$warns ? 'assertSee' : 'assertDontSee'}($warning);
+
+    $see(true);
+
+    // None of these covers it: disabled, for another method, or sold
+    // through a source this method doesn't let sell.
+    ShippingRule::factory()->prefer($priority)->disabled()->create();
+    ShippingRule::factory()->prefer($priority)->forMethods(ShippingMethod::factory()->create())->create();
+    ShippingRule::factory()->prefer($priority)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+    $see(true);
+
+    // A rule for every method does.
+    ShippingRule::factory()->prefer($priority)->create();
+    $see(false);
+});
+
+it('counts a Prefer rule naming only a priced source as buying a service excluded from rate shopping', function (): void {
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $method = ShippingMethod::factory()->create();
+    $method->carrierServices()->attach($priority, ['excluded_from_rate_shopping' => true]);
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
+    $warning = "Automation never buys {$priority->carrier->label()} {$priority->name} on this method";
+
+    $see = fn (bool $warns) => Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method->fresh(), 'pageClass' => EditShippingMethod::class])
+        ->{$warns ? 'assertSee' : 'assertDontSee'}($warning);
+
+    // Sold through Shopify with no service is Shopify's own choice, which
+    // names no service.
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
+    $see(true);
+
+    // Sold through Direct with no service prefers any direct rate, Priority's included.
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Direct)->create();
+    $see(false);
+});
+
+it('does not warn about a service the method lists without excluding it from rate shopping', function (): void {
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $method = ShippingMethod::factory()->create();
+    $method->carrierServices()->attach($priority);
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
+        ->assertDontSee('Automation never buys');
+});
+
 // --- Deletion guards --------------------------------------------------------
 
 it('refuses to delete a service a rule names, naming the rule', function (): void {

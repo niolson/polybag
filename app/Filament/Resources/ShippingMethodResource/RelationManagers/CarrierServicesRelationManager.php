@@ -13,6 +13,11 @@ use Filament\Tables\Table;
 
 class CarrierServicesRelationManager extends RelationManager
 {
+    /**
+     * What the flag means (shipping-rules PRD decision 1).
+     */
+    private const EXCLUDED_FROM_RATE_SHOPPING_HELP = 'Automation buys this service only when a shipping rule prefers it. Packers can still choose it.';
+
     protected static string $relationship = 'carrierServices';
 
     public function form(Schema $form): Schema
@@ -29,6 +34,7 @@ class CarrierServicesRelationManager extends RelationManager
     {
         return $table
             ->recordTitleAttribute('name')
+            ->description('Exclude from rate shopping: '.self::EXCLUDED_FROM_RATE_SHOPPING_HELP)
             ->columns([
                 CarrierLogoColumn::make('carrier.name', fn ($record) => $record->carrier),
                 Tables\Columns\TextColumn::make('service_code'),
@@ -44,13 +50,25 @@ class CarrierServicesRelationManager extends RelationManager
                         ! $record->carrier?->active => "{$record->carrier?->label()} is inactive: nothing buys this service. Its offers show grayed out on the Ship page.",
                         default => null,
                     }),
+                Tables\Columns\CheckboxColumn::make('excluded_from_rate_shopping')
+                    ->label('Exclude from rate shopping')
+                    ->tooltip(self::EXCLUDED_FROM_RATE_SHOPPING_HELP)
+                    // An editable column never asks the policy, so the
+                    // Admin-only rule (`warehouse-permissions/02`) is said here.
+                    ->disabled(fn (): bool => ! (auth()->user()?->can('update', $this->getOwnerRecord()) ?? false)),
             ])
             ->filters([
                 //
             ])
             ->headerActions([
                 Actions\AttachAction::make()
-                    ->preloadRecordSelect(),
+                    ->preloadRecordSelect()
+                    ->schema(fn (Actions\AttachAction $action): array => [
+                        $action->getRecordSelect(),
+                        Forms\Components\Checkbox::make('excluded_from_rate_shopping')
+                            ->label('Exclude from rate shopping')
+                            ->helperText(self::EXCLUDED_FROM_RATE_SHOPPING_HELP),
+                    ]),
             ])
             ->recordActions([
                 Actions\DetachAction::make(),

@@ -12,6 +12,7 @@ use App\DataTransferObjects\Shipping\RuleExclusion;
 use App\DataTransferObjects\Shipping\RulePreference;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
 use App\DataTransferObjects\Shipping\UnreadableRule;
+use App\Enums\AutomationSelectionMode;
 use App\Models\Package;
 use App\Models\ShippingMethod;
 use App\Services\AddressReferenceService;
@@ -62,7 +63,9 @@ class UnattendedRateSelector
      * every Don't offer, then every Don't auto-buy, then the highest-priority
      * Prefer, which buys only an on-time target, then rate shopping. What
      * Don't auto-buy withheld is still a packer's to buy, so a decline it
-     * caused names the rule and offers the Ship page.
+     * caused names the rule and offers the Ship page. Rate shopping skips a
+     * service the method excludes from rate shopping, a Prefer rule does not,
+     * and a decline that caused names the service (PRD decision 1).
      *
      * Either way, a connection that does not sell postage was never asked, so
      * nothing it would sell reaches automation (ADR-0006 decision 6).
@@ -195,7 +198,14 @@ class UnattendedRateSelector
             $targets = $rates->filter(fn (RateResponse $rate): bool => $preference->matchesRate($rate))->values();
             $preferred = $targets->isEmpty()
                 ? null
-                : $this->rateSelector->selectForAutomation($targets, $deadline, $method, $requirements->requiringOnTime(), $sourceTermsDestination);
+                : $this->rateSelector->selectForAutomation(
+                    $targets,
+                    $deadline,
+                    $method,
+                    $requirements->requiringOnTime(),
+                    $sourceTermsDestination,
+                    mode: AutomationSelectionMode::Preferring,
+                );
 
             if ($preferred?->rate !== null) {
                 return $finish($preferred);
@@ -208,17 +218,28 @@ class UnattendedRateSelector
             ]);
         }
 
-        $selection = $this->rateSelector->selectForAutomation($rates, $deadline, $method, $requirements, $sourceTermsDestination, $withheldRates);
+        $selection = $this->rateSelector->selectForAutomation(
+            $rates,
+            $deadline,
+            $method,
+            $requirements,
+            $sourceTermsDestination,
+            $withheldRates,
+            AutomationSelectionMode::RateShopping,
+        );
+
+        /** @var Collection<int, BlindPurchaseOffer> $blindOffersReservedForRules */
+        $blindOffersReservedForRules = collect();
 
         if ($selection->rate === null) {
-            $blindOffer = $this->shippingRateService->soleBlindPurchaseOfferForAutomation(
-                $package->id,
-                $ruleResult->excludesBlindOffer(...),
-            );
+            // A blind purchase requesting a service the method excludes from
+            // rate shopping is reserved for a Prefer rule, like a rate for
+            // it. Shopify's own choice names no service and is never reserved.
+            $excludedFromRateShopping = $method->serviceIdsExcludedFromRateShopping();
+            $reservesBlindOffer = fn (BlindPurchaseOffer $offer): bool => $offer->carrierServiceId !== null
+                && in_array($offer->carrierServiceId, $excludedFromRateShopping, true);
 
-            if ($blindOffer && $withheld($ruleResult->withholdingRuleForBlindOffer($blindOffer))) {
-                $blindOffer = null;
-            }
+            $blindOffer = $this->soleBlindOfferForRateShopping($package, $ruleResult, $reservesBlindOffer, $withheld, $holdBlind, $blindOffersReservedForRules);
 
             if ($blindOffer && ! $holdBlind($blindOffer)) {
                 return new UnattendedRateSelection(
@@ -246,6 +267,8 @@ class UnattendedRateSelector
             heldForSourceTerms: $selection->heldForSourceTerms,
             sourceTermsDestination: $selection->sourceTermsDestination,
             withheldByRules: $selection->withheldByRules,
+            reservedForRules: $selection->reservedForRules,
+            blindOffersReservedForRules: $blindOffersReservedForRules,
         ));
 
         return $selection->rate === null && $selection->blindOffer === null
@@ -254,9 +277,75 @@ class UnattendedRateSelector
     }
 
     /**
+     * The sole-choice blind purchase rate shopping may buy, before the hold
+     * for source-decided duties terms, which the caller applies.
+     *
+     * The sole choice is found first as if no service were excluded from
+     * rate shopping, so the flag is blamed only when it is what stopped the
+     * purchase. Then, in the order rates are refused:
+     *
+     * - a Don't auto-buy rule withholding it is named, as for a rate;
+     * - a destination whose source-decided terms are unverified holds it,
+     *   since a Prefer rule could not buy it there either;
+     * - otherwise a flagged service is reserved for rules and recorded.
+     *
+     * With no sole choice, a flagged offer leaves the count as a Don't offer
+     * exclusion would, so it can't make the sole choice look like two:
+     * Shopify's own choice beside a flagged service is the sole choice. Nothing
+     * is recorded as reserved then. With two sources, or several offers left,
+     * un-flagging the service would not let automation buy either.
+     *
+     * @param  \Closure(BlindPurchaseOffer): bool  $reservesBlindOffer
+     * @param  \Closure(?RuleExclusion): bool  $withheld
+     * @param  \Closure(BlindPurchaseOffer): bool  $holdBlind
+     * @param  Collection<int, BlindPurchaseOffer>  $reservedForRules  Filled with the sole choice the flag reserved
+     */
+    private function soleBlindOfferForRateShopping(
+        Package $package,
+        RuleEvaluationResult $ruleResult,
+        \Closure $reservesBlindOffer,
+        \Closure $withheld,
+        \Closure $holdBlind,
+        Collection $reservedForRules,
+    ): ?BlindPurchaseOffer {
+        $sole = $this->shippingRateService->soleBlindPurchaseOfferForAutomation(
+            $package->id,
+            $ruleResult->excludesBlindOffer(...),
+        );
+
+        if ($sole === null) {
+            $sole = $this->shippingRateService->soleBlindPurchaseOfferForAutomation(
+                $package->id,
+                fn (BlindPurchaseOffer $offer): bool => $ruleResult->excludesBlindOffer($offer) || $reservesBlindOffer($offer),
+            );
+
+            return $sole === null || $withheld($ruleResult->withholdingRuleForBlindOffer($sole)) ? null : $sole;
+        }
+
+        if ($withheld($ruleResult->withholdingRuleForBlindOffer($sole))) {
+            return null;
+        }
+
+        if (! $reservesBlindOffer($sole)) {
+            return $sole;
+        }
+
+        if ($holdBlind($sole)) {
+            return null;
+        }
+
+        $reservedForRules->push($sole);
+
+        return null;
+    }
+
+    /**
      * The blind purchase a Prefer rule sold through Shopify names, if
      * automation may buy it here: the method's allowance permits it, no Don't
      * offer rule removed it and no Don't auto-buy rule withheld it.
+     *
+     * The method excluding its service from rate shopping does not stop it: a
+     * Prefer rule is what that flag reserves the service for.
      *
      * @param  \Closure(?RuleExclusion): bool  $withheld
      */
@@ -414,7 +503,8 @@ class UnattendedRateSelector
                 .$this->amazonShippingNote($selection)
                 .$this->contentRestrictionNote($selection)
                 .$this->deactivatedNote($selection)
-                    .$this->droppedRatesNote($package)
+                .$this->reservedForRulesNote($selection)
+                .$this->droppedRatesNote($package)
                 .'Ship this package from the Ship page, where a person chooses it.',
             );
         }
@@ -425,7 +515,24 @@ class UnattendedRateSelector
                 'This package was quoted, but automation never buys '.$selection->contentRestrictedSummary()
                 .': the service is valid only for restricted contents, and nothing in PolyBag vouches for what this package holds. '
                 .$this->deactivatedNote($selection)
+                .$this->reservedForRulesNote($selection)
                 .'Ship it from the Ship page, where a person checks the contents and chooses the rate.',
+            );
+        }
+
+        if (! $selection->notAllowedAnything() && $selection->reservedForRulesAnything()) {
+            logger()->info('Rate shopping skipped services the shipping method excludes from rate shopping', [
+                'package_id' => $package->id,
+                'shipping_method' => $selection->shippingMethodName,
+                'reserved' => $selection->reservedForRulesSummary(),
+            ]);
+
+            return PackageShippingResult::attendedSelectionRequired(
+                'Reserved for Shipping Rules',
+                'This package was offered '.$selection->reservedForRulesSummary().', but '.$this->methodPhrase($selection)
+                .' excludes it from rate shopping, so automation buys it only when a Prefer shipping rule picks it. '
+                .$this->deactivatedNote($selection)
+                .'Ship this package from the Ship page, where a person chooses the rate, or add a Prefer rule for the service.',
             );
         }
 
@@ -449,6 +556,7 @@ class UnattendedRateSelector
             .$this->contentRestrictionNote($selection)
             .$this->deactivatedNote($selection)
             .$this->sourceTermsNote($selection)
+            .$this->reservedForRulesNote($selection)
             .'Add the service to the shipping method or allow its source any service, or ship this package from the Ship page, where a person chooses the rate.',
         );
     }
@@ -486,6 +594,19 @@ class UnattendedRateSelector
         return $selection->deactivatedAnything()
             ? 'Nothing buys '.$selection->deactivatedSummary()
                 .', because the service or its carrier is inactive. '
+            : '';
+    }
+
+    /**
+     * A sentence naming the services rate shopping skipped beside another
+     * refusal, so an operator does not expect fixing that one alone to have
+     * automation buy them. Only a Prefer rule would.
+     */
+    private function reservedForRulesNote(UnattendedRateSelection $selection): string
+    {
+        return $selection->reservedForRulesAnything()
+            ? 'Automation buys '.$selection->reservedForRulesSummary()
+                .' only when a Prefer shipping rule picks it, because the shipping method excludes it from rate shopping. '
             : '';
     }
 
@@ -620,6 +741,7 @@ class UnattendedRateSelector
             .$this->contentRestrictionNote($selection)
             .$this->deactivatedNote($selection)
             .$this->sourceTermsNote($selection)
+            .$this->reservedForRulesNote($selection)
             .'Ship it from the Ship page, where a person chooses the rate, or change the requirement on the shipping method.',
         );
     }

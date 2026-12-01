@@ -11,6 +11,7 @@ use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\SourceServiceMapping;
 use App\Services\RateSelector;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * What a shipping method allows a Prefer rule to pick from — ADR-0006
@@ -115,6 +116,54 @@ class MethodSourceAllowance
             ->loadMissing('carrier')
             ->toBase()
             ->reject(fn (CarrierService $service): bool => $this->permitsTarget($rule->sold_through, $service, $method))
+            ->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}")
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The services this method excludes from rate shopping that no enabled
+     * Prefer rule in scope here could buy, by name. Automation never buys
+     * them on this method (shipping-rules PRD decision 1).
+     *
+     * A Prefer rule covers a service when it names it, or names no service
+     * through a priced source, and its Sold through could sell it here. A rule for every method counts, and so does one
+     * scoped to particular clients: it buys the service for some shipments.
+     *
+     * @return list<string>
+     */
+    public function servicesNoPreferRuleBuys(ShippingMethod $method): array
+    {
+        $excluded = $method->serviceIdsExcludedFromRateShopping();
+
+        if ($excluded === []) {
+            return [];
+        }
+
+        // A Prefer rule naming no service prefers anything its source sells,
+        // so it can buy a flagged service too, except through Shopify, where
+        // naming none means Shopify's own choice.
+        $preferRules = ShippingRule::query()
+            ->active()
+            ->forMethod($method->id)
+            ->where('action', ShippingRuleAction::Prefer)
+            ->where(fn (Builder $query) => $query
+                ->whereHas('targetServices', fn (Builder $query) => $query->whereKey($excluded))
+                ->orWhere(fn (Builder $query) => $query
+                    ->whereDoesntHave('targetServices')
+                    ->where('sold_through', '!=', ShippingRuleSoldThrough::Shopify)))
+            ->with('targetServices')
+            ->get();
+
+        return CarrierService::query()
+            ->whereKey($excluded)
+            ->with('carrier')
+            ->orderBy('name')
+            ->get()
+            ->reject(fn (CarrierService $service): bool => $preferRules->contains(
+                fn (ShippingRule $rule): bool => ($rule->targetServices->isEmpty() || $rule->targetServices->contains('id', $service->id))
+                    && $this->permitsTarget($rule->sold_through, $service, $method),
+            ))
             ->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}")
             ->values()
             ->all();
