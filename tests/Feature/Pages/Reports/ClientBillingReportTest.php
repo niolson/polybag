@@ -2,6 +2,7 @@
 
 use App\Enums\Role;
 use App\Filament\Pages\Reports\ClientBillingReport;
+use App\Filament\Support\LocalDateRange;
 use App\Models\Client;
 use App\Models\Location;
 use App\Models\Package;
@@ -15,10 +16,16 @@ use Illuminate\Support\Facades\DB;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
-/** A date inside the report's default filter window, which is last month. */
+/**
+ * A date inside the report's default filter window, which is last month in the
+ * default Location's timezone. Worked out from the local date as the report
+ * does, then stored in UTC: from UTC's date, it misses the window for the first
+ * hours of each UTC month.
+ */
 function lastMonth(): Carbon
 {
-    return now()->subMonthNoOverflow()->startOfMonth()->addDay()->setTime(12, 0);
+    return Carbon::instance(LocalDateRange::now()->subMonthNoOverflow()->startOfMonth()->addDay()->setTime(12, 0))
+        ->setTimezone(config('app.timezone'));
 }
 
 function billingRow(ClientBillingReport $page, int $clientId): ?object
@@ -692,4 +699,13 @@ it('flags a DDP label with no duties recorded rather than billing it silently', 
 
     expect($columns['Duties'])->toBe('0.00')
         ->and($columns['Unrecorded Duties'])->toBe('1');
+});
+
+it('keeps lastMonth() inside the default window in the first hours of a UTC month', function (): void {
+    $this->travelTo(Carbon::parse('2026-12-01 02:34:00', 'UTC'));
+
+    $bounds = LocalDateRange::utcBounds(ClientBillingReport::defaultFrom(), ClientBillingReport::defaultUntil());
+    $shippedAt = lastMonth()->format('Y-m-d H:i:s');
+
+    expect($shippedAt >= $bounds['from'] && $shippedAt < $bounds['until'])->toBeTrue();
 });
