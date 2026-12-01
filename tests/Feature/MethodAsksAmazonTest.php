@@ -10,6 +10,7 @@ use App\Models\CarrierService;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\User;
+use Filament\Actions\AttachAction;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -145,5 +146,26 @@ describe('the method\'s carrier services', function (): void {
             ->assertTableColumnStateSet('active', true, $active)
             ->assertTableColumnStateSet('active', false, $inactive)
             ->assertTableColumnStateSet('active', false, $inactiveCarrier);
+    });
+
+    it('lets an Admin exclude a listed service from rate shopping, on the row or when attaching it', function (): void {
+        $method = ShippingMethod::factory()->create();
+        $listed = CarrierService::factory()->uspsGroundAdvantage()->create();
+        $attached = CarrierService::factory()->uspsPriority()->create();
+        $method->carrierServices()->attach($listed);
+
+        Livewire::test(CarrierServicesRelationManager::class, [
+            'ownerRecord' => $method,
+            'pageClass' => EditShippingMethod::class,
+        ])
+            ->assertTableColumnStateSet('excluded_from_rate_shopping', false, $listed)
+            ->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $listed->getKey(), true)
+            ->callAction(TestAction::make(AttachAction::class)->table(), [
+                'recordId' => $attached->id,
+                'excluded_from_rate_shopping' => true,
+            ])
+            ->assertHasNoActionErrors();
+
+        expect($method->serviceIdsExcludedFromRateShopping())->toEqualCanonicalizing([$listed->id, $attached->id]);
     });
 });

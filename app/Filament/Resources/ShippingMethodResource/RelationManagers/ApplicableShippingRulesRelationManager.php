@@ -12,7 +12,9 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 
 /**
  * Every rule that applies on this method, read-only: its own and every
@@ -43,7 +45,7 @@ class ApplicableShippingRulesRelationManager extends RelationManager
                 ->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers'])
                 ->orderBy('priority')
                 ->orderBy('id'))
-            ->description('Change these on the Shipping Rules page. Every matching Don\'t offer and Don\'t auto-buy rule applies; of the matching Prefer rules, only the highest counts.')
+            ->description(fn (): Htmlable => $this->description())
             ->recordUrl(fn (ShippingRule $record): string => self::urlFor($record))
             ->paginated(false)
             ->columns([
@@ -65,6 +67,24 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     public static function canViewForRecord(Model $ownerRecord, string $pageClass): bool
     {
         return auth()->user()?->can('viewAny', ShippingRule::class) ?? false;
+    }
+
+    /**
+     * How the rules combine, then a warning for each service the method
+     * excludes from rate shopping that no enabled Prefer rule here buys.
+     * The warning is about a service, not a rule, so it has no row.
+     */
+    private function description(): Htmlable
+    {
+        $text = e('Change these on the Shipping Rules page. Every matching Don\'t offer and Don\'t auto-buy rule applies; of the matching Prefer rules, only the highest counts.');
+
+        foreach (app(MethodSourceAllowance::class)->servicesNoPreferRuleBuys($this->method()) as $service) {
+            $text .= '<br><span class="text-warning-600 dark:text-warning-400">'
+                .e("Automation never buys {$service} on this method: it is excluded from rate shopping, and no enabled Prefer rule here picks it.")
+                .'</span>';
+        }
+
+        return new HtmlString($text);
     }
 
     /**

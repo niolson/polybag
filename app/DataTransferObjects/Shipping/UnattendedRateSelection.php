@@ -41,6 +41,8 @@ readonly class UnattendedRateSelection
      * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition that can't be checked. Automation declines while there is one
      * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation. A packer can still buy them
      * @param  list<string>  $withholdingRuleNames  The Don't auto-buy rules that withheld a rate or blind purchase, as a decline reason names them
+     * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Prefer rule buys them; a packer can still choose them
+     * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersReservedForRules  Blind offers requesting such a service, left out of the sole-choice count for the same reason
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -60,6 +62,8 @@ readonly class UnattendedRateSelection
         public array $unreadableRules = [],
         public ?Collection $withheldByRules = null,
         public array $withholdingRuleNames = [],
+        public ?Collection $reservedForRules = null,
+        public ?Collection $blindOffersReservedForRules = null,
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -192,6 +196,8 @@ readonly class UnattendedRateSelection
             unreadableRules: $this->unreadableRules,
             withheldByRules: $this->withheldByRules,
             withholdingRuleNames: $this->withholdingRuleNames,
+            reservedForRules: $this->reservedForRules,
+            blindOffersReservedForRules: $this->blindOffersReservedForRules,
         );
     }
 
@@ -225,6 +231,8 @@ readonly class UnattendedRateSelection
             unreadableRules: $this->unreadableRules,
             withheldByRules: $this->withheldByRules,
             withholdingRuleNames: array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
+            reservedForRules: $this->reservedForRules,
+            blindOffersReservedForRules: $this->blindOffersReservedForRules,
         );
     }
 
@@ -245,6 +253,30 @@ readonly class UnattendedRateSelection
         $rules = implode(', ', array_map(fn (string $name): string => "“{$name}”", $this->withholdingRuleNames));
 
         return 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$rules}.";
+    }
+
+    /**
+     * Whether rate shopping skipped a service the method excludes from rate
+     * shopping (shipping-rules PRD decision 1).
+     */
+    public function reservedForRulesAnything(): bool
+    {
+        return ($this->reservedForRules?->isNotEmpty() ?? false)
+            || ($this->blindOffersReservedForRules?->isNotEmpty() ?? false);
+    }
+
+    /**
+     * The services reserved for rules as an operator would name them.
+     */
+    public function reservedForRulesSummary(): string
+    {
+        return ($this->reservedForRules ?? collect())
+            ->map(fn (RateResponse $rate): string => trim("{$rate->carrier} {$rate->serviceName}")
+                .($rate->observedService === null ? '' : " (via {$rate->sourceKind()->label()})"))
+            ->merge(($this->blindOffersReservedForRules ?? collect())
+                ->map(fn (BlindPurchaseOffer $offer): string => "{$offer->sourceLabel} {$offer->selectionLabel}"))
+            ->unique()
+            ->implode(', ');
     }
 
     public function notAllowedAnything(): bool

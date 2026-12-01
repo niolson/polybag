@@ -41,6 +41,12 @@ Amended 2026-12-01 (`warehouse-permissions/02`): a method's whole configuration 
 Admin-only to change: the method form, its carrier and special services, aliases, postage
 sources and rules. A Manager sees it read-only (decision 5).
 
+Amended 2026-12-01 (`shipping-rules/04`): rules still never add a service, but a listed
+service may be reserved for rules by excluding it from rate shopping. There are two
+exclusion strengths, Don't offer and Don't auto-buy; Don't offer applies at purchase as
+well as display; and Prefer buys only an on-time target (decision 7, option J). See the
+[shipping rules PRD](../issues/shipping-rules/PRD.md).
+
 Supersedes in part:
 
 - **ADR-0002.** The 2026-09-22 amendment's choice of the `Amazon` postage-source row as the
@@ -275,19 +281,33 @@ Per-client default-deny holds without a permission table. Channel postage bought
 client's own account goes through that client's connection. A client's own Amazon
 Shipping account can only be scoped to that client (ADR-0002).
 
-**7. Shipping rules name a source and a service, and pick within the allowance.**
+**7. Shipping rules pick within the allowance and never add to it.** *Amended
+2026-12-01 (`shipping-rules/04`); the rules themselves are in
+[the shipping rules PRD](../issues/shipping-rules/PRD.md), decisions 1, 2 and 7.*
 
-- The source is a kind (*direct*, *Shopify*, *Amazon Buy Shipping*) or *any priced
-  source*. The service is one service or *any*. *Any* is stored explicitly, never as a
-  null service.
-- A blind purchase never enters *any priced source*.
-- *Use* can pick only what the allowance allows. A shipment with no method allows
-  nothing, so no *Use* rule picks for it (decision 12).
-- *Exclude* matches a source kind, a carrier, a service, or any combination of them. A
-  carrier matches every offer it carries, mapped or not, so excluding OnTrac excludes
-  every OnTrac service Amazon offers, including ones first offered later.
-- Both apply on the Ship page as well as in automation. An exclusion hides the service
-  from the packer too.
+- A rule's targets are services or carriers, and its *Sold through* is a source kind
+  (*direct*, *Shopify*, *Amazon Buy Shipping*) or *Any*. *Any* covers priced offers only:
+  a blind purchase is reached only by naming Shopify.
+- **Rules never add a service.** The method's services and postage-source rows still
+  answer "what does this method buy?". A listed service can instead be **reserved for
+  rules**: its *Exclude from rate shopping* flag, on the method's service row, has rate
+  shopping skip it while a Prefer rule can still buy it and a packer can still choose
+  it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
+  a mapped Amazon offer, a Shopify sole-choice blind purchase requesting it. An unmapped
+  Amazon service and Shopify's own choice name no catalog service, so no flag reaches
+  them. "Ship Hawaii by USPS Priority" is Priority listed and flagged, plus one Prefer rule.
+- **Two exclusion strengths.** *Don't offer* removes an offer from packers and automation
+  alike. *Don't auto-buy* removes it from automation only, and a decline it causes names
+  the rule and says a packer can still buy. A carrier target matches every offer the
+  carrier carries, mapped or not, so excluding OnTrac excludes every OnTrac service
+  Amazon offers, including ones first offered later.
+- **Don't offer applies at purchase as well as display.** A packer's purchase of an offer
+  a Don't offer rule removes is refused, so a stale or forged selection can't buy it.
+- **Prefer buys only an on-time target.** The highest-priority matching Prefer rule buys
+  the cheapest of its targets that survived the exclusions and is on time, judged as rate
+  shopping judges it. With none on time, quoted or allowed, rate shopping decides under
+  the method's own late-rate policy. Prefer rules never merge, and an exclusion beats one.
+- A shipment with no method allows nothing, so no rule picks for it (decision 12).
 
 **8. Automation approval is removed.** The `service_approvals` table, the
 `ServiceApprovals` page, `ServiceApprovalGate` and `ServiceApprovalRules` go.
@@ -399,7 +419,7 @@ alias.
   The likely shape is a default the seller can override.
 - **Per-client allowances.** Shipping methods are shared by every client, and approvals
   were per client. The connection's postage setting still gives per-client default-deny,
-  and a client-scoped *Exclude* rule can narrow. But two clients who want different
+  and a client-scoped Don't offer or Don't auto-buy rule can narrow. But two clients who want different
   allowances on the same method need a method each. The likely shape is a nullable
   client on the source-policy table, where a client's row overrides the method's row for
   that kind.
@@ -428,8 +448,8 @@ the only choice. It cannot express "buy Amazon's Ground Advantage, not its Next 
 It is kept as the *any service* opt-in.
 
 **D. Carriers Amazon may sell, per method.** Rejected. It adds a third list beside
-services and sources. Per-carrier carve-outs are exclude rules, which is why *Exclude*
-can name a carrier.
+services and sources. Per-carrier carve-outs are exclusion rules, which is why an
+exclusion can name a carrier.
 
 **E. A source list per method service, on the join table.** ADR-0003 option C called this
 blocked by the schema, and the reset unblocks it. Rejected: it multiplies the method's
@@ -458,6 +478,10 @@ requirement is the service's, so it binds every source.
 
 **J. An unattended-only form of *Exclude*.** Rejected. Hiding an excluded service from the
 packer as well is acceptable.
+
+*Amended 2026-12-01:* the shipping rules PRD adds it as *Don't auto-buy*, because "hold
+this for a person" and "not this service, unless a person chooses it" were both being
+written as exclusions that also took the choice away from the packer (decision 7).
 
 **K. Shopify's cutoff as a constant on the adapter.** Rejected. A ship date follows a
 carrier (decision 9), and `auto` names the carrier on its connection.

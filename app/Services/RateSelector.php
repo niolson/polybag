@@ -6,6 +6,7 @@ use App\DataTransferObjects\Shipping\ClassifiedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
+use App\Enums\AutomationSelectionMode;
 use App\Enums\DeliveryEstimate;
 use App\Models\Location;
 use App\Models\ShippingMethod;
@@ -116,6 +117,17 @@ class RateSelector
      * GB, NO and AU (ADR-0008 decision 5). It is kept for the Ship page, where
      * a person chooses it, and named in the result as its own refusal.
      *
+     * Rate shopping also skips a service the method excludes from rate
+     * shopping, whichever source sells it: a direct rate or a mapped Amazon
+     * offer. An unmapped Amazon offer names no catalog service, so no flag
+     * reaches it. A Prefer rule choosing among its targets passes
+     * {@see AutomationSelectionMode::Preferring}, because the flag reserves
+     * the service for exactly that choice (shipping-rules PRD decision 1).
+     * A skipped service is still a packer's to buy, so it is kept and named
+     * in the result. It is checked after the allowance: a Prefer rule could
+     * not buy a service the allowance refuses either, so that is the honest
+     * reason for one.
+     *
      * @param  Collection<int, RateResponse>  $rates
      * @param  ShippingMethod  $method  The shipment's shipping method, whose postage-source rows are the allowance. A shipment with none is never rated (`carrier-catalog-reset/16`)
      *                                  Rates a Don't auto-buy rule withheld never reach this, but a packer can
@@ -124,6 +136,7 @@ class RateSelector
      *                                  (shipping-rules PRD decision 2).
      * @param  string|null  $sourceTermsDestination  The destination country when source-decided duties terms are held from automation there, else null
      * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation, never a deactivated one
+     * @param  AutomationSelectionMode  $mode  Rate shopping, or a Prefer rule choosing among its targets
      */
     public function selectForAutomation(
         Collection $rates,
@@ -132,6 +145,7 @@ class RateSelector
         ?OfferRequirements $requirements = null,
         ?string $sourceTermsDestination = null,
         ?Collection $withheldByRules = null,
+        AutomationSelectionMode $mode = AutomationSelectionMode::RateShopping,
     ): UnattendedRateSelection {
         $requirements ??= OfferRequirements::none();
         $withheldByRules = $withheldByRules?->values() ?? collect();
@@ -146,7 +160,9 @@ class RateSelector
         // inactive, not as held for the destination.
         [$heldForSourceTerms, $unrestricted] = $this->partitionBySourceTerms($unrestricted->values(), $sourceTermsDestination);
 
-        [$eligible, $notAllowed] = $this->partitionByAllowance($unrestricted->values(), $method);
+        [$eligible, $notAllowed, $excludedFromRateShopping] = $this->partitionByAllowance($unrestricted->values(), $method);
+
+        [$reservedForRules, $eligible] = $this->partitionByRateShoppingExclusion($eligible, $excludedFromRateShopping, $mode);
 
         $classified = $this->classify(
             $eligible->reject(fn (RateResponse $rate): bool => $rate->priceUnknown),
@@ -174,6 +190,7 @@ class RateSelector
             // Not a deactivated rate: the Ship page will not sell it either.
             attendedAlternativeAvailable: $notAllowed->isNotEmpty()
                 || $withheldByRules->isNotEmpty()
+                || $reservedForRules->isNotEmpty()
                 || $contentRestricted->isNotEmpty()
                 || $heldForSourceTerms->isNotEmpty()
                 || $late->isNotEmpty()
@@ -188,7 +205,29 @@ class RateSelector
             heldForSourceTerms: $heldForSourceTerms,
             sourceTermsDestination: $heldForSourceTerms->isNotEmpty() ? $sourceTermsDestination : null,
             withheldByRules: $withheldByRules,
+            reservedForRules: $reservedForRules,
         );
+    }
+
+    /**
+     * Split off the allowed rates for a service this method excludes from
+     * rate shopping, when rate shopping is choosing. A Prefer rule's choice
+     * splits off nothing.
+     *
+     * @param  Collection<int, RateResponse>  $rates
+     * @param  list<int>  $excluded  The listed services the method excludes from rate shopping
+     * @return array{0: Collection<int, RateResponse>, 1: Collection<int, RateResponse>} reserved for rules, then the rest
+     */
+    private function partitionByRateShoppingExclusion(Collection $rates, array $excluded, AutomationSelectionMode $mode): array
+    {
+        if (! $mode->skipsServicesExcludedFromRateShopping() || $excluded === []) {
+            return [collect(), $rates];
+        }
+
+        [$reserved, $rest] = $rates->partition(fn (RateResponse $rate): bool => $rate->carrierServiceId !== null
+            && in_array($rate->carrierServiceId, $excluded, true));
+
+        return [$reserved->values(), $rest->values()];
     }
 
     /**
@@ -225,19 +264,22 @@ class RateSelector
      * never gets here: {@see InactiveCatalog} refused it first.
      *
      * The method's rows and service ids are read once, not per rate: this runs
-     * on the batch-ship path for every package.
+     * on the batch-ship path for every package. The same read returns which
+     * listed services the method excludes from rate shopping, as
+     * {@see ShippingMethod::serviceIdsExcludedFromRateShopping()} counts them.
      *
      * @param  Collection<int, RateResponse>  $rates
-     * @return array{0: Collection<int, RateResponse>, 1: Collection<int, RateResponse>} allowed, then not
+     * @return array{0: Collection<int, RateResponse>, 1: Collection<int, RateResponse>, 2: list<int>} allowed, then not, then the listed services excluded from rate shopping
      */
     private function partitionByAllowance(Collection $rates, ShippingMethod $method): array
     {
         $method->loadMissing('postageSources');
-        $listed = $method->carrierServices()
+        $flags = $method->carrierServices()
             ->active()
             ->withActiveCarrier()
-            ->pluck('carrier_services.id')
-            ->all();
+            ->pluck('carrier_service_shipping_method.excluded_from_rate_shopping', 'carrier_services.id');
+        $listed = $flags->keys()->map(fn (mixed $id): int => (int) $id)->all();
+        $excludedFromRateShopping = $flags->filter()->keys()->map(fn (mixed $id): int => (int) $id)->values()->all();
 
         [$allowed, $notAllowed] = $rates->partition(function (RateResponse $rate) use ($method, $listed): bool {
             $row = $method->postageSourceFor($rate->sourceKind());
@@ -246,7 +288,7 @@ class RateSelector
                 && ($row->allowsUnlistedServices() || in_array($rate->carrierServiceId, $listed, true));
         });
 
-        return [$allowed->values(), $notAllowed->values()];
+        return [$allowed->values(), $notAllowed->values(), $excludedFromRateShopping];
     }
 
     /**
