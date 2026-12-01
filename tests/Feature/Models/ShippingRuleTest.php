@@ -71,10 +71,12 @@ it('allows null shipping method for global rules', function (): void {
         ->and($rule->shippingMethod)->toBeNull();
 });
 
-it('casts conditions to array', function (): void {
-    $rule = ShippingRule::factory()->create(['conditions' => ['min_weight' => 5]]);
+it('stores conditions as all of a list', function (): void {
+    $conditions = [['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 5]]];
+    $rule = ShippingRule::factory()->withConditions($conditions)->create()->fresh();
 
-    expect($rule->conditions)->toBe(['min_weight' => 5]);
+    expect($rule->conditions)->toBe(['match' => 'all', 'conditions' => $conditions])
+        ->and($rule->conditionList())->toBe($conditions);
 });
 
 it('refuses a rule that names neither one service nor any service, or both', function (array $attributes): void {

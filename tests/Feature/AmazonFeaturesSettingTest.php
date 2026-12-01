@@ -15,6 +15,7 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Services\SettingsService;
+use Filament\Forms\Components\Builder\Block;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -158,7 +159,8 @@ describe('Shipping rules', function (): void {
      */
     function amazonProgramPickerOffered(): bool
     {
-        $block = (new ReflectionMethod(ShippingRulesRelationManager::class, 'amazonProgramBlock'))->invoke(null);
+        $block = collect(ShippingRulesRelationManager::conditionBlocks())
+            ->sole(fn (Block $block): bool => $block->getName() === 'amazon_program');
 
         return $block->getMaxItems() !== 0;
     }

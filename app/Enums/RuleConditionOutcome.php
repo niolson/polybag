@@ -20,4 +20,25 @@ enum RuleConditionOutcome
     {
         return $matched ? self::Matched : self::NotMatched;
     }
+
+    /**
+     * "Is not" / "not in": swaps a match and a non-match. What can't be read
+     * stays unreadable, whichever way the condition is phrased.
+     */
+    public function negated(): self
+    {
+        return match ($this) {
+            self::Matched => self::NotMatched,
+            self::NotMatched => self::Matched,
+            self::Unreadable => self::Unreadable,
+        };
+    }
+
+    /**
+     * Negated when `$negate`, otherwise unchanged.
+     */
+    public function negatedWhen(bool $negate): self
+    {
+        return $negate ? $this->negated() : $this;
+    }
 }

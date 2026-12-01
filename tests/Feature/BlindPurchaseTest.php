@@ -545,14 +545,13 @@ it('applies package weight conditions when excluding an attended blind purchase'
     allowBlindPurchase($package);
     registerBlindSource();
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
+    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->withConditions([
+        ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
+    ])->create([
         'shipping_method_id' => $package->shipment->shipping_method_id,
         'action' => ShippingRuleAction::ExcludeService,
         'carrier_service_id' => null,
         'any_service' => true,
-        'conditions' => [
-            ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ],
     ]);
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package->fresh());

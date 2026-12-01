@@ -1,0 +1,125 @@
+<?php
+
+namespace App\Services\ShippingRules\Conditions;
+
+use App\Contracts\ShippingRuleCondition;
+use App\DataTransferObjects\Shipping\RuleContext;
+use App\Enums\RuleConditionOutcome;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\Utilities\Get;
+
+/**
+ * A number compared with `<=`, `>=` or `between`. There is no negation: the
+ * operators already say both sides.
+ */
+abstract class NumericCondition implements ShippingRuleCondition
+{
+    /**
+     * The number the rule compares, or null when the shipment cannot say.
+     */
+    abstract protected function actual(RuleContext $context): float|int|null;
+
+    /**
+     * The word the summary starts with: "Weight".
+     */
+    abstract protected function summaryLabel(): string;
+
+    abstract protected function valueLabel(): string;
+
+    abstract protected function maxValueLabel(): string;
+
+    protected function unit(): string
+    {
+        return '';
+    }
+
+    protected function unitIsPrefix(): bool
+    {
+        return false;
+    }
+
+    public function isAvailable(): bool
+    {
+        return true;
+    }
+
+    public function formSchema(): array
+    {
+        return [
+            Grid::make(3)->schema([
+                Select::make('operator')
+                    ->options([
+                        '<=' => 'Less than or equal (<=)',
+                        '>=' => 'Greater than or equal (>=)',
+                        'between' => 'Between',
+                    ])
+                    ->default('>=')
+                    ->required()
+                    ->live(),
+                TextInput::make('value')
+                    ->label($this->valueLabel())
+                    ->numeric()
+                    ->required(),
+                TextInput::make('max_value')
+                    ->label($this->maxValueLabel())
+                    ->numeric()
+                    ->visible(fn (Get $get): bool => $get('operator') === 'between')
+                    ->requiredIf('operator', 'between'),
+            ]),
+        ];
+    }
+
+    public function summarize(array $data): ?string
+    {
+        $label = $this->summaryLabel();
+        $unit = $this->unit();
+        $operator = $data['operator'] ?? '>=';
+        $value = $data['value'] ?? 0;
+
+        if ($operator === 'between') {
+            $max = $data['max_value'] ?? $value;
+
+            return $this->unitIsPrefix()
+                ? "{$label} {$unit}{$value}–{$unit}{$max}"
+                : "{$label} {$value}–{$max}{$unit}";
+        }
+
+        return $this->unitIsPrefix()
+            ? "{$label} {$operator} {$unit}{$value}"
+            : "{$label} {$operator} {$value}{$unit}";
+    }
+
+    public function evaluate(RuleContext $context, array $data): RuleConditionOutcome
+    {
+        $operator = $data['operator'] ?? '>=';
+
+        if (! is_numeric($data['value'] ?? null)) {
+            return RuleConditionOutcome::Unreadable;
+        }
+
+        $value = (float) $data['value'];
+        $max = $data['max_value'] ?? $value;
+
+        if ($operator === 'between' && ! is_numeric($max)) {
+            return RuleConditionOutcome::Unreadable;
+        }
+
+        if (! in_array($operator, ['<=', '>=', 'between'], true)) {
+            return RuleConditionOutcome::Unreadable;
+        }
+
+        $actual = $this->actual($context);
+
+        if ($actual === null) {
+            return RuleConditionOutcome::Unreadable;
+        }
+
+        return RuleConditionOutcome::fromMatch(match ($operator) {
+            '<=' => $actual <= $value,
+            '>=' => $actual >= $value,
+            'between' => $actual >= $value && $actual <= (float) $max,
+        });
+    }
+}

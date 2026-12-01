@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSource;
+use App\Services\RuleEvaluator;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -22,7 +23,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $carrier_service_id
  * @property bool $any_service
  * @property int|null $carrier_id
- * @property list<array{type: string, data: array<string, mixed>}>|null $conditions
+ * @property array{match: 'all', conditions: list<array{type: string, data: array<string, mixed>}>}|null $conditions
+ *
+ * Conditions are stored as `{match: "all", conditions: [...]}`, leaving room
+ * for `any` and groups later (shipping-rules PRD decision 8). Only `all` is
+ * built; anything else is unreadable to {@see RuleEvaluator}.
  */
 class ShippingRule extends Model
 {
@@ -93,6 +98,60 @@ class ShippingRule extends Model
     public function carrier(): BelongsTo
     {
         return $this->belongsTo(Carrier::class);
+    }
+
+    /**
+     * The stored shape for a list of conditions that must all match.
+     *
+     * @param  array<array-key, array{type: string, data: array<string, mixed>}>  $conditions
+     * @return array{match: 'all', conditions: list<array{type: string, data: array<string, mixed>}>}
+     */
+    public static function allOf(array $conditions): array
+    {
+        return ['match' => 'all', 'conditions' => array_values($conditions)];
+    }
+
+    /**
+     * The conditions that must all match: empty for none, null when the
+     * stored value can't be read (shipping-rules PRD decision 8).
+     *
+     * Read from the raw column rather than through the `array` cast, which
+     * decodes `{}` as an empty list and so as "no conditions", matching
+     * everything. A null column, JSON `null` and `all` of nothing are no
+     * conditions. Anything else is unreadable: a bare list from before
+     * `shipping-rules/02` (nothing converts one), a `match` other than `all`,
+     * or an envelope whose `conditions` is not a JSON array.
+     *
+     * @return list<mixed>|null
+     */
+    public function conditionList(): ?array
+    {
+        $raw = $this->getAttributes()['conditions'] ?? null;
+
+        if ($raw === null) {
+            return [];
+        }
+
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        try {
+            $decoded = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return null;
+        }
+
+        if ($decoded === null) {
+            return [];
+        }
+
+        // Objects stay objects here, so only a JSON array is a list.
+        if (! $decoded instanceof \stdClass || ($decoded->match ?? null) !== 'all' || ! is_array($decoded->conditions ?? null)) {
+            return null;
+        }
+
+        return json_decode((string) json_encode($decoded->conditions), true);
     }
 
     public function scopeActive(Builder $query): Builder
