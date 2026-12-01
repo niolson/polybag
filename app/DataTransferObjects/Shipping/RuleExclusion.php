@@ -14,6 +14,11 @@ use App\Models\ShippingOffer;
  * Amazon offer for an OnTrac service nobody has mapped. A source narrows that:
  * the offer must also be sold through it. With no services or carriers, the
  * source alone is the match. *Everything* matches every offer.
+ *
+ * A price limit (shipping-rules PRD decision 4) has its own matching, never
+ * the "no targets" branch, which would match every rate: a rate matches when
+ * its quoted total is over the limit or unknown, and every blind purchase
+ * matches, since it has no price to compare.
  */
 readonly class RuleExclusion
 {
@@ -24,6 +29,7 @@ readonly class RuleExclusion
      * @param  list<int>  $carrierServiceIds  Catalog services it matches
      * @param  list<int>  $carrierIds  Carriers whose every offer it matches
      * @param  bool  $everything  Whether it matches every offer, blind purchases included
+     * @param  float|null  $priceLimit  The USD total a rate must not exceed, for a *rates over a price* rule
      */
     public function __construct(
         public int $ruleId,
@@ -32,10 +38,20 @@ readonly class RuleExclusion
         public array $carrierServiceIds = [],
         public array $carrierIds = [],
         public bool $everything = false,
+        public ?float $priceLimit = null,
     ) {}
+
+    public function setsPriceLimit(): bool
+    {
+        return $this->priceLimit !== null;
+    }
 
     public function matchesRate(RateResponse $rate): bool
     {
+        if ($this->priceLimit !== null) {
+            return $this->isOverPriceLimit($rate);
+        }
+
         return $this->matches($rate->sourceKind(), $rate->carrierId, $rate->carrierServiceId);
     }
 
@@ -44,6 +60,10 @@ readonly class RuleExclusion
      */
     public function matchesOffer(ShippingOffer $offer): bool
     {
+        if ($this->priceLimit !== null) {
+            throw new \LogicException('A price limit binds automation only, so no purchase of an Offer reads it.');
+        }
+
         return $this->matches($offer->sourceKind(), $offer->carrier_id, $offer->carrier_service_id);
     }
 
@@ -54,7 +74,24 @@ readonly class RuleExclusion
      */
     public function matchesBlindOffer(BlindPurchaseOffer $offer): bool
     {
+        if ($this->priceLimit !== null) {
+            return true;
+        }
+
         return $this->matches(PostageSourceKind::Shopify, $offer->carrierId, $offer->carrierServiceId);
+    }
+
+    /**
+     * Whether the quoted total is over the limit. An unknown price counts as
+     * over it.
+     *
+     * Rates carry no currency and every quote today is USD, as the limit is.
+     * A rate that comes to carry another currency must be refused here as
+     * over the limit, never converted or compared as if it were USD.
+     */
+    private function isOverPriceLimit(RateResponse $rate): bool
+    {
+        return $rate->priceUnknown || round($rate->price, 2) > $this->priceLimit;
     }
 
     private function matches(PostageSourceKind $kind, ?int $carrierId, ?int $carrierServiceId): bool

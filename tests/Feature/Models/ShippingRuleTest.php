@@ -152,3 +152,68 @@ it('describes its targets as a person reads them', function (): void {
         ->and(ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create()->describeTargets())->toBe("Shopify's own choice")
         ->and(ShippingRule::factory()->dontAutoBuyEverything()->create()->describeTargets())->toBe('Everything');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Price limits — `shipping-rules/05`
+|--------------------------------------------------------------------------
+*/
+
+it('requires a price rule to set a positive limit and name nothing else', function (bool $service, bool $carrier, float|string|null $limit, ?string $refusal): void {
+    $serviceIds = $service ? [CarrierService::factory()->create()->id] : [];
+    $carrierIds = $carrier ? [Carrier::factory()->create()->id] : [];
+
+    $problem = ShippingRule::incoherence(ShippingRuleAction::DontAutoBuy, ShippingRuleTargetKind::Price, ShippingRuleSoldThrough::Any, $serviceIds, $carrierIds, $limit);
+
+    $refusal === null
+        ? expect($problem)->toBeNull()
+        : expect($problem)->toContain($refusal);
+})->with([
+    'a limit' => [false, false, 40.0, null],
+    'a stored decimal' => [false, false, '40.00', null],
+    'no limit' => [false, false, null, 'Set a price limit above $0'],
+    'zero' => [false, false, 0.0, 'Set a price limit above $0'],
+    'negative' => [false, false, -5.0, 'Set a price limit above $0'],
+    'a limit and a service' => [true, false, 40.0, 'A price limit names no services or carriers'],
+    'a limit and a carrier' => [false, true, 40.0, 'A price limit names no services or carriers'],
+]);
+
+it('refuses targets on a price rule through syncTargets', function (): void {
+    $rule = ShippingRule::factory()->dontAutoBuyOver(40)->create();
+
+    expect(fn () => $rule->syncTargets([CarrierService::factory()->create()->id]))
+        ->toThrow(DomainException::class, 'A price limit names no services or carriers');
+});
+
+it('drops the targets and source of a rule that becomes a price limit, and the limit when it stops being one', function (): void {
+    $rule = ShippingRule::factory()->dontAutoBuy()
+        ->targetingServices(CarrierService::factory()->create())
+        ->targetingCarriers(Carrier::factory()->create())
+        ->soldThrough(ShippingRuleSoldThrough::Amazon)
+        ->create();
+
+    $rule->update(['target_kind' => ShippingRuleTargetKind::Price, 'price_limit' => 40]);
+
+    // A hidden form field is never synced, so the leftovers would otherwise
+    // stay behind a rule the form shows as naming nothing.
+    expect($rule->fresh()->targetServices)->toBeEmpty()
+        ->and($rule->fresh()->targetCarriers)->toBeEmpty()
+        // A price limit stops every blind purchase, whoever sells it.
+        ->and($rule->fresh()->sold_through)->toBe(ShippingRuleSoldThrough::Any)
+        ->and($rule->fresh()->priceLimit())->toBe(40.0);
+
+    $rule->update(['target_kind' => ShippingRuleTargetKind::Everything]);
+
+    expect($rule->fresh()->price_limit)->toBeNull();
+
+    $rule->update(['target_kind' => ShippingRuleTargetKind::Price, 'price_limit' => 25]);
+    $rule->update(['action' => ShippingRuleAction::DontOffer]);
+
+    expect($rule->fresh()->price_limit)->toBeNull()
+        ->and($rule->fresh()->target_kind)->toBe(ShippingRuleTargetKind::Services);
+});
+
+it('describes a price limit as the rates it withholds', function (): void {
+    expect(ShippingRule::factory()->dontAutoBuyOver(40)->create()->describeTargets())->toBe('Rates over $40.00')
+        ->and(ShippingRule::factory()->dontAutoBuyOver(1234.5)->create()->describeTargets())->toBe('Rates over $1,234.50');
+});

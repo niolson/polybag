@@ -96,6 +96,10 @@ class RuleEvaluator
             carrierServiceIds: $rule->targetServices->map(fn (CarrierService $service): int => $service->id)->values()->all(),
             carrierIds: $rule->targetCarriers->map(fn (Carrier $carrier): int => $carrier->id)->values()->all(),
             everything: $rule->withholdsEverything(),
+            // A price rule saved without a limit (coherence refuses one) is
+            // read as $0, withholding every priced rate, rather than as no
+            // limit, which would leave it a rule with no targets.
+            priceLimit: $rule->setsPriceLimit() ? ($rule->priceLimit() ?? 0.0) : null,
         );
     }
 

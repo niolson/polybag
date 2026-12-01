@@ -69,6 +69,19 @@ class ShippingRuleFactory extends Factory
         ]);
     }
 
+    /**
+     * Don't auto-buy *rates over a price*: every rate whose quoted total is
+     * over the limit, in USD, or unknown, and every blind purchase.
+     */
+    public function dontAutoBuyOver(float $priceLimit = 40.0): static
+    {
+        return $this->state(fn (): array => [
+            'action' => ShippingRuleAction::DontAutoBuy,
+            'target_kind' => ShippingRuleTargetKind::Price,
+            'price_limit' => $priceLimit,
+        ]);
+    }
+
     public function soldThrough(ShippingRuleSoldThrough $soldThrough): static
     {
         return $this->state(fn (): array => ['sold_through' => $soldThrough]);

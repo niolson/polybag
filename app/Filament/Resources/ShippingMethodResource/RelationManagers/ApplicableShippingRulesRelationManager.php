@@ -2,9 +2,11 @@
 
 namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
+use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
+use App\Models\DataSource;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Services\PostageSources\MethodSourceAllowance;
@@ -28,6 +30,9 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     protected static string $relationship = 'shippingRules';
 
     protected static ?string $title = 'Rules that apply here';
+
+    /** Memoized for one render by {@see allowsShopifyPostage()}. */
+    private ?bool $allowsShopifyPostage = null;
 
     public function isReadOnly(): bool
     {
@@ -88,11 +93,18 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     }
 
     /**
-     * What a Prefer target this method's allowance doesn't permit does:
-     * nothing, on this method.
+     * What a rule does here that its own page doesn't show: a Prefer target
+     * this method's allowance doesn't permit does nothing, and a price limit
+     * stops automatic Shopify Shipping where it could be bought.
      */
     private function warningFor(ShippingRule $rule): ?string
     {
+        if ($rule->setsPriceLimit()) {
+            return $this->allowsShopifyPostage()
+                ? 'Stops automatic Shopify Shipping: a Shopify Shipping label has no price until it is bought, so automation never buys one while this rule matches.'
+                : null;
+        }
+
         if ($rule->action !== ShippingRuleAction::Prefer) {
             return null;
         }
@@ -102,6 +114,17 @@ class ApplicableShippingRulesRelationManager extends RelationManager
         return $unpermitted === []
             ? null
             : implode(', ', $unpermitted).' does nothing here: this method doesn\'t let automation buy it.';
+    }
+
+    /**
+     * Whether Shopify postage is possible on this method: it has a Shopify
+     * row, and some active Shopify connection sells postage. Read live, once
+     * per render, rather than stored.
+     */
+    private function allowsShopifyPostage(): bool
+    {
+        return $this->allowsShopifyPostage ??= $this->method()->loadMissing('postageSources')->allowsSource(PostageSourceKind::Shopify)
+            && DataSource::hasActiveShopifyConnectionSellingPostage();
     }
 
     private static function urlFor(ShippingRule $rule): string

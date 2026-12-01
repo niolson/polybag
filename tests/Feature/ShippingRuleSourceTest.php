@@ -32,6 +32,7 @@ use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\UnattendedRateSelector;
+use App\Services\RuleEvaluator;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
@@ -651,4 +652,116 @@ it('reports a deactivated service as inactive, never as reserved for rules', fun
     expect($result->success)->toBeFalse()
         ->and($result->title)->toBe('Inactive Services Only')
         ->and($result->message)->not->toContain('rate shopping');
+});
+
+/*
+|--------------------------------------------------------------------------
+| Price limits — `shipping-rules/05`
+|--------------------------------------------------------------------------
+|
+| Don't auto-buy *rates over a price* withholds a rate whose quoted total is
+| over the limit, or unknown, from automation only (PRD decision 4).
+|
+*/
+
+it('never auto-buys a rate over the limit, though packers still see it and can buy it', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 30.00), sourceRuleDirectRate($this->express, 50.00)]);
+    ShippingRule::factory()->prefer($this->express)->create(['priority' => 0]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40', 'priority' => 10]);
+
+    // An exclusion beats the Prefer rule, and the rate under the limit is bought.
+    expect(app(UnattendedRateSelector::class)->select($this->package)->rate?->price)->toEqual(30.00);
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+    $bought = app(PackageShippingWorkflow::class)->ship(
+        $this->package,
+        new PackageShippingRequest(selectedRate: quotedDirectly($this->package, sourceRuleDirectRate($this->express, 50.00)), userId: auth()->id()),
+    );
+
+    expect($options->rateOptions)->toHaveCount(2)
+        ->and($bought->success)->toBeTrue("{$bought->title}: {$bought->message}")
+        ->and($this->package->fresh()->cost)->toEqual(50.00);
+});
+
+it('declines naming the rule when every rate is over the limit, and a packer can still buy', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 45.00), sourceRuleAmazonRate($this->express, 60.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+
+    $selection = app(UnattendedRateSelector::class)->select($this->package);
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($selection->rate)->toBeNull()
+        ->and($selection->attendedAlternativeAvailable)->toBeTrue()
+        ->and($selection->withholdingRuleNames)->toBe(['Over $40'])
+        ->and($result->success)->toBeFalse()
+        ->and($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe('Not Bought Automatically')
+        ->and($result->message)->toBe('Not bought automatically: rule “Over $40”. A person can still buy it from the Ship page.')
+        ->and($result->message)->not->toContain('No shipping rates available')
+        // No blind purchase was there to skip, so none is said to be.
+        ->and($result->message)->not->toContain('Shopify')
+        ->and($this->package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
+it('buys a rate at exactly the limit, which is not over it', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 40.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(40.00);
+});
+
+it('counts a rate with no price as over the limit', function (): void {
+    $unpriced = new RateResponse(
+        carrier: 'MockCarrier',
+        serviceCode: $this->ground->service_code,
+        serviceName: $this->ground->name,
+        price: 0.0,
+        priceUnknown: true,
+        carrierServiceId: $this->ground->id,
+        carrierId: $this->ground->carrier_id,
+    );
+    sourceRuleAdapter([$unpriced, sourceRuleDirectRate($this->express, 12.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+
+    $result = app(RuleEvaluator::class)->evaluate($this->package->shipment, $this->package);
+
+    // A $0.00 placeholder is not a price: it would otherwise win rate shopping.
+    expect($result->withholdingRuleFor($unpriced)?->ruleName)->toBe('Over $40')
+        ->and(app(UnattendedRateSelector::class)->select($this->package)->rate?->price)->toEqual(12.00);
+});
+
+it('reports a deactivated service over the limit as inactive, never as withheld by the rule', function (): void {
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 50.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Inactive Services Only')
+        ->and($result->message)->not->toContain('Over $40');
+});
+
+it('names the price limit beside a service excluded from rate shopping', function (): void {
+    excludeFromRateShopping($this->method, $this->ground);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 10.00), sourceRuleDirectRate($this->express, 50.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    // Under the limit, Ground is reserved for a Prefer rule; Express is over it.
+    expect($result->success)->toBeFalse()
+        ->and($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe('Reserved for Shipping Rules')
+        ->and($result->message)->toStartWith('Not bought automatically: rule “Over $40”. This package was offered MockCarrier Ground,')
+        ->and($result->message)->toContain('excludes it from rate shopping');
+});
+
+it('lets a Prefer rule buy a service excluded from rate shopping under the limit', function (): void {
+    excludeFromRateShopping($this->method, $this->express);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 10.00), sourceRuleDirectRate($this->express, 30.00)]);
+    ShippingRule::factory()->prefer($this->express)->create(['priority' => 0]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['priority' => 10]);
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(30.00);
 });

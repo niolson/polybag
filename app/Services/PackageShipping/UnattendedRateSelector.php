@@ -67,6 +67,11 @@ class UnattendedRateSelector
      * service the method excludes from rate shopping, a Prefer rule does not,
      * and a decline that caused names the service (PRD decision 1).
      *
+     * A price limit is a Don't auto-buy rule. It withholds a rate whose quoted
+     * total is over the limit or unknown, and every blind purchase, rule-chosen
+     * or sole choice, since a blind purchase has no price (PRD decision 4).
+     * Packers still see and buy all of them.
+     *
      * Either way, a connection that does not sell postage was never asked, so
      * nothing it would sell reaches automation (ADR-0006 decision 6).
      *
@@ -150,6 +155,21 @@ class UnattendedRateSelector
             return true;
         };
 
+        // A blind purchase automation would have bought, withheld by a Don't
+        // auto-buy rule. A price limit withholds every one, since it has no
+        // price to compare (shipping-rules PRD decision 4), and the decline
+        // says so: the rule names no source.
+        $blindOffersStoppedByPriceLimits = [];
+        $withholdsBlindOffer = function (BlindPurchaseOffer $offer) use ($ruleResult, $withheld, &$blindOffersStoppedByPriceLimits): bool {
+            $rule = $ruleResult->withholdingRuleForBlindOffer($offer);
+
+            if ($rule?->setsPriceLimit()) {
+                $blindOffersStoppedByPriceLimits[$offer->sourceLabel] ??= $rule->ruleName;
+            }
+
+            return $withheld($rule);
+        };
+
         $preference = $ruleResult->preference;
 
         // A blind purchase is never held to the method's requirements: a rule
@@ -157,7 +177,7 @@ class UnattendedRateSelector
         // consent to an undated purchase, due-by date or not
         // (`project-review/20`). The method form says so.
         if ($preference?->isBlind()) {
-            $blindOffer = $this->preferredBlindOffer($package, $method, $ruleResult, $preference, $withheld);
+            $blindOffer = $this->preferredBlindOffer($package, $method, $ruleResult, $preference, $withholdsBlindOffer);
 
             // A rule cannot reach what a source decides the duties terms of
             // for a destination nobody has verified. Rate shopping goes on, as
@@ -239,7 +259,7 @@ class UnattendedRateSelector
             $reservesBlindOffer = fn (BlindPurchaseOffer $offer): bool => $offer->carrierServiceId !== null
                 && in_array($offer->carrierServiceId, $excludedFromRateShopping, true);
 
-            $blindOffer = $this->soleBlindOfferForRateShopping($package, $ruleResult, $reservesBlindOffer, $withheld, $holdBlind, $blindOffersReservedForRules);
+            $blindOffer = $this->soleBlindOfferForRateShopping($package, $ruleResult, $reservesBlindOffer, $withholdsBlindOffer, $holdBlind, $blindOffersReservedForRules);
 
             if ($blindOffer && ! $holdBlind($blindOffer)) {
                 return new UnattendedRateSelection(
@@ -272,7 +292,7 @@ class UnattendedRateSelector
         ));
 
         return $selection->rate === null && $selection->blindOffer === null
-            ? $selection->withholdingRules(array_values($withholdingRules))
+            ? $selection->withholdingRules(array_values($withholdingRules), $blindOffersStoppedByPriceLimits)
             : $selection;
     }
 
@@ -284,7 +304,8 @@ class UnattendedRateSelector
      * rate shopping, so the flag is blamed only when it is what stopped the
      * purchase. Then, in the order rates are refused:
      *
-     * - a Don't auto-buy rule withholding it is named, as for a rate;
+     * - a Don't auto-buy rule withholding it is named, as for a rate; a
+     *   price limit withholds every blind purchase;
      * - a destination whose source-decided terms are unverified holds it,
      *   since a Prefer rule could not buy it there either;
      * - otherwise a flagged service is reserved for rules and recorded.
@@ -296,7 +317,7 @@ class UnattendedRateSelector
      * un-flagging the service would not let automation buy either.
      *
      * @param  \Closure(BlindPurchaseOffer): bool  $reservesBlindOffer
-     * @param  \Closure(?RuleExclusion): bool  $withheld
+     * @param  \Closure(BlindPurchaseOffer): bool  $withholdsBlindOffer  Whether a Don't auto-buy rule withholds it, recording the rule
      * @param  \Closure(BlindPurchaseOffer): bool  $holdBlind
      * @param  Collection<int, BlindPurchaseOffer>  $reservedForRules  Filled with the sole choice the flag reserved
      */
@@ -304,7 +325,7 @@ class UnattendedRateSelector
         Package $package,
         RuleEvaluationResult $ruleResult,
         \Closure $reservesBlindOffer,
-        \Closure $withheld,
+        \Closure $withholdsBlindOffer,
         \Closure $holdBlind,
         Collection $reservedForRules,
     ): ?BlindPurchaseOffer {
@@ -319,10 +340,10 @@ class UnattendedRateSelector
                 fn (BlindPurchaseOffer $offer): bool => $ruleResult->excludesBlindOffer($offer) || $reservesBlindOffer($offer),
             );
 
-            return $sole === null || $withheld($ruleResult->withholdingRuleForBlindOffer($sole)) ? null : $sole;
+            return $sole === null || $withholdsBlindOffer($sole) ? null : $sole;
         }
 
-        if ($withheld($ruleResult->withholdingRuleForBlindOffer($sole))) {
+        if ($withholdsBlindOffer($sole)) {
             return null;
         }
 
@@ -342,14 +363,15 @@ class UnattendedRateSelector
     /**
      * The blind purchase a Prefer rule sold through Shopify names, if
      * automation may buy it here: the method's allowance permits it, no Don't
-     * offer rule removed it and no Don't auto-buy rule withheld it.
+     * offer rule removed it and no Don't auto-buy rule withheld it. A matching
+     * price limit withholds it, since it has no price to compare.
      *
      * The method excluding its service from rate shopping does not stop it: a
      * Prefer rule is what that flag reserves the service for.
      *
-     * @param  \Closure(?RuleExclusion): bool  $withheld
+     * @param  \Closure(BlindPurchaseOffer): bool  $withholdsBlindOffer  Whether a Don't auto-buy rule withholds it, recording the rule
      */
-    private function preferredBlindOffer(Package $package, ShippingMethod $method, RuleEvaluationResult $ruleResult, RulePreference $preference, \Closure $withheld): ?BlindPurchaseOffer
+    private function preferredBlindOffer(Package $package, ShippingMethod $method, RuleEvaluationResult $ruleResult, RulePreference $preference, \Closure $withholdsBlindOffer): ?BlindPurchaseOffer
     {
         $id = $preference->blindPurchaseId();
 
@@ -368,7 +390,7 @@ class UnattendedRateSelector
             ->reject($ruleResult->excludesBlindOffer(...))
             ->first(fn (BlindPurchaseOffer $offer): bool => $offer->id() === $id);
 
-        if ($offer === null || $withheld($ruleResult->withholdingRuleForBlindOffer($offer))) {
+        if ($offer === null || $withholdsBlindOffer($offer)) {
             return null;
         }
 
