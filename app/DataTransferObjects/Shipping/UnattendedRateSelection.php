@@ -39,6 +39,8 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersHeldForSourceTerms  Blind offers a rule or the sole-choice rule would have bought, refused for the same reason
      * @param  string|null  $sourceTermsDestination  The destination country that held them
      * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition that can't be checked. Automation declines while there is one
+     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation. A packer can still buy them
+     * @param  list<string>  $withholdingRuleNames  The Don't auto-buy rules that withheld a rate or blind purchase, as a decline reason names them
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -56,6 +58,8 @@ readonly class UnattendedRateSelection
         public ?Collection $blindOffersHeldForSourceTerms = null,
         public ?string $sourceTermsDestination = null,
         public array $unreadableRules = [],
+        public ?Collection $withheldByRules = null,
+        public array $withholdingRuleNames = [],
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -185,7 +189,62 @@ readonly class UnattendedRateSelection
             heldForSourceTerms: $this->heldForSourceTerms,
             blindOffersHeldForSourceTerms: ($this->blindOffersHeldForSourceTerms ?? collect())->merge($heldForSourceTerms)->values(),
             sourceTermsDestination: $heldForSourceTerms->isNotEmpty() ? $sourceTermsDestination : $this->sourceTermsDestination,
+            unreadableRules: $this->unreadableRules,
+            withheldByRules: $this->withheldByRules,
+            withholdingRuleNames: $this->withholdingRuleNames,
         );
+    }
+
+    /**
+     * The same selection, naming the Don't auto-buy rules that withheld
+     * something a packer can still buy, which makes a person the buyer.
+     *
+     * @param  list<string>  $ruleNames
+     */
+    public function withholdingRules(array $ruleNames): self
+    {
+        if ($ruleNames === []) {
+            return $this;
+        }
+
+        return new self(
+            rate: $this->rate,
+            notAllowed: $this->notAllowed,
+            shippingMethodName: $this->shippingMethodName,
+            blindOffer: $this->blindOffer,
+            attendedAlternativeAvailable: true,
+            late: $this->late,
+            unprotected: $this->unprotected,
+            requirements: $this->requirements,
+            deadlineMissing: $this->deadlineMissing,
+            contentRestricted: $this->contentRestricted,
+            deactivated: $this->deactivated,
+            heldForSourceTerms: $this->heldForSourceTerms,
+            blindOffersHeldForSourceTerms: $this->blindOffersHeldForSourceTerms,
+            sourceTermsDestination: $this->sourceTermsDestination,
+            unreadableRules: $this->unreadableRules,
+            withheldByRules: $this->withheldByRules,
+            withholdingRuleNames: array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
+        );
+    }
+
+    /**
+     * Whether a Don't auto-buy rule withheld anything automation would
+     * otherwise have considered.
+     */
+    public function withheldByRulesAnything(): bool
+    {
+        return $this->withholdingRuleNames !== [];
+    }
+
+    /**
+     * "Not bought automatically: rule “International review”."
+     */
+    public function ruleDeclineReason(): string
+    {
+        $rules = implode(', ', array_map(fn (string $name): string => "“{$name}”", $this->withholdingRuleNames));
+
+        return 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$rules}.";
     }
 
     public function notAllowedAnything(): bool

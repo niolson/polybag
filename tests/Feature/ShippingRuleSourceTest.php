@@ -3,35 +3,41 @@
 use App\Contracts\DirectCarrierAdapter;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\PackageShipping\PackageAutoShippingRequest;
+use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
+use App\DataTransferObjects\PackageShipping\PackageShippingResult;
 use App\DataTransferObjects\PostageSources\ObservedServiceIdentity;
 use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
+use App\Enums\OtdrProtectedOrders;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSourceKind;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Http\Integrations\Ups\Requests\CreateShipment as UpsCreateShipment;
 use App\Http\Integrations\Ups\Requests\Rate as UpsRate;
 use App\Models\BoxSize;
 use App\Models\Carrier;
 use App\Models\CarrierService;
+use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
+use App\Models\ShippingOffer;
 use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
+use App\Services\PackageShipping\UnattendedRateSelector;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
 /*
 |--------------------------------------------------------------------------
-| A rule names a source and a service — `carrier-catalog-reset/07`
+| Rules at purchase — `carrier-catalog-reset/07`, `shipping-rules/03`
 |--------------------------------------------------------------------------
 |
 | One service can be bought on a carrier account and resold through Amazon,
@@ -165,13 +171,10 @@ function autoShipUnderRule(Package $package): Package
     return $package->fresh();
 }
 
-it('highlights and buys the direct rate for Direct, a service, though Amazon\'s is cheaper', function (): void {
+it('highlights and buys the direct rate for a Prefer rule sold through Direct, though Amazon\'s is cheaper', function (): void {
     sourceRuleAdapter([sourceRuleAmazonRate($this->ground, 4.00), sourceRuleDirectRate($this->ground, 9.00)]);
 
-    ShippingRule::factory()->source(ShippingRuleSource::Direct)->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-    ]);
+    ShippingRule::factory()->prefer($this->ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($this->method)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
     $selected = $options->rateOptions[$options->selectedRateIndex];
@@ -181,17 +184,14 @@ it('highlights and buys the direct rate for Direct, a service, though Amazon\'s 
         ->and(autoShipUnderRule($this->package)->cost)->toEqual(9.00);
 });
 
-it('buys the cheaper of direct and Amazon for Any priced source, a service', function (): void {
+it('buys the cheaper of direct and Amazon for a Prefer rule sold through Any', function (): void {
     sourceRuleAdapter([
         sourceRuleDirectRate($this->ground, 9.00),
         sourceRuleAmazonRate($this->ground, 4.00),
         sourceRuleDirectRate($this->express, 1.00),
     ]);
 
-    ShippingRule::factory()->source(ShippingRuleSource::AnyPriced)->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-    ]);
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
 
@@ -199,37 +199,31 @@ it('buys the cheaper of direct and Amazon for Any priced source, a service', fun
         ->and(autoShipUnderRule($this->package)->cost)->toEqual(4.00);
 });
 
-it('falls through to rate shopping when no source quotes an Any priced source service', function (): void {
+it('falls through to rate shopping when no source quotes a Prefer target', function (): void {
     sourceRuleAdapter([sourceRuleDirectRate($this->express, 7.00)]);
 
-    ShippingRule::factory()->source(ShippingRuleSource::AnyPriced)->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-    ]);
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
 
     expect(autoShipUnderRule($this->package)->cost)->toEqual(7.00);
 });
 
-it('rate shops when a Use rule names a service the method does not list', function (): void {
+it('rate shops when a Prefer rule names a service the method does not list', function (): void {
     $unlisted = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'OVERNIGHT']);
     sourceRuleAdapter([sourceRuleDirectRate($this->ground, 6.00), sourceRuleDirectRate($unlisted, 2.00)]);
 
-    ShippingRule::factory()->create(['carrier_service_id' => $unlisted->id]);
+    ShippingRule::factory()->prefer($unlisted)->create();
 
     expect(autoShipUnderRule($this->package)->cost)->toEqual(6.00);
 });
 
-it('removes a service from every source for Exclude, any source', function (): void {
+it('removes a service from every source for Don\'t offer sold through Any', function (): void {
     sourceRuleAdapter([
         sourceRuleDirectRate($this->ground, 9.00),
         sourceRuleAmazonRate($this->ground, 4.00),
         sourceRuleDirectRate($this->express, 12.00),
     ]);
 
-    ShippingRule::factory()->excludeService()->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-    ]);
+    ShippingRule::factory()->dontOffer()->forMethods($this->method)->targetingServices($this->ground)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
 
@@ -257,9 +251,7 @@ it('removes every Amazon offer a carrier carries, mapped or not, even under any 
 
     sourceRuleAdapter([$unmapped, sourceRuleAmazonRate($onTracGround, 3.50), sourceRuleDirectRate($this->ground, 9.00)]);
 
-    ShippingRule::factory()->excludeCarrier($onTrac, ShippingRuleSource::Amazon)->create([
-        'shipping_method_id' => $this->method->id,
-    ]);
+    ShippingRule::factory()->dontOffer()->targetingCarriers($onTrac)->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($this->method)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
 
@@ -269,17 +261,14 @@ it('removes every Amazon offer a carrier carries, mapped or not, even under any 
 
 // --- project-review/17 and 18 ------------------------------------------------
 
-it('does not buy a pre-selected direct rate an earlier Exclude rule removes', function (): void {
+it('lets an exclusion beat a Prefer rule: Don\'t offer', function (): void {
     sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00), sourceRuleDirectRate($this->express, 12.00)]);
 
-    ShippingRule::factory()->excludeService()->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-        'priority' => 0,
+    // Ranked below the Prefer rule, and still applied.
+    ShippingRule::factory()->dontOffer()->forMethods($this->method)->targetingServices($this->ground)->create([
+        'priority' => 20,
     ]);
-    ShippingRule::factory()->source(ShippingRuleSource::Direct)->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
+    ShippingRule::factory()->prefer($this->ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($this->method)->create([
         'priority' => 10,
     ]);
 
@@ -292,7 +281,7 @@ it('does not buy a pre-selected direct rate an earlier Exclude rule removes', fu
         ->and($shipped->cost)->toEqual(12.00);
 });
 
-it('buys a UPS/FedEx-style pre-selected direct rate for a shipment with a due-by date', function (): void {
+it('buys a UPS/FedEx-style preferred direct rate for a shipment with a due-by date', function (): void {
     $this->package->shipment->update(['deliver_by' => now()->addDays(5)]);
     $quoted = new RateResponse(
         carrier: 'MockCarrier', serviceCode: 'GROUND', serviceName: 'Ground', price: 9.00,
@@ -309,10 +298,7 @@ it('buys a UPS/FedEx-style pre-selected direct rate for a shipment with a due-by
     ));
     app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
 
-    ShippingRule::factory()->source(ShippingRuleSource::Direct)->create([
-        'shipping_method_id' => $this->method->id,
-        'carrier_service_id' => $this->ground->id,
-    ]);
+    ShippingRule::factory()->prefer($this->ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $this->package,
@@ -322,7 +308,7 @@ it('buys a UPS/FedEx-style pre-selected direct rate for a shipment with a due-by
     expect($result->success)->toBeTrue("{$result->title}: {$result->message}");
 });
 
-it('buys a Direct UPS Use rule\'s service through the real UpsAdapter when the shipment has a due-by date', function (): void {
+it('buys a Prefer rule\'s direct UPS service through the real UpsAdapter when the shipment has a due-by date', function (): void {
     $ups = Carrier::factory()->ups()->create(['active' => true]);
     $upsGround = CarrierService::factory()->upsGround()->for($ups)->create(['active' => true]);
     createUpsAccount();
@@ -332,10 +318,7 @@ it('buys a Direct UPS Use rule\'s service through the real UpsAdapter when the s
     $package = sourceRulePackage($method);
     $package->shipment->update(['deliver_by' => now()->addDays(5)]);
 
-    ShippingRule::factory()->source(ShippingRuleSource::Direct)->create([
-        'shipping_method_id' => $method->id,
-        'carrier_service_id' => $upsGround->id,
-    ]);
+    ShippingRule::factory()->prefer($upsGround)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($method)->create();
 
     Saloon::fake([
         '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
@@ -361,4 +344,192 @@ it('buys a Direct UPS Use rule\'s service through the real UpsAdapter when the s
 
     expect($shipped->tracking_number)->toBe('1Z9999999999999999')
         ->and($shipped->cost)->toEqual(11.00);
+});
+
+// --- shipping-rules/03: Prefer on time, Don't auto-buy ----------------------
+
+/**
+ * A rate for this service that arrives in `$days` days.
+ */
+function sourceRuleDatedRate(CarrierService $service, float $price, int $days, bool $soldByAmazon = false, bool $otdrProtected = false): RateResponse
+{
+    return new RateResponse(
+        carrier: 'MockCarrier',
+        serviceCode: $service->service_code,
+        serviceName: $service->name,
+        price: $price,
+        deliveryDate: now()->addDays($days)->toDateString(),
+        metadata: $otdrProtected ? ['benefits' => ['includedBenefits' => ['OTDR_PROTECTED'], 'excludedBenefits' => []]] : [],
+        observedService: $soldByAmazon ? new ObservedServiceIdentity(source: 'amazon', externalCarrierId: 'MOCK', externalServiceId: $service->service_code) : null,
+        carrierServiceId: $service->id,
+        carrierId: $service->carrier_id,
+    );
+}
+
+function autoShipResultUnderRule(Package $package): PackageShippingResult
+{
+    return app(PackageShippingWorkflow::class)->autoShip(
+        $package,
+        new PackageAutoShippingRequest(userId: auth()->id(), cleanupOnFailure: false),
+    );
+}
+
+it('skips a late Prefer target for rate shopping, which buys the on-time rate', function (): void {
+    $this->package->shipment->update(['deliver_by' => now()->addDays(3)]);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 3.00, days: 5), sourceRuleDatedRate($this->express, 12.00, days: 2)]);
+
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+});
+
+it('buys the on-time Prefer target over a cheaper on-time rate', function (): void {
+    $this->package->shipment->update(['deliver_by' => now()->addDays(3)]);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 9.00, days: 2), sourceRuleDatedRate($this->express, 4.00, days: 1)]);
+
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(9.00);
+});
+
+it('leaves the late-rate fallback to the method when no Prefer target is on time', function (bool $excludesLateRates): void {
+    $this->method->update(['excludes_late_rates' => $excludesLateRates]);
+    $this->package->shipment->update(['deliver_by' => now()->addDays(1)]);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 6.00, days: 5), sourceRuleDatedRate($this->express, 4.00, days: 4)]);
+
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
+
+    $result = autoShipResultUnderRule($this->package);
+
+    // Never the late target over a cheaper late alternative: rate shopping
+    // decides, under the method's own policy.
+    $excludesLateRates
+        ? expect($result->success)->toBeFalse()->and($result->title)->toBe('No On-Time Rates')
+        : expect($result->success)->toBeTrue()->and($this->package->fresh()->cost)->toEqual(4.00);
+})->with([
+    'leave it for a person' => [true],
+    'buy the cheapest late rate' => [false],
+]);
+
+it('holds a Prefer target to Amazon\'s on-time protection, falling back to a protected offer', function (): void {
+    $this->method->postageSourceFor(PostageSourceKind::Amazon)->update(['otdr_protection_orders' => [OtdrProtectedOrders::Other]]);
+    $this->package->shipment->update([
+        'data_source_id' => DataSource::factory()->amazon()->create()->id,
+        'deliver_by' => now()->addDays(3),
+    ]);
+    sourceRuleAdapter([
+        sourceRuleDatedRate($this->ground, 3.00, days: 2),
+        sourceRuleDatedRate($this->express, 8.00, days: 2, soldByAmazon: true, otdrProtected: true),
+    ]);
+
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(8.00);
+});
+
+it('skips a deactivated Prefer target for the rule\'s next target, not for rate shopping', function (): void {
+    $economy = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'ECONOMY', 'name' => 'Economy', 'active' => true]);
+    $this->method->carrierServices()->attach($economy->id);
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([
+        sourceRuleDirectRate($this->ground, 3.00),
+        sourceRuleDirectRate($this->express, 12.00),
+        sourceRuleDirectRate($economy, 5.00),
+    ]);
+
+    ShippingRule::factory()->prefer($this->ground, $this->express)->forMethods($this->method)->create();
+
+    // Rate shopping alone would buy Economy at 5.00.
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+});
+
+it('rate shops when the highest Prefer rule is not allowed here, rather than take the next Prefer rule', function (): void {
+    $unlisted = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'OVERNIGHT', 'name' => 'Overnight', 'active' => true]);
+    sourceRuleAdapter([
+        sourceRuleDirectRate($unlisted, 2.00),
+        sourceRuleDirectRate($this->ground, 9.00),
+        sourceRuleDirectRate($this->express, 4.00),
+    ]);
+
+    ShippingRule::factory()->prefer($unlisted)->create(['priority' => 0]);
+    ShippingRule::factory()->prefer($this->ground)->create(['priority' => 10]);
+
+    // Prefer rules never merge: Ground (9.00) is not a fallback.
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(4.00);
+});
+
+it('does not name a Don\'t auto-buy rule that withheld only a deactivated service', function (): void {
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 3.00)]);
+    ShippingRule::factory()->dontAutoBuy()->targetingServices($this->ground)->create(['name' => 'No Ground']);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    // The Ship page grays the rate out, so no packer can buy it either.
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Inactive Services Only')
+        ->and($result->message)->not->toContain('No Ground');
+});
+
+it('lets an exclusion beat a Prefer rule: Don\'t auto-buy', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 3.00), sourceRuleDirectRate($this->express, 12.00)]);
+
+    ShippingRule::factory()->prefer($this->ground)->create(['priority' => 0]);
+    ShippingRule::factory()->dontAutoBuy()->targetingServices($this->ground)->create(['priority' => 10]);
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
+});
+
+it('declines Don\'t auto-buy everything with the rule as the reason, and a packer can still buy', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00)]);
+    ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'International review']);
+
+    $selection = app(UnattendedRateSelector::class)->select($this->package);
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($selection->rate)->toBeNull()
+        ->and($selection->attendedAlternativeAvailable)->toBeTrue()
+        ->and($selection->withholdingRuleNames)->toBe(['International review'])
+        ->and($result->success)->toBeFalse()
+        ->and($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe('Not Bought Automatically')
+        ->and($result->message)->toStartWith('Not bought automatically: rule “International review”.')
+        ->and($this->package->fresh()->status)->toBe(PackageStatus::Unshipped);
+
+    // Don't auto-buy binds automation only: the Ship page lists the rate,
+    // and a packer's purchase of it goes through.
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+    $bought = app(PackageShippingWorkflow::class)->ship(
+        $this->package,
+        new PackageShippingRequest(selectedRate: quotedDirectly($this->package, sourceRuleDirectRate($this->ground, 9.00)), userId: auth()->id()),
+    );
+
+    expect($options->rateOptions)->toHaveCount(1)
+        ->and($bought->success)->toBeTrue("{$bought->title}: {$bought->message}")
+        ->and($this->package->fresh()->status)->toBe(PackageStatus::Shipped);
+});
+
+it('names the Don\'t auto-buy rule beside another reason nothing was bought', function (): void {
+    $this->package->shipment->update(['deliver_by' => now()->addDays(1)]);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 3.00, days: 1), sourceRuleDatedRate($this->express, 12.00, days: 5)]);
+    ShippingRule::factory()->dontAutoBuy()->targetingServices($this->ground)->create(['name' => 'No Ground']);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($result->title)->toBe('No On-Time Rates')
+        ->and($result->message)->toStartWith('Not bought automatically: rule “No Ground”.')
+        ->and($result->message)->toContain('arrives by the due-by date');
+});
+
+it('still refuses a Don\'t offer rule\'s service at purchase', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00)]);
+    $rate = quotedDirectly($this->package, sourceRuleDirectRate($this->ground, 9.00));
+    ShippingOffer::sole()->update(['carrier_service_id' => $this->ground->id, 'carrier_id' => $this->ground->carrier_id]);
+    ShippingRule::factory()->dontOffer()->targetingServices($this->ground)->create(['name' => 'No Ground']);
+
+    $result = app(PackageShippingWorkflow::class)->ship($this->package, new PackageShippingRequest(selectedRate: $rate, userId: auth()->id()));
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Excluded by Shipping Rule')
+        ->and($result->message)->toContain('“No Ground”');
 });

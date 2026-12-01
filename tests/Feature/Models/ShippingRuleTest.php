@@ -1,7 +1,8 @@
 <?php
 
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
@@ -10,37 +11,19 @@ use App\Models\ShippingRule;
 use Illuminate\Database\QueryException;
 
 it('creates shipping rule via factory', function (): void {
-    $rule = ShippingRule::factory()->create();
+    $rule = ShippingRule::factory()->prefer(CarrierService::factory()->create())->create();
 
     expect($rule->exists)->toBeTrue()
-        ->and($rule->action)->toBe(ShippingRuleAction::UseService)
+        ->and($rule->action)->toBe(ShippingRuleAction::Prefer)
+        ->and($rule->sold_through)->toBe(ShippingRuleSoldThrough::Any)
+        ->and($rule->targetServices)->toHaveCount(1)
         ->and($rule->enabled)->toBeTrue();
 });
 
 it('active scope filters disabled rules and orders by priority', function (): void {
-    $carrier = Carrier::factory()->create();
-    $service = CarrierService::factory()->create(['carrier_id' => $carrier->id]);
-
-    ShippingRule::factory()->create([
-        'name' => 'Low Priority',
-        'carrier_service_id' => $service->id,
-        'priority' => 10,
-        'enabled' => true,
-    ]);
-
-    ShippingRule::factory()->create([
-        'name' => 'Disabled',
-        'carrier_service_id' => $service->id,
-        'priority' => 0,
-        'enabled' => false,
-    ]);
-
-    ShippingRule::factory()->create([
-        'name' => 'High Priority',
-        'carrier_service_id' => $service->id,
-        'priority' => 0,
-        'enabled' => true,
-    ]);
+    ShippingRule::factory()->dontOffer()->create(['name' => 'Low Priority', 'priority' => 10]);
+    ShippingRule::factory()->dontOffer()->disabled()->create(['name' => 'Disabled', 'priority' => 0]);
+    ShippingRule::factory()->dontOffer()->create(['name' => 'High Priority', 'priority' => 0]);
 
     $active = ShippingRule::active()->get();
 
@@ -49,107 +32,123 @@ it('active scope filters disabled rules and orders by priority', function (): vo
         ->and($active->last()->name)->toBe('Low Priority');
 });
 
-it('belongs to shipping method', function (): void {
-    $method = ShippingMethod::factory()->create();
-    $rule = ShippingRule::factory()->create(['shipping_method_id' => $method->id]);
+it('scopes to any number of methods and clients, and to all when it lists none', function (): void {
+    [$economy, $standard] = ShippingMethod::factory()->count(2)->create();
+    $client = Client::factory()->create();
+    $scoped = ShippingRule::factory()->dontOffer()->forMethods($economy, $standard)->forClients($client)->create();
+    $everywhere = ShippingRule::factory()->dontOffer()->create();
+    $other = ShippingMethod::factory()->create();
 
-    expect($rule->shippingMethod->id)->toBe($method->id);
-});
-
-it('belongs to carrier service', function (): void {
-    $carrier = Carrier::factory()->create();
-    $service = CarrierService::factory()->create(['carrier_id' => $carrier->id]);
-    $rule = ShippingRule::factory()->create(['carrier_service_id' => $service->id]);
-
-    expect($rule->carrierService->id)->toBe($service->id);
-});
-
-it('allows null shipping method for global rules', function (): void {
-    $rule = ShippingRule::factory()->create(['shipping_method_id' => null]);
-
-    expect($rule->shipping_method_id)->toBeNull()
-        ->and($rule->shippingMethod)->toBeNull();
+    expect($scoped->shippingMethods->pluck('id')->all())->toEqualCanonicalizing([$economy->id, $standard->id])
+        ->and($economy->shippingRules->pluck('id')->all())->toBe([$scoped->id])
+        ->and($client->shippingRules->pluck('id')->all())->toBe([$scoped->id])
+        ->and(ShippingRule::query()->forMethod($standard->id)->pluck('id')->all())->toEqualCanonicalizing([$scoped->id, $everywhere->id])
+        ->and(ShippingRule::query()->forMethod($other->id)->pluck('id')->all())->toBe([$everywhere->id])
+        ->and(ShippingRule::query()->forMethod(null)->pluck('id')->all())->toBe([$everywhere->id])
+        ->and(ShippingRule::query()->forClient(null)->pluck('id')->all())->toBe([$everywhere->id]);
 });
 
 it('stores conditions as all of a list', function (): void {
     $conditions = [['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 5]]];
-    $rule = ShippingRule::factory()->withConditions($conditions)->create()->fresh();
+    $rule = ShippingRule::factory()->dontOffer()->withConditions($conditions)->create()->fresh();
 
     expect($rule->conditions)->toBe(['match' => 'all', 'conditions' => $conditions])
         ->and($rule->conditionList())->toBe($conditions);
 });
 
-it('refuses a rule that names neither one service nor any service, or both', function (array $attributes): void {
-    expect(fn () => ShippingRule::factory()->create($attributes))
-        ->toThrow(DomainException::class, 'one service or any service');
+it('refuses a rule that names nothing', function (ShippingRuleAction $action, ShippingRuleTargetKind $kind, ShippingRuleSoldThrough $soldThrough, bool $service, bool $carrier, ?string $refusal): void {
+    $serviceIds = $service ? [CarrierService::factory()->create()->id] : [];
+    $carrierIds = $carrier ? [Carrier::factory()->create()->id] : [];
+
+    $problem = ShippingRule::incoherence($action, $kind, $soldThrough, $serviceIds, $carrierIds);
+
+    $refusal === null
+        ? expect($problem)->toBeNull()
+        : expect($problem)->toContain($refusal);
 })->with([
-    'neither' => [['carrier_service_id' => null, 'any_service' => false]],
-    'both' => [['any_service' => true]],
+    'Don\'t offer, nothing' => [ShippingRuleAction::DontOffer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, false, false, 'Name at least one service or carrier'],
+    'Don\'t offer, a carrier' => [ShippingRuleAction::DontOffer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, false, true, null],
+    'Don\'t offer, sold through Amazon alone' => [ShippingRuleAction::DontOffer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Amazon, false, false, null],
+    'Don\'t auto-buy services, nothing' => [ShippingRuleAction::DontAutoBuy, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, false, false, 'Name at least one service or carrier'],
+    'Don\'t auto-buy everything' => [ShippingRuleAction::DontAutoBuy, ShippingRuleTargetKind::Everything, ShippingRuleSoldThrough::Any, false, false, null],
+    'Prefer, nothing' => [ShippingRuleAction::Prefer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, false, false, 'Name at least one service'],
+    'Prefer, a carrier' => [ShippingRuleAction::Prefer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, true, true, 'names services, not carriers'],
+    'Prefer, a service' => [ShippingRuleAction::Prefer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Any, true, false, null],
+    'Prefer, Shopify\'s own choice' => [ShippingRuleAction::Prefer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Shopify, false, false, null],
+    'Prefer, any Amazon offer' => [ShippingRuleAction::Prefer, ShippingRuleTargetKind::Services, ShippingRuleSoldThrough::Amazon, false, false, null],
 ]);
 
-it('refuses a source its action cannot name', function (ShippingRuleAction $action, ShippingRuleSource $source): void {
-    expect(fn () => ShippingRule::factory()->create(['action' => $action, 'source' => $source]))
-        ->toThrow(DomainException::class, 'cannot name');
-})->with([
-    'Use, any source' => [ShippingRuleAction::UseService, ShippingRuleSource::Any],
-    'Exclude, any priced source' => [ShippingRuleAction::ExcludeService, ShippingRuleSource::AnyPriced],
-]);
-
-it('lets only an Exclude rule name a carrier', function (): void {
-    expect(fn () => ShippingRule::factory()->create(['carrier_id' => Carrier::factory()->create()->id]))
-        ->toThrow(DomainException::class, 'Only an Exclude rule');
-});
-
-it('lets a Use rule leave the service to Amazon Buy Shipping alone', function (): void {
-    expect(ShippingRule::factory()->source(ShippingRuleSource::Amazon)->anyService()->create()->any_service)->toBeTrue()
-        ->and(fn () => ShippingRule::factory()->anyService()->create())
-        ->toThrow(DomainException::class, 'except for Amazon Buy Shipping');
-});
-
-it('refuses an Exclude rule that names nothing', function (): void {
-    expect(fn () => ShippingRule::factory()->excludeService()->anyService()->create())
-        ->toThrow(DomainException::class, 'must name a source, a carrier or a service');
-});
-
-it('refuses to delete a service or carrier a rule names', function (): void {
-    $carrier = Carrier::factory()->create();
-    $service = CarrierService::factory()->create(['carrier_id' => $carrier->id]);
-    ShippingRule::factory()->create(['carrier_service_id' => $service->id]);
-    $excluded = Carrier::factory()->create();
-    ShippingRule::factory()->excludeCarrier($excluded)->create();
-
-    expect(fn () => $service->delete())->toThrow(QueryException::class)
-        ->and(fn () => $excluded->delete())->toThrow(QueryException::class);
-});
-
-it('deletes a rule with its shipping method or client rather than widening it', function (): void {
-    $method = ShippingMethod::factory()->create();
-    $client = Client::factory()->create();
-    $methodRule = ShippingRule::factory()->create(['shipping_method_id' => $method->id]);
-    $clientRule = ShippingRule::factory()->create(['client_id' => $client->id]);
-    $globalRule = ShippingRule::factory()->create();
-
-    $method->delete();
-    $client->delete();
-
-    expect(ShippingRule::find($methodRule->id))->toBeNull()
-        ->and(ShippingRule::find($clientRule->id))->toBeNull()
-        ->and(ShippingRule::find($globalRule->id))->not->toBeNull();
-});
-
-it('refuses an Exclude rule naming a carrier and another carrier\'s service', function (): void {
+it('lets a Don\'t offer rule name a carrier and another carrier\'s service', function (): void {
+    $rule = ShippingRule::factory()->dontOffer()->create();
     $onTrac = Carrier::factory()->create();
     $upsGround = CarrierService::factory()->create();
 
-    expect(fn () => ShippingRule::factory()->excludeCarrier($onTrac)->create([
-        'carrier_service_id' => $upsGround->id,
-        'any_service' => false,
-    ]))->toThrow(DomainException::class, 'another carrier');
+    $rule->syncTargets([$upsGround->id], [$onTrac->id]);
 
-    $onTracGround = CarrierService::factory()->create(['carrier_id' => $onTrac->id]);
+    expect($rule->targetServices->pluck('id')->all())->toBe([$upsGround->id])
+        ->and($rule->targetCarriers->pluck('id')->all())->toBe([$onTrac->id]);
+});
 
-    expect(ShippingRule::factory()->excludeCarrier($onTrac)->create([
-        'carrier_service_id' => $onTracGround->id,
-        'any_service' => false,
-    ])->exists)->toBeTrue();
+it('refuses more than one service for a Prefer rule sold through Shopify', function (): void {
+    $rule = ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
+    [$first, $second] = CarrierService::factory()->count(2)->create();
+
+    expect(fn () => $rule->syncTargets([$first->id, $second->id]))->toThrow(DomainException::class, 'one service at most');
+});
+
+it('drops the targets an action can no longer name', function (): void {
+    $service = CarrierService::factory()->create();
+    $carrier = Carrier::factory()->create();
+    $rule = ShippingRule::factory()->dontOffer()->targetingServices($service)->targetingCarriers($carrier)->create();
+
+    $rule->update(['action' => ShippingRuleAction::Prefer]);
+
+    expect($rule->fresh()->targetCarriers)->toBeEmpty()
+        ->and($rule->fresh()->targetServices->pluck('id')->all())->toBe([$service->id]);
+
+    $rule->update(['action' => ShippingRuleAction::DontAutoBuy, 'target_kind' => ShippingRuleTargetKind::Everything, 'sold_through' => ShippingRuleSoldThrough::Amazon]);
+
+    expect($rule->fresh()->targetServices)->toBeEmpty()
+        // Everything is every offer, whoever sells it.
+        ->and($rule->fresh()->sold_through)->toBe(ShippingRuleSoldThrough::Any);
+
+    $rule->update(['action' => ShippingRuleAction::DontOffer]);
+
+    expect($rule->fresh()->target_kind)->toBe(ShippingRuleTargetKind::Services);
+});
+
+it('refuses to delete a service, carrier, method or client a rule names', function (): void {
+    $service = CarrierService::factory()->create();
+    $carrier = Carrier::factory()->create();
+    $method = ShippingMethod::factory()->create();
+    $client = Client::factory()->create();
+    ShippingRule::factory()->dontOffer()->targetingServices($service)->targetingCarriers($carrier)->forMethods($method)->forClients($client)->create();
+
+    // A cascade would silently drop the rule's target, or widen its scope to
+    // every method or client.
+    expect(fn () => $service->delete())->toThrow(QueryException::class)
+        ->and(fn () => $carrier->delete())->toThrow(QueryException::class)
+        ->and(fn () => $method->delete())->toThrow(QueryException::class)
+        ->and(fn () => $client->delete())->toThrow(QueryException::class);
+});
+
+it('deletes its targets and scope with it', function (): void {
+    $service = CarrierService::factory()->create();
+    $method = ShippingMethod::factory()->create();
+    $rule = ShippingRule::factory()->dontOffer()->targetingServices($service)->forMethods($method)->create();
+
+    $rule->delete();
+
+    expect($service->delete())->toBeTrue()
+        ->and($method->delete())->toBeTrue();
+});
+
+it('describes its targets as a person reads them', function (): void {
+    $ups = Carrier::factory()->create(['name' => 'UPS']);
+    $priority = CarrierService::factory()->uspsPriority()->create();
+
+    expect(ShippingRule::factory()->dontOffer()->targetingCarriers($ups)->targetingServices($priority)->soldThrough(ShippingRuleSoldThrough::Amazon)->create()->describeTargets())
+        ->toBe("UPS · {$priority->carrier->label()} {$priority->name} · sold through Amazon Buy Shipping")
+        ->and(ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create()->describeTargets())->toBe("Shopify's own choice")
+        ->and(ShippingRule::factory()->dontAutoBuyEverything()->create()->describeTargets())->toBe('Everything');
 });

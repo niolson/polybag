@@ -9,7 +9,7 @@ use App\Enums\CustomsDocumentDelivery;
 use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Http\Integrations\Amazon\Requests\GetShippingRates;
 use App\Http\Integrations\Amazon\Requests\PurchaseShipment;
 use App\Jobs\GenerateLabelJob;
@@ -104,13 +104,14 @@ function cheaperDirectRate(Package $package): void
     app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
 }
 
-function ruleNamingAmazonShippingGround(Package $package, ShippingRuleAction $action = ShippingRuleAction::UseService): void
+function ruleNamingAmazonShippingGround(Package $package, ShippingRuleAction $action = ShippingRuleAction::Prefer): void
 {
-    ShippingRule::factory()->source($action === ShippingRuleAction::UseService ? ShippingRuleSource::Direct : ShippingRuleSource::Any)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => $action,
-        'carrier_service_id' => amazonShippingGround()->id,
-    ]);
+    ShippingRule::factory()
+        ->state(['action' => $action])
+        ->soldThrough($action === ShippingRuleAction::Prefer ? ShippingRuleSoldThrough::Direct : ShippingRuleSoldThrough::Any)
+        ->forMethods($package->shipment->shippingMethod)
+        ->targetingServices(amazonShippingGround())
+        ->create();
 }
 
 it('batch ships a non-Amazon order on Amazon Shipping Ground unattended, under the method\'s direct row', function (): void {
@@ -153,7 +154,7 @@ it('pre-selects Amazon Shipping Ground on the Ship page under a Direct rule nami
 });
 
 it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
-    ruleNamingAmazonShippingGround($this->package, ShippingRuleAction::ExcludeService);
+    ruleNamingAmazonShippingGround($this->package, ShippingRuleAction::DontOffer);
 
     expect(app(PackageShippingWorkflow::class)->prepareRates($this->package)->rateOptions)->toBe([]);
 
@@ -166,10 +167,7 @@ it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
 });
 
 it('is not dropped by a rule excluding Amazon Buy Shipping', function (): void {
-    ShippingRule::factory()->source(ShippingRuleSource::Amazon)->anyService()->create([
-        'shipping_method_id' => $this->package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::ExcludeService,
-    ]);
+    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($this->package->shipment->shippingMethod)->create();
 
     expect(batchShip($this->package)->status)->toBe(LabelBatchItemStatus::Success);
     Saloon::assertSent(PurchaseShipment::class);

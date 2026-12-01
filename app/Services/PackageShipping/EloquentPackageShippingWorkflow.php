@@ -972,33 +972,36 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     }
 
     /**
-     * The refusal to redeem an Offer an *Exclude* rule now matches, or null.
+     * The refusal to redeem an Offer a Don't offer rule now matches, or null.
      *
-     * The Ship page drops excluded rates from its list, but an Offer issued
+     * The Ship page drops those rates from its list, but an Offer issued
      * before the rule (or before the Shipment changed to match it) is still
      * redeemable from a stale page. Checked again here, as a blind purchase
-     * already is in {@see resolveBlindOffer()}. A rule that can't be checked
+     * already is in {@see resolveBlindOffer()}. A Don't auto-buy rule binds
+     * automation only, so it is not asked. A rule that can't be checked
      * excludes nothing, so a packer can still buy.
      */
     private function excludedByShippingRule(ShippingOffer $offer, Package $package): ?PackageShippingResult
     {
         // Read afresh: a Ship page left open holds the Shipment as it was.
         $shipment = $package->shipment()->first();
+        $rule = $shipment === null ? null : $this->ruleEvaluator->evaluate($shipment, $package)->exclusionForOffer($offer);
 
-        if ($shipment === null || ! $this->ruleEvaluator->evaluate($shipment, $package)->excludesOffer($offer)) {
+        if ($rule === null) {
             return null;
         }
 
         logger()->info('Refused to redeem an Offer a shipping rule excludes', [
             'package_id' => $package->id,
             'offer' => $offer->public_id,
+            'shipping_rule_id' => $rule->ruleId,
             'carrier_service_id' => $offer->carrier_service_id,
             'carrier_id' => $offer->carrier_id,
         ]);
 
         return PackageShippingResult::offerUnavailable(
             'Excluded by Shipping Rule',
-            trim("A shipping rule excludes {$offer->carrier} {$offer->service_name}").' for this package. Get rates again and choose another.',
+            trim("The shipping rule “{$rule->ruleName}” doesn't offer {$offer->carrier} {$offer->service_name}").' for this package. Get rates again and choose another.',
             requiresRequote: true,
         );
     }
@@ -1689,9 +1692,10 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     /**
      * The rate the Ship page highlights by default.
      *
-     * A rule's choice, matched on its source and catalog service rather than
-     * on carrier and code: a mapped Amazon offer carries the mapped carrier
-     * and code, so *Direct, UPS Ground* would otherwise highlight Amazon's.
+     * A Prefer rule's target, matched on its source and catalog service rather
+     * than on carrier and code: a mapped Amazon offer carries the mapped
+     * carrier and code, so *UPS Ground sold through Direct* would otherwise
+     * highlight Amazon's.
      * The keys of the rate options are those of the classified list, so its
      * first match is the one the packer sees offered first. Without a rule's
      * choice, the first rate. Never a rate for a deactivated service or

@@ -12,11 +12,11 @@ use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Enums\ServiceCapability;
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\PostageSourcesRelationManager;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ShippingRulesRelationManager;
+use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Package;
@@ -250,11 +250,7 @@ describe('unattended', function (): void {
             ->and($unruled->requiresAttendedSelection)->toBeTrue()
             ->and($bought)->toHaveCount(0);
 
-        ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-            'shipping_method_id' => $package->shipment->shipping_method_id,
-            'action' => ShippingRuleAction::UseService,
-            'carrier_service_id' => $this->groundAdvantage->id,
-        ]);
+        ShippingRule::factory()->prefer($this->groundAdvantage)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
         $ruled = app(PackageShippingWorkflow::class)->autoShip(
             $package->fresh(),
@@ -359,26 +355,24 @@ describe('the source policy', function (): void {
             ->assertActionHidden(TestAction::make(DeleteAction::class)->table($shopify));
     });
 
-    it('offers a Shopify rule its own choice only when the method allows it', function (bool $auto): void {
+    it('shows a rule Sold through only when one of its methods lets Shopify or Amazon sell', function (bool $shopify): void {
+        $this->actingAs(User::factory()->admin()->create());
         $method = ShippingMethod::factory()->create();
-        ShippingMethodPostageSource::factory()->shopify()->for($method)->create([
-            'unlisted_services' => $auto ? UnlistedServices::Any : UnlistedServices::None,
-        ]);
 
-        $form = Livewire::test(ShippingRulesRelationManager::class, [
-            'ownerRecord' => $method,
-            'pageClass' => EditShippingMethod::class,
-        ])
-            ->mountAction(TestAction::make(CreateAction::class)->table())
+        if ($shopify) {
+            ShippingMethodPostageSource::factory()->shopify()->for($method)->create();
+        }
+
+        $form = Livewire::test(CreateShippingRule::class)
             ->fillForm([
-                'action' => ShippingRuleAction::UseService->value,
-                'source' => ShippingRuleSource::Shopify->value,
+                'action' => ShippingRuleAction::Prefer->value,
+                'shippingMethods' => [$method->id],
             ]);
 
-        $auto ? $form->assertFormFieldVisible('any_service') : $form->assertFormFieldHidden('any_service');
+        $shopify ? $form->assertFormFieldVisible('sold_through') : $form->assertFormFieldHidden('sold_through');
     })->with([
-        'auto allowed' => [true],
-        'auto not allowed' => [false],
+        'Shopify allowed' => [true],
+        'direct only' => [false],
     ]);
 });
 

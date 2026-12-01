@@ -18,7 +18,6 @@ use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
 use App\Enums\RecipientTaxIdType;
 use App\Enums\Role;
-use App\Enums\ShippingRuleAction;
 use App\Filament\Pages\Ship;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Filament\Resources\ShipmentResource;
@@ -700,11 +699,7 @@ function readinessCarrier(int $sales = 0): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $service->id,
-    ]);
+    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
@@ -824,7 +819,7 @@ describe('at purchase', function (): void {
         $service = CarrierService::factory()->create(['carrier_id' => $uspsCarrier->id, 'name' => 'USPS Intl', 'service_code' => 'USPS_INTL', 'active' => true]);
         $uspsMethod = ShippingMethod::factory()->create();
         $uspsMethod->carrierServices()->attach($service->id);
-        ShippingRule::factory()->create(['shipping_method_id' => $uspsMethod->id, 'action' => ShippingRuleAction::UseService, 'carrier_service_id' => $service->id]);
+        ShippingRule::factory()->prefer($service)->forMethods($uspsMethod)->create();
 
         $adapter = Mockery::mock(DirectCarrierAdapter::class);
         $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());

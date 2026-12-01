@@ -15,7 +15,6 @@ use App\Enums\PackageStatus;
 use App\Enums\ServiceCapability;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
-use App\Enums\ShippingRuleAction;
 use App\Exceptions\Carriers\UnreadablePurchaseResponseException;
 use App\Jobs\GenerateLabelJob;
 use App\Models\Carrier;
@@ -58,11 +57,7 @@ function createBatchContext(): array
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
 
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $service->id,
-    ]);
+    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
 
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
     $shipmentItem = ShipmentItem::factory()->create(['shipment_id' => $shipment->id]);
@@ -90,7 +85,7 @@ function createBatchContext(): array
 }
 
 /**
- * A direct adapter quoting the batch context's service, the rate its *Use*
+ * A direct adapter quoting the batch context's service, the rate its Prefer
  * rule selects among (`project-review/18`).
  */
 function batchQuotingAdapter(): MockInterface
@@ -136,6 +131,24 @@ it('updates batch item on successful label generation', function (): void {
         ->and($ctx['package']->status)->toBe(PackageStatus::Shipped)
         ->and($ctx['batch']->successful_shipments)->toBe(1)
         ->and((float) $ctx['batch']->total_cost)->toBe(7.50);
+});
+
+it('records a Don\'t auto-buy rule as the reason on the batch item', function (): void {
+    $ctx = createBatchContext();
+    ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'International review', 'priority' => 10]);
+
+    $mockAdapter = batchQuotingAdapter();
+    $mockAdapter->shouldReceive('createShipment')->never();
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $mockAdapter);
+
+    (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->handle();
+
+    $ctx['item']->refresh();
+
+    // Not "No shipping rates available": a packer can still buy it.
+    expect($ctx['item']->status)->toBe(LabelBatchItemStatus::Failed)
+        ->and($ctx['item']->error_message)->toContain('Not bought automatically: rule “International review”.')
+        ->and($ctx['item']->error_message)->not->toContain('No shipping rates available');
 });
 
 it('handles label generation failure', function (): void {

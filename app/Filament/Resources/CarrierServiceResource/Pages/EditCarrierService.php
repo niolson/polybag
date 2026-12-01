@@ -18,9 +18,9 @@ class EditCarrierService extends EditRecord
         return [
             Actions\DeleteAction::make()
                 ->before(function (Actions\DeleteAction $action): void {
-                    // The rule's foreign key restricts deletion, so a rule
-                    // never silently disappears with the service it names.
-                    $rule = ShippingRule::query()->with('shippingMethod')->where('carrier_service_id', $this->getRecord()->getKey())->first();
+                    // The rule's targets restrict deletion, so a rule never
+                    // silently loses the service it names.
+                    $rule = ShippingRule::query()->with('shippingMethods')->namingService((int) $this->getRecord()->getKey())->first();
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()

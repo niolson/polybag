@@ -52,7 +52,7 @@ it('groups the sidebar by task, daily work first', function (): void {
         'Fulfillment' => ['Shipments', 'Packages', 'Label Batches'],
         'Picking' => ['Pick Batches', 'Print Pack Slips'],
         'Reports' => ['Volume', 'Fulfillment Speed', 'Delivery Performance', 'Packages by User', 'Client Billing', 'Voided Labels'],
-        'Shipping Setup' => ['Shipping Methods', 'Box Sizes', 'Products'],
+        'Shipping Setup' => ['Shipping Methods', 'Shipping Rules', 'Box Sizes', 'Products'],
         'Carriers' => ['Carrier Accounts', 'Carriers', 'Carrier Services', 'Special Services'],
         'Integrations' => ['Connections', 'Channels', 'Map Shipping Refs', 'Map Channel Refs'],
         'Admin' => ['Users', 'Locations', 'Clients', 'App Settings', 'Audit Log', 'Dev Settings'],

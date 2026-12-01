@@ -2,31 +2,33 @@
 
 namespace App\Services\PostageSources;
 
+use App\DataTransferObjects\Shipping\RulePreference;
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Models\CarrierService;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\SourceServiceMapping;
-use Illuminate\Support\Collection;
+use App\Services\RateSelector;
 
 /**
- * What a shipping method allows a *Use* rule to pick from — ADR-0006 decision
- * 12, `carrier-catalog-reset/07`.
+ * What a shipping method allows a Prefer rule to pick from — ADR-0006
+ * decision 12, shipping-rules PRD decision 7.
  *
  * A rule picks within this and grants nothing. The sources are the method's
  * source policy rows (`carrier-catalog-reset/09`):
  *
- * - Direct is allowed by the method's `direct` row.
+ * - Direct is allowed by the method's `direct` row, for the services it lists.
  * - Shopify is allowed by its `shopify` row. It sells the method's services it
  *   has a mapping for, and `auto` when the row allows Shopify's own choice.
- * - Amazon Buy Shipping is allowed by its `amazon` row
- *   (`carrier-catalog-reset/12`), for Amazon's own orders only.
+ * - Amazon Buy Shipping is allowed by its `amazon` row, for the listed
+ *   services, or any service when the row says so.
  *
- * A shipment with no method is allowed nothing: nothing is bought for it
- * until one is chosen (`carrier-catalog-reset/16`). A *rule* with no method
- * still applies to every method, and is checked against the shipment's.
+ * Quoted offers are held to the allowance where automation selects them
+ * ({@see RateSelector::selectForAutomation()}). This answers the
+ * same question ahead of any quote: for the blind purchase a Prefer rule
+ * names, and for the method page's "does nothing here" warning.
  */
 class MethodSourceAllowance
 {
@@ -37,6 +39,8 @@ class MethodSourceAllowance
      */
     public function kindsFor(ShippingMethod $method): array
     {
+        $method->loadMissing('postageSources');
+
         return array_values(array_filter(
             PostageSourceKind::cases(),
             fn (PostageSourceKind $kind): bool => $method->allowsSource($kind),
@@ -44,8 +48,8 @@ class MethodSourceAllowance
     }
 
     /**
-     * The priced kinds *any priced source* rate-shops across for this method.
-     * A blind purchase never enters it.
+     * The priced kinds a Prefer rule sold through Any ranks across for this
+     * method. A blind purchase never enters it.
      *
      * @return list<PostageSourceKind>
      */
@@ -58,89 +62,93 @@ class MethodSourceAllowance
     }
 
     /**
-     * The rule sources a rule on this method may name, for the form.
-     *
-     * @return list<ShippingRuleSource>
+     * Whether the method lets a channel sell, so Sold through means anything
+     * on a rule for it.
      */
-    public function ruleSourcesFor(ShippingMethod $method, ShippingRuleAction $action): array
+    public function sellsThroughChannels(ShippingMethod $method): bool
     {
-        if ($action === ShippingRuleAction::ExcludeService) {
-            return ShippingRuleSource::casesFor($action);
-        }
+        $method->loadMissing('postageSources');
 
-        $kinds = $this->kindsFor($method);
-
-        return array_values(array_filter(
-            ShippingRuleSource::casesFor($action),
-            fn (ShippingRuleSource $source): bool => $source->kind() === null || in_array($source->kind(), $kinds, true),
-        ));
+        return $method->allowsSource(PostageSourceKind::Shopify) || $method->allowsSource(PostageSourceKind::Amazon);
     }
 
     /**
-     * Whether a *Use* rule on this method may leave the service to the source:
-     * Amazon Buy Shipping, whose services are discovered per quote, or Shopify
-     * when the method allows its own choice (`auto`).
+     * Whether the blind purchase a Prefer rule sold through Shopify names is
+     * one this method lets automation buy.
      */
-    public function allowsAnyServiceFor(ShippingMethod $method, ?ShippingRuleSource $source): bool
+    public function permitsPreference(RulePreference $preference, ShippingMethod $method): bool
     {
-        return match ($source) {
-            ShippingRuleSource::Amazon => true,
-            ShippingRuleSource::Shopify => $method->allowsUnlistedServices(PostageSourceKind::Shopify),
-            default => false,
-        };
+        $soldThrough = $preference->kind === null
+            ? ShippingRuleSoldThrough::Any
+            : ShippingRuleSoldThrough::from($preference->kind->value);
+
+        if ($preference->carrierServiceIds === []) {
+            return $this->permitsTarget($soldThrough, null, $method);
+        }
+
+        return CarrierService::query()
+            ->whereKey($preference->carrierServiceIds)
+            ->get()
+            ->contains(fn (CarrierService $service): bool => $this->permitsTarget($soldThrough, $service, $method));
     }
 
     /**
-     * Whether a *Use* rule may pick this for a shipment on this method.
+     * What a Prefer rule names that this method's allowance doesn't permit:
+     * services by name, or the source itself when the rule names no service.
+     * Empty for any other action, which grants nothing to permit.
      *
-     * Evaluated against the shipment's method, not the rule's: a rule with no
-     * method still picks only within what the shipment's method lists.
+     * @return list<string>
      */
-    public function permits(ShippingRule $rule, ShippingMethod $method): bool
+    public function unpermittedPreferTargets(ShippingRule $rule, ShippingMethod $method): array
     {
-        $source = $rule->source;
-        $kind = $source->kind();
-
-        if ($kind !== null && ! in_array($kind, $this->kindsFor($method), true)) {
-            return false;
+        if ($rule->action !== ShippingRuleAction::Prefer) {
+            return [];
         }
 
-        if ($source === ShippingRuleSource::AnyPriced && $this->pricedKindsFor($method) === []) {
-            return false;
+        if ($rule->targetServices->isEmpty()) {
+            return $this->permitsTarget($rule->sold_through, null, $method)
+                ? []
+                : [$rule->describeTargets()];
         }
 
-        if ($rule->any_service) {
-            return $this->allowsAnyServiceFor($method, $source);
-        }
-
-        $service = $rule->carrierService;
-
-        if ($service === null) {
-            return false;
-        }
-
-        if ($source === ShippingRuleSource::Shopify && ! $this->shopifySells($service)) {
-            return false;
-        }
-
-        return $this->listedServices($method)->contains('id', $service->id);
+        return $rule->targetServices
+            ->loadMissing('carrier')
+            ->toBase()
+            ->reject(fn (CarrierService $service): bool => $this->permitsTarget($rule->sold_through, $service, $method))
+            ->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}")
+            ->values()
+            ->all();
     }
 
     /**
-     * The services the rule form offers for this source on this method.
-     *
-     * @return Collection<int, CarrierService>
+     * Whether this method lets automation buy this service — or, with no
+     * service, whatever the source sells — through this source.
      */
-    public function serviceOptionsFor(ShippingMethod $method, ?ShippingRuleSource $source): Collection
+    private function permitsTarget(ShippingRuleSoldThrough $soldThrough, ?CarrierService $service, ShippingMethod $method): bool
     {
-        $services = $this->listedServices($method);
+        $method->loadMissing('postageSources');
+        $kind = $soldThrough->kind();
+        $kinds = $kind !== null
+            ? ($method->allowsSource($kind) ? [$kind] : [])
+            : $this->pricedKindsFor($method);
 
-        if ($source === ShippingRuleSource::Shopify) {
-            $mapped = SourceServiceMapping::forServices(PostageSourceKind::Shopify, $services->pluck('id'));
-            $services = $services->filter(fn (CarrierService $service): bool => $mapped->has($service->id));
+        foreach ($kinds as $kind) {
+            if ($kind === PostageSourceKind::Shopify) {
+                $permitted = $service === null
+                    ? $method->allowsUnlistedServices(PostageSourceKind::Shopify)
+                    : $this->lists($method, $service) && $this->shopifySells($service);
+            } else {
+                $permitted = $service === null
+                    || $this->lists($method, $service)
+                    || $method->allowsUnlistedServices($kind);
+            }
+
+            if ($permitted) {
+                return true;
+            }
         }
 
-        return $services->values();
+        return false;
     }
 
     /**
@@ -152,12 +160,15 @@ class MethodSourceAllowance
     }
 
     /**
-     * @return Collection<int, CarrierService>
+     * Whether the method lists this service, active and with an active
+     * carrier, as {@see RateSelector} counts it.
      */
-    private function listedServices(ShippingMethod $method): Collection
+    private function lists(ShippingMethod $method, CarrierService $service): bool
     {
-        $method->loadMissing('carrierServices.carrier');
-
-        return $method->carrierServices;
+        return $method->carrierServices()
+            ->active()
+            ->withActiveCarrier()
+            ->whereKey($service->id)
+            ->exists();
     }
 }

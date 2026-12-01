@@ -16,8 +16,7 @@ use App\Enums\CustomsDocumentDelivery;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Exceptions\ShopifyDeclaredWeightException;
 use App\Filament\Pages\Ship;
 use App\Models\Carrier;
@@ -518,12 +517,7 @@ it('excludes a blind purchase selected by an exclude service rule', function ():
     allowBlindPurchase($package);
     $source = registerBlindSource();
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::ExcludeService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package);
     $result = app(PackageShippingWorkflow::class)->autoShip(
@@ -539,20 +533,66 @@ it('excludes a blind purchase selected by an exclude service rule', function ():
     $source->shouldNotHaveReceived('createShipment');
 });
 
+it('withholds the sole blind choice from automation under Don\'t auto-buy, and a packer can still buy it', function (): void {
+    $package = blindPurchasePackage();
+    allowBlindPurchase($package);
+    $source = registerBlindSource();
+    $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
+
+    ShippingRule::factory()->dontAutoBuy()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify']);
+
+    $declined = app(PackageShippingWorkflow::class)->autoShip(
+        $package,
+        new PackageAutoShippingRequest(cleanupOnFailure: false),
+    );
+    $options = app(PackageShippingWorkflow::class)->prepareRates($package);
+
+    expect($declined->success)->toBeFalse()
+        ->and($declined->requiresAttendedSelection)->toBeTrue()
+        ->and($declined->message)->toContain('Not bought automatically: rule “Review Shopify”.')
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped)
+        // Don't auto-buy reaches neither the Ship page's list nor the
+        // purchase's re-check of the advertised offers.
+        ->and($options->blindPurchaseOffers)->toHaveCount(1);
+
+    $bought = app(PackageShippingWorkflow::class)->ship(
+        $package,
+        new PackageShippingRequest(blindOffer: shopifyBlindOffer()),
+    );
+
+    expect($bought->success)->toBeTrue("{$bought->title}: {$bought->message}")
+        ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
+});
+
+it('lets Don\'t auto-buy beat a Prefer rule naming Shopify\'s own choice', function (): void {
+    $package = blindPurchasePackage();
+    allowBlindPurchase($package);
+    $source = registerBlindSource();
+
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['priority' => 0]);
+    ShippingRule::factory()->dontAutoBuy()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify', 'priority' => 10]);
+
+    $result = app(PackageShippingWorkflow::class)->autoShip(
+        $package,
+        new PackageAutoShippingRequest(cleanupOnFailure: false),
+    );
+
+    expect($result->success)->toBeFalse()
+        ->and($result->message)->toContain('Not bought automatically: rule “Review Shopify”.')
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+
+    $source->shouldNotHaveReceived('createShipment');
+});
+
 it('applies package weight conditions when excluding an attended blind purchase', function (): void {
     $package = blindPurchasePackage();
     $package->update(['weight' => 20]);
     allowBlindPurchase($package);
     registerBlindSource();
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->withConditions([
+    ShippingRule::factory()->dontOffer()->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-    ])->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::ExcludeService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ])->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package->fresh());
 
@@ -564,12 +604,7 @@ it('refuses a forged purchase request for a rule-excluded blind offer', function
     allowBlindPurchase($package);
     $source = registerBlindSource();
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::ExcludeService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->ship(
         $package,
@@ -713,18 +748,12 @@ it('requires attended selection when a shipping method has multiple blind choice
 
 it('represents a shipping rule that pre-selects a blind purchase', function (): void {
     $package = blindPurchasePackage();
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($package->shipment->fresh(), $package);
 
-    expect($result->hasPreSelectedScope())->toBeFalse()
-        ->and($result->hasPreSelectedBlindPurchase())->toBeTrue()
-        ->and($result->preSelectedBlindPurchaseId)->toBe('Shopify:auto');
+    expect($result->preference?->isBlind())->toBeTrue()
+        ->and($result->preference->blindPurchaseId())->toBe('Shopify:auto');
 });
 
 /**
@@ -739,12 +768,7 @@ it('auto-ships a blind purchase for an order with a due-by date on a method that
     $source = registerBlindSource();
     $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
     if ($byRule) {
-        ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-            'shipping_method_id' => $package->shipment->shipping_method_id,
-            'action' => ShippingRuleAction::UseService,
-            'carrier_service_id' => null,
-            'any_service' => true,
-        ]);
+        ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
     }
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
@@ -762,12 +786,7 @@ it('auto-ships a blind purchase selected by a rule on a mixed shipping method', 
     $source = registerBlindSource();
     $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,

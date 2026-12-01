@@ -7,11 +7,17 @@ use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\DroppedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RuleEvaluationResult;
+use App\DataTransferObjects\Shipping\RuleExclusion;
+use App\DataTransferObjects\Shipping\RulePreference;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
 use App\DataTransferObjects\Shipping\UnreadableRule;
 use App\Models\Package;
+use App\Models\ShippingMethod;
 use App\Services\AddressReferenceService;
 use App\Services\Customs\CustomsTermsResolver;
+use App\Services\InactiveCatalog;
+use App\Services\PostageSources\MethodSourceAllowance;
 use App\Services\PostageSources\PostageSourceResolver;
 use App\Services\RateSelector;
 use App\Services\RuleEvaluator;
@@ -28,6 +34,8 @@ use Illuminate\Support\Collection;
  */
 class UnattendedRateSelector
 {
+    private const ATTENDED_SHIPPING_REQUIRED = 'Attended Shipping Required';
+
     public function __construct(
         private readonly ShippingRateService $shippingRateService,
         private readonly RuleEvaluator $ruleEvaluator,
@@ -35,6 +43,7 @@ class UnattendedRateSelector
         private readonly PostageSourceResolver $postageSourceResolver,
         private readonly CustomsTermsResolver $customsTerms,
         private readonly AddressReferenceService $addresses,
+        private readonly MethodSourceAllowance $allowance,
     ) {}
 
     /**
@@ -48,6 +57,12 @@ class UnattendedRateSelector
      * purchase follows a separate explicit-choice policy: a matching rule may
      * name it, or it may be inferred only when it is the ShippingMethod's sole
      * configured, package-eligible choice.
+     *
+     * Shipping rules apply in a fixed order (shipping-rules PRD decision 2):
+     * every Don't offer, then every Don't auto-buy, then the highest-priority
+     * Prefer, which buys only an on-time target, then rate shopping. What
+     * Don't auto-buy withheld is still a packer's to buy, so a decline it
+     * caused names the rule and offers the Ship page.
      *
      * Either way, a connection that does not sell postage was never asked, so
      * nothing it would sell reaches automation (ADR-0006 decision 6).
@@ -119,19 +134,31 @@ class UnattendedRateSelector
             return true;
         };
 
+        // Every Don't auto-buy rule that withheld something a packer can
+        // still buy, for the decline reason.
+        $withholdingRules = [];
+        $withheld = function (?RuleExclusion $rule) use (&$withholdingRules): bool {
+            if ($rule === null) {
+                return false;
+            }
+
+            $withholdingRules[$rule->ruleId] = $rule->ruleName;
+
+            return true;
+        };
+
+        $preference = $ruleResult->preference;
+
         // A blind purchase is never held to the method's requirements: a rule
         // naming it, or its being the method's only choice, is the operator's
         // consent to an undated purchase, due-by date or not
         // (`project-review/20`). The method form says so.
-        if ($ruleResult->hasPreSelectedBlindPurchase()) {
-            $blindOffer = $this->shippingRateService
-                ->blindPurchaseOffersFor($package)
-                ->reject($ruleResult->excludesBlindOffer(...))
-                ->first(fn (BlindPurchaseOffer $offer): bool => $offer->id() === $ruleResult->preSelectedBlindPurchaseId);
+        if ($preference?->isBlind()) {
+            $blindOffer = $this->preferredBlindOffer($package, $method, $ruleResult, $preference, $withheld);
 
             // A rule cannot reach what a source decides the duties terms of
-            // for a destination nobody has verified. Rate shopping goes on, as it does when the
-            // offer is gone.
+            // for a destination nobody has verified. Rate shopping goes on, as
+            // it does when the offer is gone.
             if ($blindOffer && ! $holdBlind($blindOffer)) {
                 return new UnattendedRateSelection(
                     rate: null,
@@ -144,54 +171,54 @@ class UnattendedRateSelector
         $deadline = $package->shipment->getDeliverByDate();
         $requirements = $this->offerRequirementsFor($package);
 
-        // A rule naming a scope of quoted rates selects among them like any
-        // rate-shopped offer, so a service outside the allowance is refused and named,
-        // and a rate an *Exclude* rule matches is never in it
-        // (`project-review/17`). A *Direct* rule's service is chosen this way
-        // too, on a real quote with a price and a delivery date
-        // (`project-review/18`). Never a blind purchase. A rule naming Amazon
-        // buys from Amazon or not at all (`amazon-buy-shipping/19`); any other
-        // scope with nothing quoted in it falls through to rate shopping.
-        $quoted = null;
+        // Don't offer first, then Don't auto-buy: what is left is what
+        // automation may consider. What Don't auto-buy withheld is still a
+        // packer's to buy, so it is said to be there.
+        $offered = $this->shippingRateService->getShippingRates($package->id)
+            ->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate))
+            ->values();
+        // A deactivated service is not withheld: nobody can buy it, the Ship
+        // page grays it out, and rate shopping reports it as inactive.
+        $inactive = InactiveCatalog::among($offered);
+        [$withheldRates, $rates] = $offered->partition(fn (RateResponse $rate): bool => ! $inactive->includes($rate)
+            && $withheld($ruleResult->withholdingRuleFor($rate)));
+        $withheldRates = $withheldRates->values();
+        $rates = $rates->values();
 
-        if ($ruleResult->hasPreSelectedScope()) {
-            $scope = $ruleResult->preSelectedScope;
-            $quoted = $this->shippingRateService->getShippingRates($package->id);
-            $rates = $quoted
-                ->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate))
-                ->filter(fn (RateResponse $rate): bool => $scope->matches($rate))
-                ->values();
+        // A Prefer rule selects among its targets like any rate-shopped offer,
+        // so a service outside the allowance is refused, but only an on-time
+        // one wins. With none on time, quoted or allowed, rate shopping
+        // decides, under the method's own late-rate policy: a Prefer rule
+        // never buys a late target over an on-time alternative
+        // (shipping-rules PRD decision 2).
+        if ($preference !== null && ! $preference->isBlind()) {
+            $targets = $rates->filter(fn (RateResponse $rate): bool => $preference->matchesRate($rate))->values();
+            $preferred = $targets->isEmpty()
+                ? null
+                : $this->rateSelector->selectForAutomation($targets, $deadline, $method, $requirements->requiringOnTime(), $sourceTermsDestination);
 
-            if ($rates->isNotEmpty() || $scope->strict) {
-                if ($rates->isEmpty()) {
-                    logger()->info('A shipping rule names a source that quoted nothing buyable for this package', [
-                        'package_id' => $package->id,
-                        ...$scope->toLogContext(),
-                    ]);
-                }
-
-                return $finish($this->rateSelector->selectForAutomation($rates, $deadline, $method, $requirements, $sourceTermsDestination));
+            if ($preferred?->rate !== null) {
+                return $finish($preferred);
             }
 
-            logger()->info('A shipping rule names a service no source quoted, or an Exclude rule removed, for this package; rate shopping instead', [
+            logger()->info('A Prefer rule had no on-time, quoted and allowed target for this package; rate shopping instead', [
                 'package_id' => $package->id,
-                ...$scope->toLogContext(),
+                'quoted_targets' => $targets->count(),
+                ...$preference->toLogContext(),
             ]);
         }
 
-        $rates = $quoted ?? $this->shippingRateService->getShippingRates($package->id);
-
-        if ($ruleResult->shouldFilterRates()) {
-            $rates = $rates->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate));
-        }
-
-        $selection = $this->rateSelector->selectForAutomation($rates, $deadline, $method, $requirements, $sourceTermsDestination);
+        $selection = $this->rateSelector->selectForAutomation($rates, $deadline, $method, $requirements, $sourceTermsDestination, $withheldRates);
 
         if ($selection->rate === null) {
             $blindOffer = $this->shippingRateService->soleBlindPurchaseOfferForAutomation(
                 $package->id,
                 $ruleResult->excludesBlindOffer(...),
             );
+
+            if ($blindOffer && $withheld($ruleResult->withholdingRuleForBlindOffer($blindOffer))) {
+                $blindOffer = null;
+            }
 
             if ($blindOffer && ! $holdBlind($blindOffer)) {
                 return new UnattendedRateSelection(
@@ -203,10 +230,11 @@ class UnattendedRateSelector
             }
         }
 
-        return $finish(new UnattendedRateSelection(
+        $selection = $finish(new UnattendedRateSelection(
             rate: $selection->rate,
             notAllowed: $selection->notAllowed,
             shippingMethodName: $selection->shippingMethodName,
+            // A blind offer only Don't auto-buy removed is still a packer's.
             attendedAlternativeAvailable: $selection->attendedAlternativeAvailable
                 || $this->shippingRateService->getBlindPurchaseOffers($ruleResult->excludesBlindOffer(...))->isNotEmpty(),
             late: $selection->late,
@@ -217,7 +245,45 @@ class UnattendedRateSelector
             deactivated: $selection->deactivated,
             heldForSourceTerms: $selection->heldForSourceTerms,
             sourceTermsDestination: $selection->sourceTermsDestination,
+            withheldByRules: $selection->withheldByRules,
         ));
+
+        return $selection->rate === null && $selection->blindOffer === null
+            ? $selection->withholdingRules(array_values($withholdingRules))
+            : $selection;
+    }
+
+    /**
+     * The blind purchase a Prefer rule sold through Shopify names, if
+     * automation may buy it here: the method's allowance permits it, no Don't
+     * offer rule removed it and no Don't auto-buy rule withheld it.
+     *
+     * @param  \Closure(?RuleExclusion): bool  $withheld
+     */
+    private function preferredBlindOffer(Package $package, ShippingMethod $method, RuleEvaluationResult $ruleResult, RulePreference $preference, \Closure $withheld): ?BlindPurchaseOffer
+    {
+        $id = $preference->blindPurchaseId();
+
+        if ($id === null || ! $this->allowance->permitsPreference($preference, $method)) {
+            logger()->debug('Skipped a Prefer rule naming a blind purchase the shipping method does not allow', [
+                'package_id' => $package->id,
+                'shipping_method_id' => $method->id,
+                ...$preference->toLogContext(),
+            ]);
+
+            return null;
+        }
+
+        $offer = $this->shippingRateService
+            ->blindPurchaseOffersFor($package)
+            ->reject($ruleResult->excludesBlindOffer(...))
+            ->first(fn (BlindPurchaseOffer $offer): bool => $offer->id() === $id);
+
+        if ($offer === null || $withheld($ruleResult->withholdingRuleForBlindOffer($offer))) {
+            return null;
+        }
+
+        return $offer;
     }
 
     /**
@@ -242,6 +308,31 @@ class UnattendedRateSelector
      * misdirection costs the most, so the refusal names itself.
      */
     public function refusal(Package $package, UnattendedRateSelection $selection): PackageShippingResult
+    {
+        $refusal = $this->refusalForSelection($package, $selection);
+
+        if (! $selection->withheldByRulesAnything() || $selection->hasUnreadableRules()) {
+            return $refusal;
+        }
+
+        logger()->info('Declined an automated purchase a Don\'t auto-buy shipping rule withheld', [
+            'package_id' => $package->id,
+            'rules' => $selection->withholdingRuleNames,
+        ]);
+
+        // The rule is the reason. Anything else that stood in the way is
+        // said after it, so changing the rule alone is not expected to
+        // release the package.
+        $generic = $refusal->title === self::ATTENDED_SHIPPING_REQUIRED;
+
+        return PackageShippingResult::attendedSelectionRequired(
+            $generic ? 'Not Bought Automatically' : (string) $refusal->title,
+            $selection->ruleDeclineReason().' '
+            .($generic ? 'A person can still buy it from the Ship page.' : (string) $refusal->message),
+        );
+    }
+
+    private function refusalForSelection(Package $package, UnattendedRateSelection $selection): PackageShippingResult
     {
         if ($selection->hasUnreadableRules()) {
             logger()->warning('Declined an automated purchase because a shipping rule has a condition that cannot be checked', [
@@ -340,7 +431,7 @@ class UnattendedRateSelector
 
         if (! $selection->notAllowedAnything()) {
             return PackageShippingResult::attendedSelectionRequired(
-                'Attended Shipping Required',
+                self::ATTENDED_SHIPPING_REQUIRED,
                 'Auto Ship cannot purchase the available attended-only postage. Continue on the Ship page to review and confirm it.',
             );
         }

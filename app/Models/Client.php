@@ -10,6 +10,7 @@ use Database\Factories\ClientFactory;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Client extends Model
@@ -162,11 +163,14 @@ class Client extends Model
     }
 
     /**
-     * @return HasMany<ShippingRule, $this>
+     * The rules that name this one in their scope. Rules for every one
+     * name none, so this is not every rule that applies.
+     *
+     * @return BelongsToMany<ShippingRule, $this>
      */
-    public function shippingRules(): HasMany
+    public function shippingRules(): BelongsToMany
     {
-        return $this->hasMany(ShippingRule::class);
+        return $this->belongsToMany(ShippingRule::class);
     }
 
     /**

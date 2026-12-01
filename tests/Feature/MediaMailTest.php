@@ -9,8 +9,7 @@ use App\Enums\ContentClass;
 use App\Enums\OfferRejection;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSourceKind;
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Http\Integrations\USPS\Requests\ShippingOptions;
@@ -198,11 +197,7 @@ it('does not let a Use rule naming Media Mail buy it for a package that does not
     $this->actingAs($user = User::factory()->create());
     $package = mediaMailPackage([Product::factory()->media()->create(), Product::factory()->create()]);
 
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $this->method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $this->mediaMail->id,
-    ]);
+    ShippingRule::factory()->prefer($this->mediaMail)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -220,11 +215,7 @@ it('lets a Use rule naming Media Mail buy it for a package that qualifies', func
     $this->actingAs($user = User::factory()->create());
     $package = qualifyingMediaMailPackage();
 
-    ShippingRule::factory()->create([
-        'shipping_method_id' => $this->method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $this->mediaMail->id,
-    ]);
+    ShippingRule::factory()->prefer($this->mediaMail)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -459,11 +450,7 @@ it('does not let a rule pre-selecting Shopify Media Mail buy it for a package th
     // Media Mail alone, so nothing else could be bought in its place.
     $method->postageSources()->update(['unlisted_services' => 'none']);
 
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $method->id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => $mediaMail->id,
-    ]);
+    ShippingRule::factory()->prefer($mediaMail)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
 
     $adapter = Mockery::mock(ShopifyAdapter::class);
     $adapter->makePartial();

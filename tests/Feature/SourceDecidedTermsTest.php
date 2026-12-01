@@ -18,8 +18,7 @@ use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSource;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Filament\Pages\Ship;
 use App\Jobs\GenerateLabelJob;
@@ -277,12 +276,7 @@ function sdRegisterShopify(): MockInterface
 
 function sdShopifyRule(Package $package): void
 {
-    ShippingRule::factory()->source(ShippingRuleSource::Shopify)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 }
 
 function sdBatchShip(Package $package): LabelBatchItem
@@ -509,6 +503,19 @@ it('buys a direct rate on the same EU package while the Amazon offer is held', f
         ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
 });
 
+it('falls back to rate shopping when a Prefer rule\'s Amazon target is held for the destination', function (): void {
+    $package = sdEuPackage('DE');
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
+    // The rule prefers Amazon, and its offer is cheaper too: only the hold
+    // keeps it from being bought.
+    sdRegisterAmazonQuote([sdAmazonRate(2.00), sdDirectRate(9.00)]);
+
+    $result = sdAutoShip($this->user, $package);
+
+    expect($result->success)->toBeTrue()
+        ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
+});
+
 it('buys a direct rate on the same EU package while a Shopify blind purchase a rule selects is held, and says so in the log', function (): void {
     $package = sdShopifyPackage('DE');
     $package->shipment->update(['client_id' => Client::factory()->ddpToEu()->create()->id]);
@@ -595,12 +602,7 @@ it('keeps a held offer held whatever the shipping method allows, and says so bes
 
 it('holds a strict Amazon rule\'s pre-selected rate', function (): void {
     $package = sdAmazonPackage('DE');
-    ShippingRule::factory()->source(ShippingRuleSource::Amazon)->create([
-        'shipping_method_id' => $package->shipment->shipping_method_id,
-        'action' => ShippingRuleAction::UseService,
-        'carrier_service_id' => null,
-        'any_service' => true,
-    ]);
+    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
     $adapter = sdRegisterAmazonQuote();
 
     $result = sdAutoShip($this->user, $package);

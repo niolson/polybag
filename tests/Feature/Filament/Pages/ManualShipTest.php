@@ -1,22 +1,29 @@
 <?php
 
 use App\Contracts\AddressValidationInterface;
+use App\Contracts\DirectCarrierAdapter;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\AddressValidationResult;
 use App\DataTransferObjects\PackageShipping\PackageShippingResult;
+use App\DataTransferObjects\Shipping\PackagingRequirement;
+use App\DataTransferObjects\Shipping\RateResponse;
 use App\Enums\AddressValidator;
 use App\Enums\Deliverability;
 use App\Enums\ValidationTrigger;
 use App\Filament\Pages\ManualShip;
 use App\Models\BoxSize;
+use App\Models\Carrier;
+use App\Models\CarrierService;
 use App\Models\Channel;
 use App\Models\Package;
 use App\Models\Setting;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
+use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\AddressValidationService;
+use App\Services\Carriers\CarrierRegistry;
 use App\Services\ClientContext;
 use App\Services\SettingsService;
 use Filament\Notifications\Notification;
@@ -164,6 +171,55 @@ it('uses the account auto-ship setting and redirects attended-only options to th
     $component->assertRedirect('/ship/'.$package->id);
 
     expect(session('ship_return_url'))->toBe('/manual-ship');
+});
+
+it('auto ships under the shipping rules, and sends a Don\'t auto-buy decline to the Ship page with the rule as the reason', function (): void {
+    auth()->user()->update(['auto_ship_enabled' => true]);
+    app(CarrierRegistry::class)->reset();
+
+    Channel::factory()->create(['name' => 'Manual']);
+    $box = BoxSize::factory()->create();
+    $carrier = Carrier::factory()->create(['name' => 'MockCarrier', 'active' => true]);
+    $service = CarrierService::factory()->create(['carrier_id' => $carrier->id, 'name' => 'Ground', 'service_code' => 'GROUND', 'active' => true]);
+    $method = ShippingMethod::factory()->create();
+    $method->carrierServices()->attach($service->id);
+    ShippingRule::factory()->dontAutoBuyEverything()->forMethods($method)->create(['name' => 'Manual review']);
+
+    $adapter = Mockery::mock(DirectCarrierAdapter::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    $adapter->shouldReceive('isConfigured')->andReturnTrue();
+    $adapter->shouldReceive('prepareRateRequest')->andReturnNull();
+    $adapter->shouldReceive('getRates')->andReturn(collect([
+        new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.50, carrierServiceId: $service->id, carrierId: $carrier->id),
+    ]));
+    $adapter->shouldReceive('createShipment')->never();
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $component = Livewire::test(ManualShip::class)
+        ->fillForm([
+            'shipment_reference' => 'MAN-RULE-1',
+            'first_name' => 'Sam',
+            'last_name' => 'Lee',
+            'address1' => '123 Main St',
+            'city' => 'Seattle',
+            'country' => 'US',
+            'state_or_province' => 'WA',
+            'postal_code' => '98101',
+            'shipping_method_id' => $method->id,
+            'box_size_id' => $box->id,
+            'weight' => 2.5,
+            'height' => 10,
+            'width' => 8,
+            'length' => 6,
+        ])
+        ->call('ship')
+        ->assertNotified('Not Bought Automatically');
+
+    $package = Package::whereRelation('shipment', 'shipment_reference', 'MAN-RULE-1')->firstOrFail();
+
+    $component->assertRedirect('/ship/'.$package->id);
+
+    app(CarrierRegistry::class)->reset();
 });
 
 it('auto ships nothing while the label printer is reported offline', function (): void {

@@ -118,7 +118,12 @@ class RateSelector
      *
      * @param  Collection<int, RateResponse>  $rates
      * @param  ShippingMethod  $method  The shipment's shipping method, whose postage-source rows are the allowance. A shipment with none is never rated (`carrier-catalog-reset/16`)
+     *                                  Rates a Don't auto-buy rule withheld never reach this, but a packer can
+     *                                  still buy them, so they come in as `$withheldByRules` to say so: a
+     *                                  decline they caused is not "No shipping rates available"
+     *                                  (shipping-rules PRD decision 2).
      * @param  string|null  $sourceTermsDestination  The destination country when source-decided duties terms are held from automation there, else null
+     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation, never a deactivated one
      */
     public function selectForAutomation(
         Collection $rates,
@@ -126,8 +131,10 @@ class RateSelector
         ShippingMethod $method,
         ?OfferRequirements $requirements = null,
         ?string $sourceTermsDestination = null,
+        ?Collection $withheldByRules = null,
     ): UnattendedRateSelection {
         $requirements ??= OfferRequirements::none();
+        $withheldByRules = $withheldByRules?->values() ?? collect();
 
         [$contentRestricted, $unrestricted] = $rates->partition(fn (RateResponse $rate): bool => $rate->contentRestricted);
 
@@ -166,6 +173,7 @@ class RateSelector
             shippingMethodName: $method->name,
             // Not a deactivated rate: the Ship page will not sell it either.
             attendedAlternativeAvailable: $notAllowed->isNotEmpty()
+                || $withheldByRules->isNotEmpty()
                 || $contentRestricted->isNotEmpty()
                 || $heldForSourceTerms->isNotEmpty()
                 || $late->isNotEmpty()
@@ -179,6 +187,7 @@ class RateSelector
             deactivated: $deactivated->values(),
             heldForSourceTerms: $heldForSourceTerms,
             sourceTermsDestination: $heldForSourceTerms->isNotEmpty() ? $sourceTermsDestination : null,
+            withheldByRules: $withheldByRules,
         );
     }
 

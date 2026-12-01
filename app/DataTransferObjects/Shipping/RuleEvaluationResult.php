@@ -4,40 +4,33 @@ namespace App\DataTransferObjects\Shipping;
 
 use App\Models\ShippingOffer;
 
+/**
+ * What the rules in scope do to one Package (shipping-rules PRD decision 2).
+ *
+ * Every matching Don't offer rule is in `$exclusions`: those apply to packers
+ * and automation alike, at display and at purchase. Every matching Don't
+ * auto-buy rule is in `$automationExclusions`, kept apart because only
+ * automation reads them. The highest-priority matching Prefer rule is the
+ * preference. A rule with a condition that can't be checked applies nothing,
+ * and is named in `$unreadableRules` so automation declines.
+ */
 readonly class RuleEvaluationResult
 {
     /**
-     * A rule may pre-select one thing at most: a blind purchase, or a scope
-     * of quoted rates to choose among. A scope names no rate — its rates are
-     * selected among after quoting, a direct service's included
-     * (`project-review/18`).
-     *
-     * Every matching *Exclude* rule's exclusion is here, whatever its
-     * priority. A rule with a condition that can't be checked applies
-     * nothing, and is named in `$unreadableRules` so automation declines.
-     *
-     * @param  list<RuleExclusion>  $exclusions
+     * @param  list<RuleExclusion>  $exclusions  Don't offer
+     * @param  list<RuleExclusion>  $automationExclusions  Don't auto-buy
      * @param  list<UnreadableRule>  $unreadableRules
      */
     public function __construct(
-        public ?string $preSelectedBlindPurchaseId = null,
-        public ?RuleRateScope $preSelectedScope = null,
+        public ?RulePreference $preference = null,
         public array $exclusions = [],
+        public array $automationExclusions = [],
         public array $unreadableRules = [],
-    ) {
-        if ($preSelectedBlindPurchaseId !== null && $preSelectedScope !== null) {
-            throw new \InvalidArgumentException('A shipping rule may pre-select one blind purchase or scope, never both.');
-        }
-    }
+    ) {}
 
-    public function hasPreSelectedBlindPurchase(): bool
+    public function hasPreference(): bool
     {
-        return $this->preSelectedBlindPurchaseId !== null;
-    }
-
-    public function hasPreSelectedScope(): bool
-    {
-        return $this->preSelectedScope !== null;
+        return $this->preference !== null;
     }
 
     public function hasUnreadableRules(): bool
@@ -61,35 +54,51 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * Whether an *Exclude* rule matches this rate.
+     * Whether a Don't offer rule matches this rate. Nobody sees or buys it.
      */
     public function excludes(RateResponse $rate): bool
     {
-        foreach ($this->exclusions as $exclusion) {
-            if ($exclusion->matchesRate($rate)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->exclusionFor($rate) !== null;
     }
 
     /**
-     * Whether an *Exclude* rule matches this Offer, as it is redeemed.
+     * The Don't offer rule that matches this rate, if any.
      */
-    public function excludesOffer(ShippingOffer $offer): bool
+    public function exclusionFor(RateResponse $rate): ?RuleExclusion
+    {
+        foreach ($this->exclusions as $exclusion) {
+            if ($exclusion->matchesRate($rate)) {
+                return $exclusion;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The Don't offer rule that matches this Offer as it is redeemed, if any.
+     */
+    public function exclusionForOffer(ShippingOffer $offer): ?RuleExclusion
     {
         foreach ($this->exclusions as $exclusion) {
             if ($exclusion->matchesOffer($offer)) {
-                return true;
+                return $exclusion;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
-     * Whether an *Exclude* rule matches this blind purchase.
+     * Whether a Don't offer rule matches this Offer, as it is redeemed.
+     */
+    public function excludesOffer(ShippingOffer $offer): bool
+    {
+        return $this->exclusionForOffer($offer) !== null;
+    }
+
+    /**
+     * Whether a Don't offer rule matches this blind purchase.
      */
     public function excludesBlindOffer(BlindPurchaseOffer $offer): bool
     {
@@ -103,12 +112,57 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * Whether this quoted rate is what the rule chose: a rate within the
-     * pre-selected scope. A *Direct* rule's scope takes the service from a
-     * carrier account, never the same service resold through a channel.
+     * The Don't auto-buy rule withholding this rate from automation, if any.
+     * A rate a Don't offer rule removes is not withheld: nobody can buy it.
+     */
+    public function withholdingRuleFor(RateResponse $rate): ?RuleExclusion
+    {
+        if ($this->excludes($rate)) {
+            return null;
+        }
+
+        foreach ($this->automationExclusions as $exclusion) {
+            if ($exclusion->matchesRate($rate)) {
+                return $exclusion;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The Don't auto-buy rule withholding this blind purchase from
+     * automation, if any.
+     */
+    public function withholdingRuleForBlindOffer(BlindPurchaseOffer $offer): ?RuleExclusion
+    {
+        if ($this->excludesBlindOffer($offer)) {
+            return null;
+        }
+
+        foreach ($this->automationExclusions as $exclusion) {
+            if ($exclusion->matchesBlindOffer($offer)) {
+                return $exclusion;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether automation may not buy this blind purchase, for either reason.
+     */
+    public function excludesBlindOfferFromAutomation(BlindPurchaseOffer $offer): bool
+    {
+        return $this->excludesBlindOffer($offer) || $this->withholdingRuleForBlindOffer($offer) !== null;
+    }
+
+    /**
+     * Whether this quoted rate is among the Prefer rule's targets, for the
+     * Ship page's default highlight.
      */
     public function isPreSelected(RateResponse $rate): bool
     {
-        return $this->preSelectedScope?->matches($rate) ?? false;
+        return $this->preference?->matchesRate($rate) ?? false;
     }
 }

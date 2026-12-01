@@ -59,6 +59,24 @@ readonly class OfferRequirements
         );
     }
 
+    /**
+     * The same requirements, with on-time delivery required: what a Prefer
+     * rule holds its targets to (shipping-rules PRD decision 2). It never
+     * buys a late target over an on-time alternative; rate shopping, which
+     * applies the method's own late-rate policy, is what it falls back to.
+     * With no due-by date nothing is late, so every target qualifies, except
+     * for an order that must have one.
+     */
+    public function requiringOnTime(): self
+    {
+        return new self(
+            onTime: true,
+            otdrProtection: $this->otdrProtection,
+            deadlineRequired: $this->deadlineRequired,
+            shippingMethodName: $this->shippingMethodName,
+        );
+    }
+
     public function requiresAnything(): bool
     {
         return $this->onTime || $this->otdrProtection;
