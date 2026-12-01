@@ -8,7 +8,8 @@ PRD decision 4. Depends on `03`.
 
 ## Fix
 
-1. Don't auto-buy target kind `price` with a `price_limit` (decimal, USD).
+1. Don't auto-buy target kind `price` with a `price_limit` (decimal, USD). Add it to `03`'s
+   coherence check: a `price` rule needs a positive `price_limit` and no other target.
 2. Compare against `RateResponse::$price`. A rate with `priceUnknown` counts as over the
    limit. Rates carry no currency, and every quote is USD. Pin that in a test, with a
    comment that a future rate currency must refuse a mismatch rather than compare it.
