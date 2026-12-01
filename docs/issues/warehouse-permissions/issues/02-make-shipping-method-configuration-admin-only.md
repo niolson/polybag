@@ -1,6 +1,6 @@
 # Make a shipping method's configuration Admin-only
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Created: 2026-11-11
 
@@ -41,15 +41,28 @@ Admin-only Amazon row).
 
 ## Acceptance criteria
 
-- [ ] A Manager cannot create, edit or delete a shipping method, its aliases or its rules:
+- [x] A Manager cannot create, edit or delete a shipping method, its aliases or its rules:
       actions hidden, and calling them directly through Livewire is refused
-- [ ] An Admin can do all of it, as today
-- [ ] A Manager can still see the Shipping Methods list
-- [ ] `tests/Feature/AuthorizationTest.php` covers both roles for each tab
-- [ ] ADR-0006 decision 5 matches
+- [x] An Admin can do all of it, as today
+- [x] A Manager can still see the Shipping Methods list
+- [x] `tests/Feature/AuthorizationTest.php` covers both roles for each tab
+- [x] ADR-0006 decision 5 matches
 
 ## Not in scope
 
 Anything outside the shipping method resource. The wider role matrix is `01`.
 
 ## Comments
+
+**2026-12-01, done.** `ShippingMethodPolicy` needs Admin to create, update and delete;
+new `ShippingMethodAliasPolicy` and `ShippingRulePolicy` let a Manager view and only an
+Admin change (`ShippingRulePolicy::reorder` too, since Filament allows a reorder when the
+method is missing). A View page was added: a Manager opens a method there, read-only, with
+its tabs read-only, and the list shows View for a Manager and Edit for an Admin. ADR-0006
+decision 5 amended. `shipping-rules/03`'s Shipping Rules resource uses `ShippingRulePolicy`.
+
+Review found the rules tab's *Enabled* toggle still worked for a Manager: an editable
+column never asks the policy, and a View page's read-only relation managers don't disable
+it. It is now disabled without `update`, with tests for the toggle, reorder and the
+postage-sources tab. Left as is, outside this issue's scope: *Unmapped Shipping
+References* lets a Manager map a new reference, which creates an alias directly.

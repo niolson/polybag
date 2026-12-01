@@ -120,6 +120,8 @@ class ShippingMethodResource extends Resource
                 //
             ])
             ->recordActions([
+                Actions\ViewAction::make()
+                    ->hidden(fn (ShippingMethod $record): bool => auth()->user()?->can('update', $record) ?? false),
                 Actions\EditAction::make(),
             ]);
     }
@@ -140,6 +142,7 @@ class ShippingMethodResource extends Resource
         return [
             'index' => Pages\ListShippingMethods::route('/'),
             'create' => Pages\CreateShippingMethod::route('/create'),
+            'view' => Pages\ViewShippingMethod::route('/{record}'),
             'edit' => Pages\EditShippingMethod::route('/{record}/edit'),
         ];
     }

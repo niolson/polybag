@@ -6,6 +6,10 @@ use App\Enums\Role;
 use App\Models\ShippingMethod;
 use App\Models\User;
 
+/**
+ * A shipping method decides what automation may buy, so changing one is
+ * Admin-only; a Manager may look (`warehouse-permissions/02`).
+ */
 class ShippingMethodPolicy
 {
     public function viewAny(User $user): bool
@@ -20,17 +24,17 @@ class ShippingMethodPolicy
 
     public function create(User $user): bool
     {
-        return $user->role->isAtLeast(Role::Manager);
+        return $user->role->isAtLeast(Role::Admin);
     }
 
     public function update(User $user, ShippingMethod $shippingMethod): bool
     {
-        return $user->role->isAtLeast(Role::Manager);
+        return $user->role->isAtLeast(Role::Admin);
     }
 
     public function delete(User $user, ShippingMethod $shippingMethod): bool
     {
-        return $user->role->isAtLeast(Role::Manager);
+        return $user->role->isAtLeast(Role::Admin);
     }
 
     /**
@@ -38,6 +42,6 @@ class ShippingMethodPolicy
      */
     public function deleteAny(User $user): bool
     {
-        return $user->role->isAtLeast(Role::Manager);
+        return $user->role->isAtLeast(Role::Admin);
     }
 }

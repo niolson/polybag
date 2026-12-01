@@ -132,7 +132,10 @@ class ShippingRulesRelationManager extends RelationManager
                     ->label('Client')
                     ->placeholder('All clients')
                     ->visible(fn (): bool => self::multiClientEnabled()),
-                Tables\Columns\ToggleColumn::make('enabled'),
+                // An editable column never asks the policy, and the View page's
+                // read-only relation managers do not disable it either.
+                Tables\Columns\ToggleColumn::make('enabled')
+                    ->disabled(fn (ShippingRule $record): bool => ! (auth()->user()?->can('update', $record) ?? false)),
                 Tables\Columns\TextColumn::make('conditions_summary')
                     ->label('Conditions')
                     ->getStateUsing(fn (ShippingRule $record): ?string => $record->conditionList() === null
