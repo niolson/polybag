@@ -43,6 +43,7 @@ readonly class UnattendedRateSelection
      * @param  list<string>  $withholdingRuleNames  The Don't auto-buy rules that withheld a rate or blind purchase, as a decline reason names them
      * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Prefer rule buys them; a packer can still choose them
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersReservedForRules  Blind offers requesting such a service, left out of the sole-choice count for the same reason
+     * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Each source whose blind purchase automation would have bought but a price-limit rule withheld, as a packer reads it, with that rule's name
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -64,6 +65,7 @@ readonly class UnattendedRateSelection
         public array $withholdingRuleNames = [],
         public ?Collection $reservedForRules = null,
         public ?Collection $blindOffersReservedForRules = null,
+        public array $blindOffersStoppedByPriceLimits = [],
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -198,6 +200,7 @@ readonly class UnattendedRateSelection
             withholdingRuleNames: $this->withholdingRuleNames,
             reservedForRules: $this->reservedForRules,
             blindOffersReservedForRules: $this->blindOffersReservedForRules,
+            blindOffersStoppedByPriceLimits: $this->blindOffersStoppedByPriceLimits,
         );
     }
 
@@ -206,8 +209,9 @@ readonly class UnattendedRateSelection
      * something a packer can still buy, which makes a person the buyer.
      *
      * @param  list<string>  $ruleNames
+     * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Source label => the price-limit rule that withheld its blind purchase
      */
-    public function withholdingRules(array $ruleNames): self
+    public function withholdingRules(array $ruleNames, array $blindOffersStoppedByPriceLimits = []): self
     {
         if ($ruleNames === []) {
             return $this;
@@ -233,6 +237,7 @@ readonly class UnattendedRateSelection
             withholdingRuleNames: array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
             reservedForRules: $this->reservedForRules,
             blindOffersReservedForRules: $this->blindOffersReservedForRules,
+            blindOffersStoppedByPriceLimits: [...$this->blindOffersStoppedByPriceLimits, ...$blindOffersStoppedByPriceLimits],
         );
     }
 
@@ -247,12 +252,23 @@ readonly class UnattendedRateSelection
 
     /**
      * "Not bought automatically: rule “International review”."
+     *
+     * When a price limit is what stopped a blind purchase automation would
+     * otherwise have bought, a sentence says so, because the rule names no
+     * source and a reader wouldn't expect it to reach Shopify: "Shopify
+     * Shipping skipped: rule “Over $40” sets a price limit, …"
      */
     public function ruleDeclineReason(): string
     {
         $rules = implode(', ', array_map(fn (string $name): string => "“{$name}”", $this->withholdingRuleNames));
 
-        return 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$rules}.";
+        $reason = 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$rules}.";
+
+        foreach ($this->blindOffersStoppedByPriceLimits as $source => $rule) {
+            $reason .= " {$source} skipped: rule “{$rule}” sets a price limit, and a {$source} label has no price until it is bought.";
+        }
+
+        return $reason;
     }
 
     /**

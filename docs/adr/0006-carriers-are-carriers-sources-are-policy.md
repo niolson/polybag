@@ -47,6 +47,11 @@ exclusion strengths, Don't offer and Don't auto-buy; Don't offer applies at purc
 well as display; and Prefer buys only an on-time target (decision 7, option J). See the
 [shipping rules PRD](../issues/shipping-rules/PRD.md).
 
+Amended 2026-12-01 (`shipping-rules/05`): a Don't auto-buy rule can set a price limit, and
+while one matches, automation buys no blind purchase, whether a rule named it or it was the
+method's sole choice. A blind purchase has no price to compare (decision 8). See the
+[shipping rules PRD](../issues/shipping-rules/PRD.md), decision 4.
+
 Supersedes in part:
 
 - **ADR-0002.** The 2026-09-22 amendment's choice of the `Amazon` postage-source row as the
@@ -309,8 +314,9 @@ Shipping account can only be scoped to that client (ADR-0002).
   the method's own late-rate policy. Prefer rules never merge, and an exclusion beats one.
 - A shipment with no method allows nothing, so no rule picks for it (decision 12).
 
-**8. Automation approval is removed.** The `service_approvals` table, the
-`ServiceApprovals` page, `ServiceApprovalGate` and `ServiceApprovalRules` go.
+**8. Automation approval is removed.** *Amended 2026-12-01 (`shipping-rules/05`).* The
+`service_approvals` table, the `ServiceApprovals` page, `ServiceApprovalGate` and
+`ServiceApprovalRules` go.
 
 - **Environment is not a dimension.** Mappings and allowances apply in sandbox and
   production alike, as direct services always have. Offers stay bound to the environment
@@ -320,9 +326,11 @@ Shipping account can only be scoped to that client (ADR-0002).
 - **Channel is separated by source.** Amazon's own orders buy through Buy Shipping. Orders
   from other channels buy Amazon Shipping directly. A rule's channel condition can narrow
   either.
-- Blind purchase keeps ADR-0003's explicit-choice rule, generalized: a rule names it, or
-  Shopify is the method's only eligible source for the package and yields exactly one
-  offer.
+- Blind purchase keeps ADR-0003's explicit-choice rule, generalized: automation buys one
+  only when a rule names it, or when Shopify is the method's only eligible source for the
+  package and yields exactly one offer, **and no Don't auto-buy price-limit rule matches
+  the package**. A price limit compares a quoted total, and a blind purchase has none, so
+  a matching limit blocks it either way. A packer can still buy it.
 
 **9. A ship date follows the carrier expected to carry the parcel.** That carrier's cutoff
 and pickup days date the purchase:

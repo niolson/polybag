@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\DB;
  * @property ShippingRuleAction $action
  * @property ShippingRuleTargetKind $target_kind
  * @property ShippingRuleSoldThrough $sold_through
+ * @property string|null $price_limit The USD limit of a Don't auto-buy *rates over a price* rule; null on every other
  * @property array{match: 'all', conditions: list<array{type: string, data: array<string, mixed>}>}|null $conditions
  *
  * Conditions are stored as `{match: "all", conditions: [...]}`, leaving room
@@ -43,6 +44,7 @@ class ShippingRule extends Model
         'action',
         'target_kind',
         'sold_through',
+        'price_limit',
         'enabled',
     ];
 
@@ -57,6 +59,7 @@ class ShippingRule extends Model
             'action' => ShippingRuleAction::class,
             'target_kind' => ShippingRuleTargetKind::class,
             'sold_through' => ShippingRuleSoldThrough::class,
+            'price_limit' => 'decimal:2',
             'conditions' => 'array',
             'enabled' => 'boolean',
         ];
@@ -69,21 +72,26 @@ class ShippingRule extends Model
                 throw new DomainException('A shipping rule must name an action.');
             }
 
-            // Only Don't auto-buy has target kinds, and *everything* names no
-            // source: it withholds every offer, whoever sells it.
+            // Only Don't auto-buy has target kinds. *Everything* and *rates
+            // over a price* name no source: each withholds what it matches
+            // whoever sells it, and a price limit every blind purchase.
             if ($rule->action !== ShippingRuleAction::DontAutoBuy) {
                 $rule->target_kind = ShippingRuleTargetKind::Services;
             }
 
-            if ($rule->withholdsEverything()) {
+            if ($rule->namesNoTargets()) {
                 $rule->sold_through = ShippingRuleSoldThrough::Any;
+            }
+
+            if (! $rule->setsPriceLimit()) {
+                $rule->price_limit = null;
             }
         });
 
         // A form hides the targets an action can't name, and a hidden field
         // is never synced, so what it held would otherwise outlive the switch.
         static::saved(function (ShippingRule $rule): void {
-            if ($rule->withholdsEverything()) {
+            if ($rule->namesNoTargets()) {
                 $rule->targetRows()->delete();
             } elseif ($rule->action === ShippingRuleAction::Prefer) {
                 $rule->targetRows()->whereNotNull('carrier_id')->delete();
@@ -270,6 +278,33 @@ class ShippingRule extends Model
     }
 
     /**
+     * Whether it is Don't auto-buy *rates over a price* (shipping-rules PRD
+     * decision 4).
+     */
+    public function setsPriceLimit(): bool
+    {
+        return $this->action === ShippingRuleAction::DontAutoBuy
+            && $this->target_kind === ShippingRuleTargetKind::Price;
+    }
+
+    /**
+     * The limit in USD, or null when the rule sets none.
+     */
+    public function priceLimit(): ?float
+    {
+        return $this->setsPriceLimit() && $this->price_limit !== null ? (float) $this->price_limit : null;
+    }
+
+    /**
+     * Whether its kind is the whole match, so it holds no services, carriers
+     * or source: Don't auto-buy *everything* or *rates over a price*.
+     */
+    public function namesNoTargets(): bool
+    {
+        return $this->withholdsEverything() || $this->setsPriceLimit();
+    }
+
+    /**
      * How a person finds the rule: "“Never OnTrac” on Standard".
      */
     public function describe(): string
@@ -291,6 +326,10 @@ class ShippingRule extends Model
             return 'Everything';
         }
 
+        if ($this->setsPriceLimit()) {
+            return 'Rates over $'.number_format((float) $this->price_limit, 2);
+        }
+
         $parts = $this->targetCarriers
             ->toBase()
             ->map(fn (Carrier $carrier): string => $carrier->label())
@@ -310,12 +349,15 @@ class ShippingRule extends Model
      * (shipping-rules PRD decision 7).
      *
      * A rule must name something: a service or carrier, or a Sold through
-     * narrower than Any; Don't auto-buy *everything* names nothing. A Prefer
+     * narrower than Any; Don't auto-buy *everything* names nothing. Don't
+     * auto-buy *rates over a price* names a positive limit and nothing else
+     * (PRD decision 4). A Prefer
      * rule names services only, and since blind purchases can't be compared,
      * one sold through Shopify names one service at most.
      *
      * @param  Collection<int, int>|array<int, int>  $serviceIds
      * @param  Collection<int, int>|array<int, int>  $carrierIds
+     * @param  float|string|null  $priceLimit  The limit a *rates over a price* rule sets, in USD
      */
     public static function incoherence(
         ShippingRuleAction $action,
@@ -323,12 +365,23 @@ class ShippingRule extends Model
         ShippingRuleSoldThrough $soldThrough,
         Collection|array $serviceIds,
         Collection|array $carrierIds,
+        float|string|null $priceLimit = null,
     ): ?string {
         $serviceCount = count(collect($serviceIds)->filter());
         $carrierCount = count(collect($carrierIds)->filter());
 
         if ($action === ShippingRuleAction::DontAutoBuy && $targetKind === ShippingRuleTargetKind::Everything) {
             return null;
+        }
+
+        if ($action === ShippingRuleAction::DontAutoBuy && $targetKind === ShippingRuleTargetKind::Price) {
+            if ($serviceCount > 0 || $carrierCount > 0) {
+                return 'A price limit names no services or carriers: it withholds every rate over the limit, and every Shopify Shipping purchase.';
+            }
+
+            return is_numeric($priceLimit) && (float) $priceLimit > 0
+                ? null
+                : 'Set a price limit above $0.';
         }
 
         if ($action === ShippingRuleAction::Prefer && $carrierCount > 0) {
@@ -358,13 +411,13 @@ class ShippingRule extends Model
      */
     public function syncTargets(array $serviceIds, array $carrierIds = []): void
     {
-        if (($problem = self::incoherence($this->action, $this->target_kind, $this->sold_through, $serviceIds, $carrierIds)) !== null) {
+        if (($problem = self::incoherence($this->action, $this->target_kind, $this->sold_through, $serviceIds, $carrierIds, $this->price_limit)) !== null) {
             throw new DomainException($problem);
         }
 
         DB::transaction(function () use ($serviceIds, $carrierIds): void {
-            $this->targetServices()->sync($this->withholdsEverything() ? [] : $serviceIds);
-            $this->targetCarriers()->sync($this->withholdsEverything() || $this->action === ShippingRuleAction::Prefer ? [] : $carrierIds);
+            $this->targetServices()->sync($this->namesNoTargets() ? [] : $serviceIds);
+            $this->targetCarriers()->sync($this->namesNoTargets() || $this->action === ShippingRuleAction::Prefer ? [] : $carrierIds);
         });
 
         $this->unsetRelation('targetServices');

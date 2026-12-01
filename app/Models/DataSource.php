@@ -125,6 +125,21 @@ class DataSource extends Model
     }
 
     /**
+     * Whether any active Shopify connection sells postage, so a Shopify Shipping
+     * blind purchase can be bought anywhere. The same test as
+     * {@see sellsPostage()}, which `PostageSourceResolver` asks of a
+     * package's originating connection, read across all of them.
+     */
+    public static function hasActiveShopifyConnectionSellingPostage(): bool
+    {
+        return static::query()
+            ->where('source_type', ShopifySource::class)
+            ->where('active', true)
+            ->where('sells_postage', true)
+            ->exists();
+    }
+
+    /**
      * Whether any Amazon connection is active — what Amazon-only settings,
      * such as OTDR protection, wait on before they
      * are offered. Nothing Amazon sells can be bought without one.

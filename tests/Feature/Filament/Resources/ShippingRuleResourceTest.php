@@ -17,6 +17,7 @@ use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
+use App\Models\DataSource;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingRule;
@@ -450,4 +451,134 @@ it('deletes a method or client a rule also scopes to others, narrowing the rule'
         ->and(Client::whereKey($acme->id)->exists())->toBeFalse()
         ->and($rule->fresh()->shippingMethods->pluck('id')->all())->toBe([$standard->id])
         ->and($rule->fresh()->clients->pluck('id')->all())->toBe([$globex->id]);
+});
+
+/*
+|--------------------------------------------------------------------------
+| shipping-rules/05 — price limits
+|--------------------------------------------------------------------------
+*/
+
+it('creates Don\'t auto-buy rates over a price with a limit and nothing else', function (): void {
+    $amazon = ShippingMethod::factory()->create();
+    ShippingMethodPostageSource::factory()->amazon()->for($amazon)->create();
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Over $40',
+            'shippingMethods' => [$amazon->id],
+            'action' => ShippingRuleAction::DontAutoBuy->value,
+        ])
+        ->assertFormFieldHidden('price_limit')
+        ->fillForm(['target_kind' => ShippingRuleTargetKind::Price->value])
+        ->assertFormFieldVisible('price_limit')
+        ->assertFormFieldHidden('targetServices')
+        ->assertFormFieldHidden('targetCarriers')
+        // A price limit stops every blind purchase, so it names no source.
+        ->assertFormFieldHidden('sold_through')
+        ->fillForm(['price_limit' => '40'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $rule = ShippingRule::sole();
+
+    expect($rule->setsPriceLimit())->toBeTrue()
+        ->and($rule->priceLimit())->toBe(40.0)
+        ->and($rule->sold_through)->toBe(ShippingRuleSoldThrough::Any)
+        ->and($rule->targetServices)->toBeEmpty();
+});
+
+it('refuses a price rule without a positive limit, on the limit', function (?string $limit, string $error): void {
+    $form = Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Over nothing',
+            'action' => ShippingRuleAction::DontAutoBuy->value,
+            'target_kind' => ShippingRuleTargetKind::Price->value,
+            'price_limit' => $limit,
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['price_limit'])
+        ->assertHasNoFormErrors(['action']);
+
+    expect(ShippingRule::count())->toBe(0)
+        ->and(collect($form->errors()->get('data.price_limit'))->implode(' '))->toContain($error);
+})->with([
+    'none' => [null, 'required'],
+    'zero' => ['0', 'Set a price limit above $0'],
+    'negative' => ['-5', 'Set a price limit above $0'],
+    // decimal(10,2): MySQL would refuse the save, and a third decimal would round.
+    'over the column' => ['100000000', 'not be greater than 99999999.99'],
+    'fractions of a cent' => ['40.005', 'at most two decimal places'],
+]);
+
+it('accepts the largest limit the column holds, and whole dollars', function (string $limit): void {
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Over a lot',
+            'action' => ShippingRuleAction::DontAutoBuy->value,
+            'target_kind' => ShippingRuleTargetKind::Price->value,
+            'price_limit' => $limit,
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::sole()->priceLimit())->toBe((float) $limit);
+})->with(['99999999.99', '40']);
+
+it('drops a price rule\'s limit when it is edited into another kind', function (): void {
+    $service = CarrierService::factory()->create();
+    $rule = ShippingRule::factory()->dontAutoBuyOver(40)->create();
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
+        ->assertFormSet(['price_limit' => '40.00'])
+        ->fillForm(['target_kind' => ShippingRuleTargetKind::Services->value, 'targetServices' => [$service->id]])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->price_limit)->toBeNull()
+        ->and($rule->fresh()->targetServices->pluck('id')->all())->toBe([$service->id]);
+});
+
+/**
+ * A method with a Shopify postage-source row, or without one, and a Shopify
+ * connection that sells postage, or doesn't.
+ */
+function priceLimitBadgeMethod(bool $shopifyRow, bool $sellsPostage): ShippingMethod
+{
+    $method = ShippingMethod::factory()->create();
+
+    if ($shopifyRow) {
+        ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
+    }
+
+    createShopifyDataSource()->update(['sells_postage' => $sellsPostage]);
+
+    return $method;
+}
+
+it('badges a price-limit rule only where Shopify postage is possible', function (bool $shopifyRow, bool $sellsPostage, bool $badged): void {
+    $method = priceLimitBadgeMethod($shopifyRow, $sellsPostage);
+    $limit = ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+    $everything = ShippingRule::factory()->dontAutoBuyEverything()->create();
+
+    $page = Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('targets', 'Rates over $40.00', $limit)
+        ->assertTableColumnStateSet('warning', null, $everything);
+
+    $badged
+        ? $page->assertTableColumnStateSet('warning', 'Stops automatic Shopify Shipping: a Shopify Shipping label has no price until it is bought, so automation never buys one while this rule matches.', $limit)
+        : $page->assertTableColumnStateSet('warning', null, $limit);
+})->with([
+    'no Shopify row' => [false, true, false],
+    'a Shopify row, but no connection sells postage' => [true, false, false],
+    'a Shopify row and a connection that sells postage' => [true, true, true],
+]);
+
+it('does not count an inactive Shopify connection as one that sells postage', function (): void {
+    $method = priceLimitBadgeMethod(shopifyRow: true, sellsPostage: true);
+    DataSource::query()->update(['active' => false]);
+    $limit = ShippingRule::factory()->dontAutoBuyOver(40)->create();
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => ViewShippingMethod::class])
+        ->assertTableColumnStateSet('warning', null, $limit);
 });

@@ -69,7 +69,10 @@ class ShippingRuleForm
                             ->rule(fn (Get $get, ?ShippingRule $record): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get, $record): void {
                                 $action = self::asAction($value);
 
-                                if ($action === null) {
+                                // A price rule names nothing else, so the
+                                // only thing wrong with one is its limit,
+                                // which that field reports.
+                                if ($action === null || self::priceLimitShown($get)) {
                                     return;
                                 }
 
@@ -91,8 +94,37 @@ class ShippingRuleForm
                             ->default(ShippingRuleTargetKind::Services->value)
                             ->live()
                             ->required(fn (Get $get): bool => self::actionFrom($get) === ShippingRuleAction::DontAutoBuy)
-                            ->helperText('Everything holds every matching shipment for a person to ship.')
+                            ->helperText('Everything holds every matching shipment for a person to ship. Rates over a price withholds every rate over the limit, and every Shopify Shipping purchase, which has no price until it is bought.')
                             ->visible(fn (Get $get): bool => self::actionFrom($get) === ShippingRuleAction::DontAutoBuy),
+                        TextInput::make('price_limit')
+                            ->label('Price limit')
+                            ->prefix('$')
+                            ->suffix('USD')
+                            ->numeric()
+                            ->step(0.01)
+                            // The column is decimal(10,2): a larger value would
+                            // fail the save on MySQL, and a third decimal would
+                            // be rounded silently.
+                            ->maxValue(99999999.99)
+                            ->rule('decimal:0,2')
+                            ->validationMessages(['decimal' => 'Enter the limit in dollars and cents, with at most two decimal places.'])
+                            ->required(fn (Get $get): bool => self::priceLimitShown($get))
+                            ->helperText("Compared with each package's quoted total. A rate with no price counts as over it. Packers can still buy any of them.")
+                            ->rule(fn (): \Closure => function (string $attribute, mixed $value, \Closure $fail): void {
+                                $problem = ShippingRule::incoherence(
+                                    ShippingRuleAction::DontAutoBuy,
+                                    ShippingRuleTargetKind::Price,
+                                    ShippingRuleSoldThrough::Any,
+                                    [],
+                                    [],
+                                    is_numeric($value) ? (float) $value : null,
+                                );
+
+                                if ($problem !== null) {
+                                    $fail($problem);
+                                }
+                            })
+                            ->visible(fn (Get $get): bool => self::priceLimitShown($get)),
                         Select::make('targetServices')
                             ->label('Services')
                             ->relationship('targetServices', 'name', fn (EloquentBuilder $query) => $query->with('carrier')->orderBy('carrier_id')->orderBy('name'))
@@ -209,7 +241,17 @@ class ShippingRuleForm
 
     private static function targetsShown(Get $get): bool
     {
-        return self::actionFrom($get) !== null && self::targetKindFrom($get) !== ShippingRuleTargetKind::Everything;
+        return self::actionFrom($get) !== null
+            && ! in_array(self::targetKindFrom($get), [ShippingRuleTargetKind::Everything, ShippingRuleTargetKind::Price], true);
+    }
+
+    /**
+     * Don't auto-buy *rates over a price* sets a limit and names nothing
+     * else (shipping-rules PRD decision 4).
+     */
+    private static function priceLimitShown(Get $get): bool
+    {
+        return self::targetKindFrom($get) === ShippingRuleTargetKind::Price;
     }
 
     /**
