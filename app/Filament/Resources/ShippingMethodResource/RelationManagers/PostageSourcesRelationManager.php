@@ -20,8 +20,8 @@ use Illuminate\Validation\Rules\Unique;
  * Which sources may sell for this method — `carrier-catalog-reset/09`.
  *
  * A row lets its kind of source sell; no row means it may not. Admin-only
- * through {@see ShippingMethodPostageSourcePolicy}: a Manager sees
- * the rows and edits the services and rules that pick within them.
+ * through {@see ShippingMethodPostageSourcePolicy}, like the rest of the
+ * method's configuration; a Manager sees the rows (`warehouse-permissions/02`).
  */
 class PostageSourcesRelationManager extends RelationManager
 {

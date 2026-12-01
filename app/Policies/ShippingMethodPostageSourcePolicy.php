@@ -10,10 +10,8 @@ use App\Models\User;
  * Who may say which sources sell for a shipping method —
  * `carrier-catalog-reset/09`.
  *
- * An Admin decides; a Manager may look. A Manager still edits the method's
- * services and rules, which pick within what these rows allow. On the model
- * rather than a per-field lock on the Manager-editable method form, so a field
- * added later cannot slip past it.
+ * An Admin decides; a Manager may look, as with the rest of the method's
+ * configuration (`warehouse-permissions/02`).
  */
 class ShippingMethodPostageSourcePolicy
 {

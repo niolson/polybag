@@ -37,6 +37,10 @@ to its Amazon Buy Shipping row, and so becomes Admin-only (decision 5). The Mana
 decision 5 described never matched the code for a method's services; that, and making the
 rest of a method's configuration Admin-only, is `warehouse-permissions/02`.
 
+Amended 2026-12-01 (`warehouse-permissions/02`): a method's whole configuration is
+Admin-only to change: the method form, its carrier and special services, aliases, postage
+sources and rules. A Manager sees it read-only (decision 5).
+
 Supersedes in part:
 
 - **ADR-0002.** The 2026-09-22 amendment's choice of the `Amazon` postage-source row as the
@@ -230,6 +234,13 @@ of the row. The Manager rights above are also out of date: the Carrier Services 
 Special Services tabs are hidden from a Manager by their Admin-only policies, so a Manager
 has never edited a method's services. The maintainer's direction is that a method's
 configuration should generally be Admin-only (`warehouse-permissions/02`).
+
+*Amended 2026-12-01* (`warehouse-permissions/02`). The Manager rights in this decision are
+withdrawn: the method form, aliases and rules are Admin-only to change too, enforced by
+`ShippingMethodPolicy`, `ShippingMethodAliasPolicy` and `ShippingRulePolicy`. A Manager
+opens a method on its View page, where the tabs are read-only. One exception stays: a
+Manager may still map a new, unmapped reference from *Unmapped Shipping References*,
+which creates an alias without the policy.
 
 **The source policy is its own table**, with one row per source kind that may sell for
 the method: the kind, and whether it may sell beyond the method's listed services
