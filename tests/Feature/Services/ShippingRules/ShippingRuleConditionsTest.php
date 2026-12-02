@@ -2,6 +2,7 @@
 
 use App\Contracts\ShippingRuleCondition;
 use App\DataTransferObjects\Shipping\RuleContext;
+use App\Enums\DestinationZone;
 use App\Enums\RuleConditionOutcome;
 use App\Models\Channel;
 use App\Models\Location;
@@ -13,10 +14,10 @@ use App\Services\SettingsService;
 use App\Services\ShippingRules\Conditions\AddressTypeCondition;
 use App\Services\ShippingRules\Conditions\AmazonProgramCondition;
 use App\Services\ShippingRules\Conditions\ChannelCondition;
-use App\Services\ShippingRules\Conditions\DestinationStateCondition;
-use App\Services\ShippingRules\Conditions\DestinationZoneCondition;
+use App\Services\ShippingRules\Conditions\DestinationCondition;
 use App\Services\ShippingRules\Conditions\ItemCountCondition;
 use App\Services\ShippingRules\Conditions\OrderValueCondition;
+use App\Services\ShippingRules\Conditions\PostalCodeCondition;
 use App\Services\ShippingRules\Conditions\WeightCondition;
 use App\Services\ShippingRules\ShippingRuleConditions;
 
@@ -62,7 +63,7 @@ describe('the registry', function (): void {
         $keys = array_map(fn (ShippingRuleCondition $condition): string => $condition->key(), $registry->all());
 
         expect($keys)->toBe(array_unique($keys))
-            ->and($keys)->toBe(['weight', 'order_value', 'item_count', 'destination_zone', 'destination_state', 'channel', 'address_type', 'amazon_program'])
+            ->and($keys)->toBe(['weight', 'order_value', 'item_count', 'destination', 'postal_code', 'channel', 'address_type', 'amazon_program'])
             ->and($registry->find('weight'))->toBeInstanceOf(WeightCondition::class)
             ->and($registry->find('residential'))->toBeNull()
             ->and($registry->find('future_condition_type'))->toBeNull();
@@ -218,53 +219,200 @@ describe('Amazon program', function (): void {
     });
 });
 
-describe('destination zone', function (): void {
-    it('places a destination in its zone', function (array $address, string $zone, RuleConditionOutcome $expected): void {
-        expect(evaluateCondition(DestinationZoneCondition::class, conditionContext($address), ['zone' => $zone]))->toBe($expected);
-    })->with([
-        'NY is continental' => [['country' => 'US', 'state_or_province' => 'NY'], 'continental_us', RuleConditionOutcome::Matched],
-        'HI is not continental' => [['country' => 'US', 'state_or_province' => 'HI'], 'continental_us', RuleConditionOutcome::NotMatched],
-        'HI is non-continental' => [['country' => 'US', 'state_or_province' => 'HI'], 'non_continental_us', RuleConditionOutcome::Matched],
-        'US / PR is a territory' => [['country' => 'US', 'state_or_province' => 'PR'], 'us_territories', RuleConditionOutcome::Matched],
-        'PR is a territory' => [['country' => 'PR', 'state_or_province' => null], 'us_territories', RuleConditionOutcome::Matched],
-        'US / PR is not international' => [['country' => 'US', 'state_or_province' => 'PR'], 'international', RuleConditionOutcome::NotMatched],
-        'PR is not international' => [['country' => 'PR', 'state_or_province' => null], 'international', RuleConditionOutcome::NotMatched],
-        'PR is not continental' => [['country' => 'PR', 'state_or_province' => null], 'continental_us', RuleConditionOutcome::NotMatched],
-        'CA is international' => [['country' => 'CA', 'state_or_province' => 'ON'], 'international', RuleConditionOutcome::Matched],
-        'NY is not international' => [['country' => 'US', 'state_or_province' => 'NY'], 'international', RuleConditionOutcome::NotMatched],
+/**
+ * A shipment from a Location in `$locationCountry`, or from no Location.
+ *
+ * @param  array<string, mixed>  $address
+ */
+function destinationContext(array $address, ?string $locationCountry = 'US'): RuleContext
+{
+    $location = $locationCountry === null ? null : Location::factory()->create([
+        'country' => $locationCountry,
+        'state_or_province' => null,
+        'postal_code' => '00000',
     ]);
 
-    it('cannot read an unknown zone or a destination with no country', function (): void {
-        expect(evaluateCondition(DestinationZoneCondition::class, conditionContext(), ['zone' => 'atlantis']))->toBe(RuleConditionOutcome::Unreadable)
-            ->and(evaluateCondition(DestinationZoneCondition::class, noCountryContext(), ['zone' => 'international']))->toBe(RuleConditionOutcome::Unreadable);
-    });
-});
+    return conditionContext([...$address, 'location_id' => $location?->id]);
+}
 
-describe('destination state', function (): void {
-    it('matches, does not match, and negates', function (string $operator, array $states, RuleConditionOutcome $expected): void {
-        $context = conditionContext(['country' => 'US', 'state_or_province' => 'NY']);
+describe('destination', function (): void {
+    it('places a US territory under either import encoding', function (array $address): void {
+        $context = destinationContext($address);
 
-        expect(evaluateCondition(DestinationStateCondition::class, $context, ['operator' => $operator, 'states' => $states]))->toBe($expected);
-    })->with([
-        'in, listed' => ['in', ['CA', 'NY'], RuleConditionOutcome::Matched],
-        'in, not listed' => ['in', ['CA'], RuleConditionOutcome::NotMatched],
-        'not in, listed' => ['not_in', ['CA', 'NY'], RuleConditionOutcome::NotMatched],
-        'not in, not listed' => ['not_in', ['CA'], RuleConditionOutcome::Matched],
-    ]);
-
-    it('matches a territory by its code under either import encoding', function (array $address): void {
-        expect(evaluateCondition(DestinationStateCondition::class, conditionContext($address), ['operator' => 'in', 'states' => ['PR']]))
-            ->toBe(RuleConditionOutcome::Matched);
+        expect(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'countries' => ['PR']]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'countries' => ['US']]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'preset' => 'domestic']))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'preset' => 'international']))->toBe(RuleConditionOutcome::NotMatched);
     })->with([
         'country US, state PR' => [['country' => 'US', 'state_or_province' => 'PR']],
         'country PR' => [['country' => 'PR', 'state_or_province' => null]],
     ]);
 
-    it('cannot read an empty list or an unknown operator, negated or not', function (array $data): void {
-        expect(evaluateCondition(DestinationStateCondition::class, conditionContext(), $data))->toBe(RuleConditionOutcome::Unreadable);
+    it('works out Domestic and International from the Location\'s country', function (?string $locationCountry, array $address, RuleConditionOutcome $domestic): void {
+        $context = destinationContext($address, $locationCountry);
+
+        expect(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'preset' => 'domestic']))->toBe($domestic)
+            ->and(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'preset' => 'international']))->toBe($domestic->negated());
     })->with([
-        'an empty list' => [['operator' => 'in', 'states' => []]],
-        'an empty list, negated' => [['operator' => 'not_in', 'states' => []]],
-        'an unknown operator' => [['operator' => 'near', 'states' => ['CA']]],
+        'US Location, US destination' => ['US', ['country' => 'US', 'state_or_province' => 'NY'], RuleConditionOutcome::Matched],
+        'US Location, Guam' => ['US', ['country' => 'GU', 'state_or_province' => null], RuleConditionOutcome::Matched],
+        'US Location, Canada' => ['US', ['country' => 'CA', 'state_or_province' => 'ON'], RuleConditionOutcome::NotMatched],
+        'Canadian Location, Canada' => ['CA', ['country' => 'CA', 'state_or_province' => 'ON'], RuleConditionOutcome::Matched],
+        'Canadian Location, US' => ['CA', ['country' => 'US', 'state_or_province' => 'NY'], RuleConditionOutcome::NotMatched],
+        'Canadian Location, Puerto Rico' => ['CA', ['country' => 'US', 'state_or_province' => 'PR'], RuleConditionOutcome::NotMatched],
+        'no Location' => [null, ['country' => 'US', 'state_or_province' => 'NY'], RuleConditionOutcome::Unreadable],
     ]);
+
+    it('takes the Package\'s Location over the Shipment\'s', function (): void {
+        $shipment = Shipment::factory()->create([
+            'country' => 'CA',
+            'state_or_province' => 'ON',
+            'location_id' => Location::factory()->create(['country' => 'US'])->id,
+        ]);
+        $package = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'location_id' => Location::factory()->create(['country' => 'CA', 'state_or_province' => 'ON'])->id,
+        ]);
+
+        expect(evaluateCondition(DestinationCondition::class, RuleContext::for($shipment, $package), ['operator' => 'in', 'preset' => 'domestic']))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DestinationCondition::class, RuleContext::for($shipment), ['operator' => 'in', 'preset' => 'domestic']))->toBe(RuleConditionOutcome::NotMatched);
+    });
+
+    it('narrows one country to its regions and matches anywhere in another', function (array $address, RuleConditionOutcome $expected): void {
+        $data = ['operator' => 'in', 'countries' => ['US', 'CA'], 'regions' => ['US-AK', 'US-HI']];
+
+        expect(evaluateCondition(DestinationCondition::class, destinationContext($address), $data))->toBe($expected);
+    })->with([
+        'Hawaii' => [['country' => 'US', 'state_or_province' => 'hi'], RuleConditionOutcome::Matched],
+        'Alaska' => [['country' => 'US', 'state_or_province' => 'AK'], RuleConditionOutcome::Matched],
+        'New York' => [['country' => 'US', 'state_or_province' => 'NY'], RuleConditionOutcome::NotMatched],
+        'anywhere in Canada' => [['country' => 'CA', 'state_or_province' => 'BC'], RuleConditionOutcome::Matched],
+        'Mexico' => [['country' => 'MX', 'state_or_province' => 'JAL'], RuleConditionOutcome::NotMatched],
+        'a US address with no state' => [['country' => 'US', 'state_or_province' => null], RuleConditionOutcome::Unreadable],
+    ]);
+
+    it('keeps the same region code in two countries apart', function (): void {
+        $context = destinationContext(['country' => 'AU', 'state_or_province' => 'WA']);
+
+        expect(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'countries' => ['US', 'AU'], 'regions' => ['US-WA', 'AU-NSW']]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DestinationCondition::class, $context, ['operator' => 'in', 'countries' => ['US', 'AU'], 'regions' => ['US-WA', 'AU-WA']]))->toBe(RuleConditionOutcome::Matched);
+    });
+
+    it('negates a match and a non-match, and leaves unreadable unreadable', function (): void {
+        $hawaii = destinationContext(['country' => 'US', 'state_or_province' => 'HI']);
+        $noRegion = destinationContext(['country' => 'US', 'state_or_province' => null]);
+        $noLocation = destinationContext(['country' => 'US', 'state_or_province' => 'HI'], null);
+        $notIn = ['operator' => 'not_in', 'countries' => ['US'], 'regions' => ['US-HI']];
+
+        expect(evaluateCondition(DestinationCondition::class, $hawaii, $notIn))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DestinationCondition::class, destinationContext(['country' => 'US', 'state_or_province' => 'NY']), $notIn))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DestinationCondition::class, $noRegion, $notIn))->toBe(RuleConditionOutcome::Unreadable)
+            ->and(evaluateCondition(DestinationCondition::class, $noLocation, ['operator' => 'not_in', 'preset' => 'domestic']))->toBe(RuleConditionOutcome::Unreadable)
+            ->and(evaluateCondition(DestinationCondition::class, $hawaii, ['operator' => 'not_in', 'preset' => 'international']))->toBe(RuleConditionOutcome::Matched);
+    });
+
+    it('cannot read data that names no country or preset, or a destination with no country', function (array $data, bool $noCountry): void {
+        $context = $noCountry ? noCountryContext() : destinationContext(['country' => 'US', 'state_or_province' => 'NY']);
+
+        expect(evaluateCondition(DestinationCondition::class, $context, $data))->toBe(RuleConditionOutcome::Unreadable);
+    })->with([
+        'no countries' => [['operator' => 'in', 'countries' => []], false],
+        'no countries, negated' => [['operator' => 'not_in', 'preset' => 'countries'], false],
+        'blank countries' => [['operator' => 'in', 'countries' => ['', null]], false],
+        'an unknown preset' => [['operator' => 'in', 'preset' => 'continental_us'], false],
+        'an unknown operator' => [['operator' => 'near', 'countries' => ['US']], false],
+        'a destination with no country' => [['operator' => 'in', 'countries' => ['US']], true],
+        'a region with no country' => [['operator' => 'in', 'countries' => ['US'], 'regions' => ['NY']], false],
+        'a region with no country, negated' => [['operator' => 'not_in', 'countries' => ['US'], 'regions' => ['NY']], false],
+        'a region outside the countries' => [['operator' => 'in', 'countries' => ['US'], 'regions' => ['CA-ON']], false],
+        'regions that are not a list' => [['operator' => 'in', 'countries' => ['US'], 'regions' => 'US-NY'], false],
+        'a region that is not a string' => [['operator' => 'not_in', 'countries' => ['US'], 'regions' => ['US-NY', 5]], false],
+        'a country that is not a string' => [['operator' => 'in', 'countries' => ['US', 5]], false],
+        'countries keyed by name' => [['operator' => 'in', 'countries' => ['first' => 'US']], false],
+        'an operator that is not a string' => [['operator' => ['in'], 'countries' => ['US']], false],
+    ]);
+
+    it('reads a missing operator as is in and a missing preset as countries', function (): void {
+        $context = destinationContext(['country' => 'US', 'state_or_province' => 'HI']);
+
+        expect(evaluateCondition(DestinationCondition::class, $context, ['countries' => ['US'], 'regions' => ['US-HI']]))->toBe(RuleConditionOutcome::Matched)
+            ->and(app(DestinationCondition::class)->summarize(['countries' => ['US'], 'regions' => ['US-HI']]))->toBe('In US (HI)');
+    });
+
+    it('summarizes codes, counting past five', function (array $data, ?string $expected): void {
+        expect(app(DestinationCondition::class)->summarize($data))->toBe($expected);
+    })->with([
+        'regions' => [['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']], 'In US (AK, HI)'],
+        'many regions' => [
+            ['operator' => 'in', 'countries' => ['US', 'PR', 'GU'], 'regions' => array_map(fn (string $state): string => "US-{$state}", DestinationZone::ContinentalUs->states())],
+            'In US (48 states, DC), PR, GU',
+        ],
+        'states and military regions' => [
+            ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-AA', 'US-AE', 'US-AP', 'US-NY', 'US-NJ', 'US-CT']],
+            'In US (3 states, AA, AE, AP)',
+        ],
+        'many provinces' => [['operator' => 'in', 'countries' => ['CA'], 'regions' => ['CA-AB', 'CA-BC', 'CA-MB', 'CA-NB', 'CA-NL', 'CA-NS']], 'In CA (6 provinces)'],
+        'negated' => [['operator' => 'not_in', 'countries' => ['CA', 'MX']], 'Not in CA, MX'],
+        'many countries' => [['operator' => 'in', 'countries' => ['US', 'CA', 'GB', 'DE', 'FR', 'IT', 'ES', 'NL']], 'In US, CA, GB, DE, FR +3 more'],
+        'Domestic' => [['operator' => 'in', 'preset' => 'domestic'], 'Domestic'],
+        'not International' => [['operator' => 'not_in', 'preset' => 'international', 'countries' => ['US']], 'Not International'],
+        'nothing' => [['operator' => 'in', 'countries' => []], null],
+        'an unknown operator' => [['operator' => 'near', 'countries' => ['US']], null],
+        'an unknown preset' => [['operator' => 'in', 'preset' => 'continental_us', 'countries' => ['US']], null],
+        'a malformed region' => [['operator' => 'in', 'countries' => ['US'], 'regions' => ['HI']], null],
+    ]);
+
+    it('groups regions by country, labeled the way each country names them, with no US territories', function (): void {
+        $options = app(DestinationCondition::class)->regionOptions(['US', 'CA', 'PR']);
+
+        expect(array_keys($options))->toBe(['United States (State)', 'Canada (Province)'])
+            ->and($options['United States (State)'])->toHaveKey('US-HI', 'Hawaii')
+            ->and($options['United States (State)'])->not->toHaveKeys(['US-PR', 'US-GU', 'US-VI', 'US-AS', 'US-MP'])
+            ->and($options['Canada (Province)'])->toHaveKey('CA-ON', 'Ontario');
+    });
+});
+
+describe('postal code', function (): void {
+    it('matches by prefix and by list, ignoring case, spaces and a ZIP+4', function (array $address, string $operator, array $codes, RuleConditionOutcome $expected): void {
+        $context = conditionContext([...$address, 'validated_postal_code' => null]);
+
+        expect(evaluateCondition(PostalCodeCondition::class, $context, ['operator' => $operator, 'codes' => $codes]))->toBe($expected);
+    })->with([
+        'prefix' => [['country' => 'US', 'postal_code' => '99501'], 'starts_with', ['995', '996'], RuleConditionOutcome::Matched],
+        'prefix, not listed' => [['country' => 'US', 'postal_code' => '98072'], 'starts_with', ['995', '996'], RuleConditionOutcome::NotMatched],
+        'ZIP+4 in a list of ZIPs' => [['country' => 'US', 'postal_code' => '10001-1234'], 'in', ['10001'], RuleConditionOutcome::Matched],
+        'ZIP in a list of ZIP+4s' => [['country' => 'US', 'postal_code' => '10001'], 'in', ['10001-9999'], RuleConditionOutcome::Matched],
+        'a Puerto Rico ZIP+4' => [['country' => 'PR', 'postal_code' => '00901-0001'], 'in', ['00901'], RuleConditionOutcome::Matched],
+        'not the whole code' => [['country' => 'US', 'postal_code' => '10001'], 'in', ['1000'], RuleConditionOutcome::NotMatched],
+        'lowercase, spaces' => [['country' => 'GB', 'postal_code' => 'sw1a 1aa'], 'in', ['SW1A1AA'], RuleConditionOutcome::Matched],
+        'a spaced, lowercase prefix' => [['country' => 'CA', 'postal_code' => 'K1A0B1'], 'starts_with', ['k1a 0'], RuleConditionOutcome::Matched],
+        'not starts with' => [['country' => 'US', 'postal_code' => '99501'], 'not_starts_with', ['995'], RuleConditionOutcome::NotMatched],
+        'not one of' => [['country' => 'US', 'postal_code' => '98072'], 'not_in', ['99501'], RuleConditionOutcome::Matched],
+    ]);
+
+    it('prefers the validated postal code', function (): void {
+        $context = conditionContext(['country' => 'US', 'postal_code' => '00000', 'validated_postal_code' => '99501-0001']);
+
+        expect(evaluateCondition(PostalCodeCondition::class, $context, ['operator' => 'in', 'codes' => ['99501']]))->toBe(RuleConditionOutcome::Matched);
+    });
+
+    it('cannot read an empty list, an unknown operator or a missing postal code, negated or not', function (array $data, ?string $postalCode): void {
+        $context = conditionContext(['country' => 'US', 'postal_code' => $postalCode ?? '', 'validated_postal_code' => null]);
+
+        expect(evaluateCondition(PostalCodeCondition::class, $context, $data))->toBe(RuleConditionOutcome::Unreadable);
+    })->with([
+        'an empty list' => [['operator' => 'in', 'codes' => []], '10001'],
+        'an empty prefix' => [['operator' => 'starts_with', 'codes' => [' ']], '10001'],
+        'an empty list, negated' => [['operator' => 'not_in', 'codes' => []], '10001'],
+        'an unknown operator' => [['operator' => 'near', 'codes' => ['10001']], '10001'],
+        'no postal code, negated' => [['operator' => 'not_starts_with', 'codes' => ['995']], null],
+    ]);
+
+    it('summarizes the operator and codes', function (): void {
+        $condition = app(PostalCodeCondition::class);
+
+        expect($condition->summarize(['operator' => 'starts_with', 'codes' => ['995', '996']]))->toBe('Postal code starts with 995, 996')
+            ->and($condition->summarize(['operator' => 'not_in', 'codes' => ['1', '2', '3', '4', '5', '6', '7']]))->toBe('Postal code is not one of 1, 2, 3, 4, 5 +2 more')
+            ->and($condition->summarize(['operator' => 'in', 'codes' => []]))->toBeNull();
+    });
 });

@@ -1369,8 +1369,8 @@ it('declines auto ship without quoting when a rule in scope has a condition it c
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
 })->with([
     'an unknown type' => [['type' => 'future_condition_type', 'data' => []]],
-    'an empty state list' => [['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => []]]],
-    'an unknown zone' => [['type' => 'destination_zone', 'data' => ['zone' => 'atlantis']]],
+    'an empty country list' => [['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => []]]],
+    'a removed zone condition' => [['type' => 'destination_zone', 'data' => ['zone' => 'atlantis']]],
     'an unknown Amazon program' => [['type' => 'amazon_program', 'data' => ['program' => 'not_a_program']]],
     'a missing channel' => [['type' => 'channel', 'data' => ['operator' => 'is']]],
 ]);

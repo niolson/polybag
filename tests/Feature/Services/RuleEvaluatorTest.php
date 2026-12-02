@@ -216,7 +216,7 @@ it('matches weight between condition', function (): void {
     expect($result->hasPreference())->toBeTrue();
 });
 
-it('matches destination_zone condition for continental US', function (): void {
+it('matches a destination in one of its regions', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create([
@@ -225,7 +225,7 @@ it('matches destination_zone condition for continental US', function (): void {
     ]);
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -233,7 +233,7 @@ it('matches destination_zone condition for continental US', function (): void {
     expect($result->hasPreference())->toBeTrue();
 });
 
-it('skips destination_zone condition for non-continental shipment when rule requires continental', function (): void {
+it('skips a destination outside the regions the condition names', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create([
@@ -242,7 +242,7 @@ it('skips destination_zone condition for non-continental shipment when rule requ
     ]);
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -250,7 +250,7 @@ it('skips destination_zone condition for non-continental shipment when rule requ
     expect($result->hasPreference())->toBeFalse();
 });
 
-it('matches destination_zone condition for non-continental US (AK)', function (): void {
+it('matches Alaska by its region', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create([
@@ -259,7 +259,7 @@ it('matches destination_zone condition for non-continental US (AK)', function ()
     ]);
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_zone', 'data' => ['zone' => 'non_continental_us']],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -267,13 +267,13 @@ it('matches destination_zone condition for non-continental US (AK)', function ()
     expect($result->hasPreference())->toBeTrue();
 });
 
-it('matches destination_zone condition for international', function (): void {
+it('matches a destination not in the US', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->international()->create();
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_zone', 'data' => ['zone' => 'international']],
+        ['type' => 'destination', 'data' => ['operator' => 'not_in', 'countries' => ['US']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -281,7 +281,26 @@ it('matches destination_zone condition for international', function (): void {
     expect($result->hasPreference())->toBeTrue();
 });
 
-it('matches destination_state in condition', function (): void {
+it('matches a postal code prefix', function (): void {
+    $carrier = Carrier::factory()->create(['name' => 'USPS']);
+    $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
+    $shipment = ruleShipment()->create([
+        'state_or_province' => 'CA',
+        'country' => 'US',
+        'postal_code' => '90210-1234',
+        'validated_postal_code' => null,
+    ]);
+
+    ShippingRule::factory()->prefer($service)->withConditions([
+        ['type' => 'postal_code', 'data' => ['operator' => 'starts_with', 'codes' => ['90', '10']]],
+    ])->create();
+
+    $result = app(RuleEvaluator::class)->evaluate($shipment);
+
+    expect($result->hasPreference())->toBeTrue();
+});
+
+it('skips a destination in a region the condition excludes', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create([
@@ -290,24 +309,7 @@ it('matches destination_state in condition', function (): void {
     ]);
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['CA', 'NY', 'TX']]],
-    ])->create();
-
-    $result = app(RuleEvaluator::class)->evaluate($shipment);
-
-    expect($result->hasPreference())->toBeTrue();
-});
-
-it('skips destination_state not_in condition when state is excluded', function (): void {
-    $carrier = Carrier::factory()->create(['name' => 'USPS']);
-    $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
-    $shipment = ruleShipment()->create([
-        'state_or_province' => 'CA',
-        'country' => 'US',
-    ]);
-
-    ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_state', 'data' => ['operator' => 'not_in', 'states' => ['CA', 'NY']]],
+        ['type' => 'destination', 'data' => ['operator' => 'not_in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -435,7 +437,7 @@ it('requires all conditions to match (AND logic)', function (): void {
 
     ShippingRule::factory()->prefer($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
         ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
     ])->create();
 
@@ -456,7 +458,7 @@ it('skips rule when one of multiple conditions fails', function (): void {
 
     ShippingRule::factory()->prefer($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']], // Fails
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]], // Fails
         ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
     ])->create();
 
@@ -523,7 +525,7 @@ it('uses validated address fields when available for destination conditions', fu
     ]);
 
     ShippingRule::factory()->prefer($service)->withConditions([
-        ['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
@@ -555,9 +557,12 @@ it('applies nothing for a rule with a condition it cannot read, and names the ru
 })->with([
     'an unknown type' => [['type' => 'future_condition_type', 'data' => ['foo' => 'bar']]],
     'no type' => [['data' => ['zone' => 'continental_us']]],
-    'an empty state list' => [['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => []]]],
-    'an unknown state operator' => [['type' => 'destination_state', 'data' => ['operator' => 'near', 'states' => ['CA']]]],
-    'an unknown zone' => [['type' => 'destination_zone', 'data' => ['zone' => 'atlantis']]],
+    'an empty country list' => [['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => []]]],
+    'an unknown destination operator' => [['type' => 'destination', 'data' => ['operator' => 'near', 'countries' => ['US']]]],
+    'an unknown preset' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'atlantis']]],
+    'an empty postal code list' => [['type' => 'postal_code', 'data' => ['operator' => 'in', 'codes' => []]]],
+    'a removed zone condition' => [['type' => 'destination_zone', 'data' => ['zone' => 'continental_us']]],
+    'a removed state condition' => [['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['CA']]]],
     'an unknown Amazon program' => [['type' => 'amazon_program', 'data' => ['program' => 'not_a_program']]],
     'a missing channel' => [['type' => 'channel', 'data' => ['operator' => 'is']]],
     'a deleted channel' => [['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => 999999]]],
@@ -572,7 +577,7 @@ it('treats a rule as not matching when another condition definitely does not mat
     $shipment = ruleShipment()->create(['state_or_province' => 'CA', 'validated_state_or_province' => 'CA']);
 
     ShippingRule::factory()->dontOffer()->withConditions([
-        ['type' => 'destination_state', 'data' => ['operator' => 'in', 'states' => ['NY']]],
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-NY']]],
         ['type' => 'future_condition_type', 'data' => []],
     ])->targetingServices($service)->create();
 

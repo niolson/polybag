@@ -13,6 +13,7 @@ use App\Filament\Resources\ShippingMethodResource\RelationManagers\ApplicableShi
 use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\EditShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\ListShippingRules;
+use App\Filament\Resources\ShippingRules\Pages\ViewShippingRule;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Models\Carrier;
 use App\Models\CarrierService;
@@ -24,9 +25,12 @@ use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Actions\DeleteAction;
+use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 /*
@@ -581,4 +585,151 @@ it('does not count an inactive Shopify connection as one that sells postage', fu
 
     Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => ViewShippingMethod::class])
         ->assertTableColumnStateSet('warning', null, $limit);
+});
+
+/*
+|--------------------------------------------------------------------------
+| shipping-rules/07 — Destination and Postal code
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * A Don't auto-buy everything rule's form with one Destination condition.
+ *
+ * @param  array<string, mixed>  $destination
+ */
+function destinationRuleForm(array $destination): Testable
+{
+    return Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Remote review',
+            'action' => ShippingRuleAction::DontAutoBuy->value,
+            'target_kind' => ShippingRuleTargetKind::Everything->value,
+            'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'regions' => [], ...$destination]]],
+        ]);
+}
+
+function destinationShortcut(string $name): TestAction
+{
+    return TestAction::make($name)->schemaComponent('conditions.0.data.shortcuts');
+}
+
+it('adds each shortcut to the country and region lists, keeping what is picked', function (): void {
+    destinationRuleForm(['countries' => ['CA'], 'regions' => ['CA-ON']])
+        ->callAction(destinationShortcut('alaskaHawaii'))
+        ->callAction(destinationShortcut('usTerritories'))
+        ->callAction(destinationShortcut('alaskaHawaii'))
+        ->assertSchemaStateSet(fn (array $state): bool => $state['conditions'][0]['data']['countries'] === ['CA', 'US', 'PR', 'GU', 'VI', 'AS', 'MP']
+            && $state['conditions'][0]['data']['regions'] === ['CA-ON', 'US-AK', 'US-HI'])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::sole()->conditionList()[0]['data'])->toMatchArray([
+        'countries' => ['CA', 'US', 'PR', 'GU', 'VI', 'AS', 'MP'],
+        'regions' => ['CA-ON', 'US-AK', 'US-HI'],
+    ]);
+});
+
+it('fills the contiguous US as the 48 states and DC', function (): void {
+    destinationRuleForm(['countries' => []])
+        ->callAction(destinationShortcut('contiguousUs'))
+        ->assertSchemaStateSet(fn (array $state): bool => $state['conditions'][0]['data']['countries'] === ['US']
+            && count($state['conditions'][0]['data']['regions']) === 49
+            && in_array('US-DC', $state['conditions'][0]['data']['regions'], true)
+            && array_intersect(['US-AK', 'US-HI'], $state['conditions'][0]['data']['regions']) === []);
+});
+
+it('leaves a whole chosen country whole, rather than narrow it to a shortcut\'s regions', function (): void {
+    destinationRuleForm(['countries' => ['US']])
+        ->callAction(destinationShortcut('alaskaHawaii'))
+        ->callAction(destinationShortcut('contiguousUs'))
+        ->assertSchemaStateSet(fn (array $state): bool => $state['conditions'][0]['data']['countries'] === ['US']
+            && $state['conditions'][0]['data']['regions'] === []);
+});
+
+it('groups the regions of every chosen country by country, labeled the way it names them', function (): void {
+    destinationRuleForm(['countries' => ['US', 'CA']])
+        ->assertFormFieldExists('conditions.0.data.regions', fn (Select $field): bool => array_keys($field->getOptions()) === ['United States (State)', 'Canada (Province)']
+            && ($field->getOptions()['Canada (Province)']['CA-QC'] ?? null) === 'Quebec');
+});
+
+it('drops the regions of a country taken off the list', function (): void {
+    destinationRuleForm(['countries' => ['US', 'CA'], 'regions' => ['US-HI', 'CA-ON']])
+        ->fillForm(['conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US', 'CA'], 'regions' => ['US-HI', 'CA-ON']]]]])
+        ->set('data.conditions.0.data.countries', ['US'])
+        ->assertSchemaStateSet(fn (array $state): bool => $state['conditions'][0]['data']['regions'] === ['US-HI']);
+});
+
+it('saves a preset with no countries, and requires countries without one', function (): void {
+    destinationRuleForm(['preset' => 'countries', 'countries' => []])
+        ->call('create')
+        ->assertHasFormErrors(['conditions.0.data.countries']);
+
+    destinationRuleForm(['preset' => 'international', 'countries' => []])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::sole()->conditionList()[0]['data'])->toMatchArray(['operator' => 'in', 'preset' => 'international']);
+});
+
+it('saves a postal code condition, and requires its codes', function (): void {
+    $form = fn (array $codes): Testable => Livewire::test(CreateShippingRule::class)->fillForm([
+        'name' => 'Anchorage review',
+        'action' => ShippingRuleAction::DontAutoBuy->value,
+        'target_kind' => ShippingRuleTargetKind::Everything->value,
+        'conditions' => [['type' => 'postal_code', 'data' => ['operator' => 'starts_with', 'codes' => $codes]]],
+    ]);
+
+    $form([])->call('create')->assertHasFormErrors(['conditions.0.data.codes']);
+    $form(['995', '996'])->call('create')->assertHasNoFormErrors();
+
+    Livewire::test(ListShippingRules::class)
+        ->assertTableColumnStateSet('conditions_summary', 'Postal code starts with 995, 996', ShippingRule::sole());
+});
+
+it('opens and saves a destination stored without its operator or preset', function (): void {
+    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+        ['type' => 'destination', 'data' => ['countries' => ['US'], 'regions' => ['US-HI']]],
+    ])->create();
+
+    $page = Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()]);
+    $key = array_key_first($page->get('data.conditions'));
+
+    $page->assertSchemaStateSet(fn (array $state): bool => $state['conditions'][$key]['data']['operator'] === 'in'
+        && $state['conditions'][$key]['data']['preset'] === 'countries')
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->conditionList()[0]['data'])->toMatchArray(['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-HI']]);
+});
+
+it('summarizes a destination on the rules list', function (): void {
+    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]],
+    ])->create();
+
+    Livewire::test(ListShippingRules::class)
+        ->assertTableColumnStateSet('conditions_summary', 'In US (AK, HI)', $rule);
+});
+
+it('shows a Manager the destination read-only, shortcuts included', function (): void {
+    $this->actingAs(User::factory()->manager()->create());
+    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+        ['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-HI']]],
+        ['type' => 'postal_code', 'data' => ['operator' => 'in', 'codes' => ['96813']]],
+    ])->create();
+
+    $page = Livewire::test(ViewShippingRule::class, ['record' => $rule->getKey()])->assertSuccessful();
+    [$destination, $postalCode] = array_keys($page->get('data.conditions'));
+    $shortcut = fn (string $name): TestAction => TestAction::make($name)->schemaComponent("conditions.{$destination}.data.shortcuts");
+
+    $page->assertFormFieldDisabled("conditions.{$destination}.data.operator")
+        ->assertFormFieldDisabled("conditions.{$destination}.data.countries")
+        ->assertFormFieldDisabled("conditions.{$destination}.data.regions")
+        ->assertFormFieldDisabled("conditions.{$destination}.data.preset")
+        ->assertFormFieldDisabled("conditions.{$postalCode}.data.operator")
+        ->assertFormFieldDisabled("conditions.{$postalCode}.data.codes")
+        ->assertActionDisabled($shortcut('contiguousUs'))
+        ->assertActionDisabled($shortcut('alaskaHawaii'))
+        ->assertActionDisabled($shortcut('usTerritories'));
 });
