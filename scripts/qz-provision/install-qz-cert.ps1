@@ -134,15 +134,46 @@ Write-Ok "Set authcert.override in $propsPath"
 # --- Restart QZ Tray (applies authcert.override) ------------------------------
 
 Write-Info "Restarting QZ Tray to apply trust..."
-Get-Process -Name "qz-tray" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 2
 
-$exe = Join-Path $QzDir "qz-tray.exe"
-if (Test-Path $exe) {
-    Start-Process $exe
-    Write-Ok "QZ Tray restarted."
+# Match QZ Tray by where it runs from, not by process name: the running app is
+# the bundled runtime's javaw.exe (<install dir>\runtime\bin), so stopping
+# "qz-tray" left it alive and the new trust was never loaded. Wait for the old
+# copy to exit before starting.
+$qzRoot = [System.IO.Path]::GetFullPath($QzDir).TrimEnd('\') + '\'
+function Get-QzProcesses {
+    @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path.StartsWith($qzRoot, [System.StringComparison]::OrdinalIgnoreCase)
+    })
+}
+
+$running = Get-QzProcesses
+if ($running.Count -gt 0) {
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    $running | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+}
+
+if ((Get-QzProcesses).Count -gt 0) {
+    Write-Info "QZ Tray did not stop. Quit it from the tray icon and start it again to apply trust."
 } else {
-    Write-Info "qz-tray.exe not found at '$exe'. Start QZ Tray manually to apply trust."
+    $exe = Join-Path $QzDir "qz-tray.exe"
+    if (Test-Path $exe) {
+        # This script runs elevated. Launching through explorer.exe starts QZ Tray
+        # as the signed-in user instead of as Administrator.
+        Start-Process -FilePath "explorer.exe" -ArgumentList "`"$exe`""
+
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-QzProcesses).Count -eq 0 -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 1
+        }
+
+        if ((Get-QzProcesses).Count -gt 0) {
+            Write-Ok "QZ Tray restarted."
+        } else {
+            Write-Info "QZ Tray did not start. Start it from the Start menu to apply trust."
+        }
+    } else {
+        Write-Info "qz-tray.exe not found at '$exe'. Start QZ Tray manually to apply trust."
+    }
 }
 
 Write-Host ""

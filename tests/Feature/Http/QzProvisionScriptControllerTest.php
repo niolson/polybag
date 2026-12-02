@@ -35,7 +35,14 @@ it('serves the Windows script with the site URL baked in', function (): void {
         // Trust anchor via authcert.override (allowed.dat alone does not suppress
         // the prompt on current QZ versions), pointed at the install-dir cert.
         ->and($body)->toContain('authcert.override=')
-        ->and($body)->toContain('($certPath -replace');
+        ->and($body)->toContain('($certPath -replace')
+        // Restart stops every process running from the QZ install directory (not
+        // just one named qz-tray), waits for it to exit, then starts QZ Tray as the
+        // signed-in user. Regression for the restart that left the old copy running.
+        ->and($body)->not->toContain('Get-Process -Name "qz-tray"')
+        ->and($body)->toContain('$_.Path.StartsWith($qzRoot')
+        ->and($body)->toContain('Wait-Process')
+        ->and($body)->toContain('Start-Process -FilePath "explorer.exe"');
 });
 
 it('serves the unix script with the site URL baked in', function (): void {
