@@ -23,7 +23,6 @@ use App\DataTransferObjects\Shipping\DroppedRate;
 use App\DataTransferObjects\Shipping\PackageData;
 use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
-use App\DataTransferObjects\Shipping\RuleEvaluationResult;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\DataTransferObjects\Shipping\UnreadableRule;
@@ -115,6 +114,14 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ]);
         }
 
+        // The default highlight is automation's own choice over these same
+        // rates, never a second quote (shipping-rules PRD decision 5). It
+        // reads the list; nothing it decides filters it. A shipment with no
+        // method is quoted nothing, and automation never decides for one.
+        $automation = $package->shipment->shipping_method_id === null
+            ? null
+            : $this->unattendedRates->selectAmongQuoted($package, $ruleResult, $rates);
+
         if ($ruleResult->shouldFilterRates()) {
             $rates = $rates->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate));
         }
@@ -194,6 +201,11 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             $options[$key] = $rateArray;
         }
 
+        $blindPurchaseOffers = $this->shippingRateService->getBlindPurchaseOffers($ruleResult->excludesBlindOffer(...));
+        $decline = $automation !== null && $automation->rate === null && $automation->blindOffer === null
+            ? $this->unattendedRates->refusalForPage($package, $automation)
+            : null;
+
         return new PackageShippingOptions(
             rateOptions: $options,
             rateOptionLabels: $labels,
@@ -202,10 +214,11 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             // Every rate dated and late: an unknown date may yet be on time.
             allRatesLate: $deadline !== null && $classified->isNotEmpty() && $classified->every(fn (ClassifiedRate $cr): bool => $cr->delivery === DeliveryEstimate::Late),
             exclusions: $exclusions,
-            selectedRateIndex: $this->selectedRateIndex($classified, $ruleResult, $inactive),
-            // Alongside the rates, never among them, and never pre-selected on
-            // the attended page: a person must choose and confirm it here.
-            blindPurchaseOffers: $this->shippingRateService->getBlindPurchaseOffers($ruleResult->excludesBlindOffer(...))
+            selectedRateIndex: $this->selectedRateIndex($classified, $automation?->rate, $inactive),
+            // Alongside the rates, never among them. Pre-selected only when
+            // automation would buy it, and even then the packer must still
+            // confirm it here: that is their consent (ADR-0003 decision 6).
+            blindPurchaseOffers: $blindPurchaseOffers
                 ->map(fn (BlindPurchaseOffer $offer): array => $crossesBorder
                     ? [...$offer->toArray(), 'dutiesDecidedBy' => $offer->source]
                     : $offer->toArray())
@@ -217,7 +230,12 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ),
             allRatesDroppedForCustomsTerms: $this->shippingRateService->allRatesDroppedForCustomsTerms(),
             unratedSources: $this->shippingRateService->getUnratedSources(),
-            ruleWarnings: $ruleResult->unreadableRuleMessages(),
+            selectedBlindOfferId: $this->selectedBlindOfferId($blindPurchaseOffers, $automation?->blindOffer),
+            automationDecline: $decline === null ? null : [
+                'title' => (string) $decline->title,
+                'message' => (string) $decline->message,
+            ],
+            ruleTrace: ($automation === null ? $ruleResult->trace : $automation->trace)->toArray(),
         );
     }
 
@@ -781,10 +799,13 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
             if (! $selectedRate && ! $blindOffer) {
                 $result = $this->unattendedRates->refusal($package, $selection);
+                $this->unattendedRates->recordDecision($package, $selection, $result);
                 $this->cleanupPackage($package, $request, $result);
 
                 return $result;
             }
+
+            $this->unattendedRates->recordDecision($package, $selection);
 
             // Every rate selected here was rate-shopped, a rule's choice
             // included, so it names the Offer that quote issued: the claim,
@@ -1690,31 +1711,42 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     }
 
     /**
-     * The rate the Ship page highlights by default.
+     * The option automation would buy, so the packer sees its choice first
+     * (shipping-rules PRD decision 5).
      *
-     * A Prefer rule's target, matched on its source and catalog service rather
-     * than on carrier and code: a mapped Amazon offer carries the mapped
-     * carrier and code, so *UPS Ground sold through Direct* would otherwise
-     * highlight Amazon's.
-     * The keys of the rate options are those of the classified list, so its
-     * first match is the one the packer sees offered first. Without a rule's
-     * choice, the first rate. Never a rate for a deactivated service or
-     * carrier, which the page shows but cannot select; with nothing else,
+     * Found by the Offer its rate names: every quoted rate is issued one, and
+     * the selection is made over the very rates this list shows. Never a rate
+     * for a deactivated service or carrier, which the page shows but cannot
+     * select. With no rate chosen, a declined package or a blind purchase,
      * nothing is highlighted.
      *
      * @param  Collection<int, ClassifiedRate>  $classified
      */
-    private function selectedRateIndex(Collection $classified, RuleEvaluationResult $ruleResult, InactiveCatalog $inactive): ?int
+    private function selectedRateIndex(Collection $classified, ?RateResponse $chosen, InactiveCatalog $inactive): ?int
     {
-        $selectable = $classified->reject(fn (ClassifiedRate $cr): bool => $inactive->includes($cr->rate));
-
-        $key = $selectable->search(fn (ClassifiedRate $cr): bool => $ruleResult->isPreSelected($cr->rate));
-
-        if ($key !== false) {
-            return $key;
+        if ($chosen?->offerId === null) {
+            return null;
         }
 
-        return $selectable->isEmpty() ? null : $selectable->keys()->first();
+        $key = $classified->search(fn (ClassifiedRate $cr): bool => $cr->rate->offerId === $chosen->offerId
+            && ! $inactive->includes($cr->rate));
+
+        return $key === false ? null : $key;
+    }
+
+    /**
+     * The blind purchase automation would buy, when the page offers it. Never
+     * the confirmation: the packer still gives that per purchase.
+     *
+     * @param  Collection<int, BlindPurchaseOffer>  $offered
+     */
+    private function selectedBlindOfferId(Collection $offered, ?BlindPurchaseOffer $chosen): ?string
+    {
+        if ($chosen === null) {
+            return null;
+        }
+
+        return $offered->contains(fn (BlindPurchaseOffer $offer): bool => $offer->id() === $chosen->id()) ? $chosen->id() : null;
     }
 
     /**

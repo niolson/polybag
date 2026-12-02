@@ -6,8 +6,11 @@ use App\DataTransferObjects\Shipping\RuleContext;
 use App\DataTransferObjects\Shipping\RuleEvaluationResult;
 use App\DataTransferObjects\Shipping\RuleExclusion;
 use App\DataTransferObjects\Shipping\RulePreference;
+use App\DataTransferObjects\Shipping\RuleTrace;
+use App\DataTransferObjects\Shipping\RuleTraceEntry;
 use App\DataTransferObjects\Shipping\UnreadableRule;
 use App\Enums\RuleConditionOutcome;
+use App\Enums\RuleTraceEffect;
 use App\Enums\ShippingRuleAction;
 use App\Models\Carrier;
 use App\Models\CarrierService;
@@ -27,6 +30,11 @@ use App\Services\ShippingRules\ShippingRuleConditions;
  * allowance permits what a Prefer rule names is decided where it is bought,
  * not here, so a rule that permits nothing falls back to rate shopping rather
  * than to the next Prefer rule.
+ *
+ * It also records the trace (PRD decision 10): each rule in scope, whether it
+ * matched, the condition that decided it, and whatever effect is known before
+ * rates are: a lower-priority Prefer rule is outranked. The rest is filled in
+ * where rates are known. Recording it reads nothing more than evaluating does.
  */
 class RuleEvaluator
 {
@@ -47,23 +55,42 @@ class RuleEvaluator
         $automationExclusions = [];
         $unreadable = [];
         $preference = null;
+        $trace = [];
         $context = null;
         $contextFor = function () use (&$context, $shipment, $package): RuleContext {
             return $context ??= RuleContext::for($shipment, $package);
         };
 
         foreach ($rules as $rule) {
-            $outcome = $this->conditionsOutcome($rule, $shipment, $contextFor);
+            [$outcome, $conditionType] = $this->conditionsOutcome($rule, $shipment, $contextFor);
+            $entry = new RuleTraceEntry(
+                ruleId: $rule->id,
+                ruleName: $rule->name,
+                action: $rule->action,
+                outcome: $outcome instanceof UnreadableRule ? RuleConditionOutcome::Unreadable : $outcome,
+                conditionType: $conditionType,
+                conditionLabel: $conditionType === null ? null : $this->conditions->find($conditionType)?->label(),
+                priceLimit: $rule->setsPriceLimit() ? ($rule->priceLimit() ?? 0.0) : null,
+            );
 
             if ($outcome instanceof UnreadableRule) {
                 $unreadable[] = $outcome;
+                $trace[] = $entry;
 
                 continue;
             }
 
             if ($outcome === RuleConditionOutcome::NotMatched) {
+                $trace[] = $entry;
+
                 continue;
             }
+
+            if ($rule->action === ShippingRuleAction::Prefer && $preference !== null) {
+                $entry = $entry->withEffect(RuleTraceEffect::Outranked);
+            }
+
+            $trace[] = $entry;
 
             match ($rule->action) {
                 ShippingRuleAction::DontOffer => $exclusions[] = $this->exclusionFor($rule),
@@ -72,10 +99,13 @@ class RuleEvaluator
             };
         }
 
+        $trace = new RuleTrace($trace);
+
         // A shipment with no method is allowed nothing, so nothing is
         // preferred for it (`carrier-catalog-reset/16`). Its exclusions
         // still stand; they narrow nothing that is there.
-        if ($shipment->shipping_method_id === null) {
+        if ($shipment->shipping_method_id === null && $preference !== null) {
+            $trace = $trace->preferring($preference->ruleId, RuleTraceEffect::DoesNothingOnMethod);
             $preference = null;
         }
 
@@ -84,6 +114,7 @@ class RuleEvaluator
             exclusions: $exclusions,
             automationExclusions: $automationExclusions,
             unreadableRules: $unreadable,
+            trace: $trace,
         );
     }
 
@@ -119,14 +150,19 @@ class RuleEvaluator
      * either way. Otherwise one unreadable condition makes the rule
      * unreadable, never a match and never a non-match.
      *
+     * With the outcome comes the deciding condition's type, for the trace:
+     * the one that didn't match, or the first that couldn't be checked. A
+     * match has none.
+     *
      * @param  \Closure(): RuleContext  $context  built on first use, once per evaluation
+     * @return array{0: RuleConditionOutcome|UnreadableRule, 1: string|null}
      */
-    private function conditionsOutcome(ShippingRule $rule, Shipment $shipment, \Closure $context): RuleConditionOutcome|UnreadableRule
+    private function conditionsOutcome(ShippingRule $rule, Shipment $shipment, \Closure $context): array
     {
         $conditions = $this->storedConditions($rule);
 
         if ($conditions === []) {
-            return RuleConditionOutcome::Matched;
+            return [RuleConditionOutcome::Matched, null];
         }
 
         $unreadable = null;
@@ -142,7 +178,7 @@ class RuleEvaluator
                 : $condition->evaluate($context(), $data);
 
             if ($outcome === RuleConditionOutcome::NotMatched) {
-                return RuleConditionOutcome::NotMatched;
+                return [RuleConditionOutcome::NotMatched, $type];
             }
 
             if ($outcome === RuleConditionOutcome::Unreadable && $unreadable === null) {
@@ -159,10 +195,10 @@ class RuleEvaluator
                 'shipment_id' => $shipment->id,
             ]);
 
-            return $unreadable;
+            return [$unreadable, $unreadable->conditionType];
         }
 
-        return RuleConditionOutcome::Matched;
+        return [RuleConditionOutcome::Matched, null];
     }
 
     /**

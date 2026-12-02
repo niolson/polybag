@@ -464,7 +464,9 @@ it('does not let a rule pre-selecting Shopify Media Mail buy it for a package th
 
     expect($result->success)->toBeFalse()
         ->and($result->title)->toBe('Shipping Error')
-        ->and($result->message)->toBe('No shipping rates available for this package.')
+        ->and($result->message)->toStartWith('No shipping rates available for this package.')
+        // The trace says the rule's target was never offered.
+        ->and($result->message)->toContain('fell back to rate shopping: none of its targets was offered')
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
 });
 

@@ -46,6 +46,14 @@ readonly class PackageShippingResult
         );
     }
 
+    /**
+     * The same result with a sentence added to its message.
+     */
+    public function withMessageAppended(string $sentence): self
+    {
+        return new self(...[...get_object_vars($this), 'message' => trim(($this->message ?? '').' '.$sentence)]);
+    }
+
     public static function failed(string $title, string $message): self
     {
         return new self(success: false, title: $title, message: $message);

@@ -3,6 +3,7 @@
 use App\DataTransferObjects\PostageSources\ObservedServiceIdentity;
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\UnreadableRule;
 use App\Enums\AmazonChannelType;
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleSoldThrough;
@@ -67,7 +68,7 @@ it('scopes a Prefer rule naming a service sold on a connection to its quoted rat
 
     expect($result->hasPreference())->toBeTrue()
         ->and($result->preference->carrierServiceIds)->toBe([$service->id])
-        ->and($result->isPreSelected($direct))->toBeTrue();
+        ->and($result->preference?->matchesRate($direct))->toBeTrue();
 });
 
 it('excludes the services a Don\'t offer rule names', function (): void {
@@ -550,7 +551,7 @@ it('applies nothing for a rule with a condition it cannot read, and names the ru
         ->and($result->excludes(ruleDirectRate($service)))->toBeFalse()
         ->and($result->hasUnreadableRules())->toBeTrue()
         ->and(array_map(fn ($rule) => $rule->ruleId, $result->unreadableRules))->toEqualCanonicalizing([$use->id, $exclude->id])
-        ->and($result->unreadableRuleMessages())->toContain("Rule “Unreadable exclude” has a condition that can't be checked.");
+        ->and(array_map(fn (UnreadableRule $rule): string => $rule->message(), $result->unreadableRules))->toContain("Rule “Unreadable exclude” has a condition that can't be checked.");
 })->with([
     'an unknown type' => [['type' => 'future_condition_type', 'data' => ['foo' => 'bar']]],
     'no type' => [['data' => ['zone' => 'continental_us']]],
@@ -791,8 +792,8 @@ it('prefers only the direct rate for a Prefer rule sold through Direct, never Am
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
     expect($result->preference->kind)->toBe(PostageSourceKind::Direct)
-        ->and($result->isPreSelected(ruleDirectRate($ground)))->toBeTrue()
-        ->and($result->isPreSelected(ruleAmazonOffer($ground)))->toBeFalse();
+        ->and($result->preference?->matchesRate(ruleDirectRate($ground)))->toBeTrue()
+        ->and($result->preference?->matchesRate(ruleAmazonOffer($ground)))->toBeFalse();
 });
 
 it('ranks one service across direct and Amazon for a Prefer rule sold through Any', function (): void {
@@ -806,9 +807,9 @@ it('ranks one service across direct and Amazon for a Prefer rule sold through An
 
     expect($result->preference->kind)->toBeNull()
         ->and($result->preference->isBlind())->toBeFalse()
-        ->and($result->isPreSelected(ruleDirectRate($ground)))->toBeTrue()
-        ->and($result->isPreSelected(ruleAmazonOffer($ground)))->toBeTrue()
-        ->and($result->isPreSelected(ruleDirectRate(ruleUpsGround())))->toBeFalse();
+        ->and($result->preference?->matchesRate(ruleDirectRate($ground)))->toBeTrue()
+        ->and($result->preference?->matchesRate(ruleAmazonOffer($ground)))->toBeTrue()
+        ->and($result->preference?->matchesRate(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
 
 it('prefers any Amazon offer for a Prefer rule sold through Amazon with no services', function (): void {
@@ -819,8 +820,8 @@ it('prefers any Amazon offer for a Prefer rule sold through Amazon with no servi
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
-    expect($result->isPreSelected(ruleAmazonOffer(null)))->toBeTrue()
-        ->and($result->isPreSelected(ruleDirectRate(ruleUpsGround())))->toBeFalse();
+    expect($result->preference?->matchesRate(ruleAmazonOffer(null)))->toBeTrue()
+        ->and($result->preference?->matchesRate(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
 
 it('names the Shopify blind purchase a Prefer rule sold through Shopify names, by the service\'s mapped code', function (): void {
@@ -835,7 +836,7 @@ it('names the Shopify blind purchase a Prefer rule sold through Shopify names, b
     expect($result->preference->isBlind())->toBeTrue()
         ->and($result->preference->blindPurchaseId())->toBe(BlindPurchaseOffer::identifier(ShopifyAdapter::CARRIER_NAME, 'usps:GroundAdvantage'))
         // A blind purchase is never a rate to highlight.
-        ->and($result->isPreSelected(ruleDirectRate($row)))->toBeFalse();
+        ->and($result->preference?->matchesRate(ruleDirectRate($row)))->toBeFalse();
 });
 
 it('names Shopify\'s own choice for a Prefer rule sold through Shopify with no services', function (): void {
@@ -871,7 +872,7 @@ it('never merges Prefer rules: only the highest-ranked one counts, permitted her
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
     expect($result->preference->carrierServiceIds)->toBe([$unlisted->id])
-        ->and($result->isPreSelected(ruleDirectRate($ground)))->toBeFalse();
+        ->and($result->preference?->matchesRate(ruleDirectRate($ground)))->toBeFalse();
 });
 
 it('applies every exclusion whatever its rank, and keeps Don\'t auto-buy apart from Don\'t offer', function (): void {
@@ -1095,7 +1096,7 @@ it('names an unreadable rule, whatever its scope', function (): void {
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
-    expect($result->unreadableRuleMessages())->toBe(["Rule “Hold oversize” has a condition that can't be checked."]);
+    expect(array_map(fn (UnreadableRule $rule): string => $rule->message(), $result->unreadableRules))->toBe(["Rule “Hold oversize” has a condition that can't be checked."]);
 });
 
 it('ignores an unreadable rule outside the shipment\'s scope', function (string $scope): void {

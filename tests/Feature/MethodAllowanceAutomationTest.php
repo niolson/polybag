@@ -184,7 +184,10 @@ it('lists an offer the method does not allow on the Ship page', function (): voi
 
     expect($options->rateOptions)->toHaveCount(1)
         ->and($options->rateOptions[0]['price'])->toBe(4.00)
-        ->and($options->selectedRateIndex)->toBe(0);
+        // Listed, but not highlighted: automation would not buy it, and the
+        // highlight is automation's choice (shipping-rules PRD decision 5).
+        ->and($options->selectedRateIndex)->toBeNull()
+        ->and($options->automationDecline['title'])->toBe('Not Allowed by Shipping Method');
 });
 
 it('buys an offer the method does not allow when a person deliberately chooses it', function (): void {

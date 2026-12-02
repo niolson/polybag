@@ -3,16 +3,21 @@
 use App\Contracts\DirectCarrierAdapter;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\PackageShipping\PackageAutoShippingRequest;
+use App\DataTransferObjects\PackageShipping\PackageShippingOptions;
 use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
 use App\DataTransferObjects\PackageShipping\PackageShippingResult;
 use App\DataTransferObjects\PostageSources\ObservedServiceIdentity;
 use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RuleTraceEntry;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\OtdrProtectedOrders;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSourceKind;
+use App\Enums\PreferFallback;
+use App\Enums\RuleConditionOutcome;
+use App\Enums\RuleTraceEffect;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Http\Integrations\Ups\Requests\CreateShipment as UpsCreateShipment;
@@ -33,6 +38,7 @@ use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\UnattendedRateSelector;
 use App\Services\RuleEvaluator;
+use Illuminate\Support\Facades\Log;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
@@ -696,7 +702,8 @@ it('declines naming the rule when every rate is over the limit, and a packer can
         ->and($result->success)->toBeFalse()
         ->and($result->requiresAttendedSelection)->toBeTrue()
         ->and($result->title)->toBe('Not Bought Automatically')
-        ->and($result->message)->toBe('Not bought automatically: rule “Over $40”. A person can still buy it from the Ship page.')
+        ->and($result->message)->toBe('Not bought automatically: rule “Over $40”. A person can still buy it from the Ship page. '
+            .'Rules: “Over $40” withheld 2 offers over $40.00 from automation.')
         ->and($result->message)->not->toContain('No shipping rates available')
         // No blind purchase was there to skip, so none is said to be.
         ->and($result->message)->not->toContain('Shopify')
@@ -764,4 +771,308 @@ it('lets a Prefer rule buy a service excluded from rate shopping under the limit
     ShippingRule::factory()->dontAutoBuyOver(40)->create(['priority' => 10]);
 
     expect(autoShipUnderRule($this->package)->cost)->toEqual(30.00);
+});
+
+/*
+|--------------------------------------------------------------------------
+| The Ship page highlights automation's choice — `shipping-rules/06`
+|--------------------------------------------------------------------------
+|
+| The default is what `UnattendedRateSelector::select()` would buy, decided
+| over the rates the page already quoted. The trace says why.
+|
+*/
+
+/**
+ * The Ship page's default, beside what automation decides for the same
+ * package: the source and catalog service, or null for a decline.
+ *
+ * @return array{page: array{0: ?string, 1: ?int}|null, automation: array{0: ?string, 1: ?int}|null, options: PackageShippingOptions}
+ */
+function pageDefaultBesideAutomation(Package $package): array
+{
+    $options = app(PackageShippingWorkflow::class)->prepareRates($package);
+    $selection = app(UnattendedRateSelector::class)->select($package->fresh());
+
+    $highlighted = $options->selectedRateIndex === null ? null : RateResponse::fromArray($options->rateOptions[$options->selectedRateIndex]);
+
+    return [
+        'page' => $highlighted === null ? null : [$highlighted->sourceKind()->value, $highlighted->carrierServiceId],
+        'automation' => $selection->rate === null ? null : [$selection->rate->sourceKind()->value, $selection->rate->carrierServiceId],
+        'options' => $options,
+    ];
+}
+
+it('highlights what automation would buy, and nothing when it would decline', function (Closure $arrange, ?string $expected): void {
+    $arrange($this);
+
+    ['page' => $page, 'automation' => $automation, 'options' => $options] = pageDefaultBesideAutomation($this->package);
+
+    expect($page)->toBe($automation);
+
+    $expected === null
+        ? expect($page)->toBeNull()->and($options->automationDecline)->not->toBeNull()
+        : expect($options->rateOptions[$options->selectedRateIndex]['serviceName'])->toBe($expected)
+            ->and($options->automationDecline)->toBeNull();
+})->with([
+    // Rate shopping would take Express at 4.00; the rule buys Ground.
+    'a rule pick' => [function ($test): void {
+        sourceRuleAdapter([sourceRuleDirectRate($test->express, 4.00), sourceRuleDirectRate($test->ground, 9.00)]);
+        ShippingRule::factory()->prefer($test->ground)->forMethods($test->method)->create();
+    }, 'Ground'],
+    // The first rate in the list (Ground at 3.00) is outside the allowance.
+    'a rate-shopping pick' => [function ($test): void {
+        $unlisted = CarrierService::factory()->create(['carrier_id' => $test->ground->carrier_id, 'service_code' => 'OVERNIGHT', 'name' => 'Overnight', 'active' => true]);
+        sourceRuleAdapter([sourceRuleDirectRate($unlisted, 2.00), sourceRuleDirectRate($test->express, 6.00), sourceRuleDirectRate($test->ground, 5.00)]);
+    }, 'Ground'],
+    'a decline' => [function ($test): void {
+        sourceRuleAdapter([sourceRuleDirectRate($test->ground, 5.00), sourceRuleDirectRate($test->express, 6.00)]);
+        ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'Hold for review']);
+    }, null],
+]);
+
+it('lists every rate on a decline, highlights none, and gives automation\'s reason above them', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00), sourceRuleDirectRate($this->express, 6.00)]);
+    ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'Hold for review']);
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    expect($options->rateOptions)->toHaveCount(2)
+        ->and($options->selectedRateIndex)->toBeNull()
+        ->and($options->automationDecline)->toBe([
+            'title' => 'Not Bought Automatically',
+            'message' => 'Not bought automatically: rule “Hold for review”. A person can still buy it from the Ship page. '
+                .'Rules: “Hold for review” withheld 2 offers from automation.',
+        ]);
+});
+
+it('quotes once per Ship page render, though it decides as automation does', function (): void {
+    $adapter = Mockery::mock(DirectCarrierAdapter::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    $adapter->shouldReceive('isConfigured')->andReturnTrue();
+    $adapter->shouldReceive('prepareRateRequest')->andReturnNull();
+    $adapter->shouldReceive('getRates')->once()->andReturn(collect([sourceRuleDirectRate($this->ground, 5.00), sourceRuleDirectRate($this->express, 6.00)]));
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    // A Prefer rule that falls back runs every step of the decision.
+    $unlisted = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'OVERNIGHT', 'active' => true]);
+    ShippingRule::factory()->prefer($unlisted)->create();
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    expect($options->rateOptions[$options->selectedRateIndex]['serviceName'])->toBe('Ground')
+        ->and(ShippingOffer::query()->where('package_id', $this->package->id)->count())->toBe(2);
+});
+
+it('highlights the rate by the Offer it names, the one automation would redeem', function (): void {
+    sourceRuleAdapter([sourceRuleAmazonRate($this->ground, 4.00), sourceRuleDirectRate($this->ground, 9.00)]);
+    ShippingRule::factory()->prefer($this->ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($this->method)->create();
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+    $highlighted = $options->rateOptions[$options->selectedRateIndex];
+
+    expect($highlighted['offerId'])->not->toBeNull()
+        ->and(ShippingOffer::query()->where('public_id', $highlighted['offerId'])->value('price'))->toEqual(9.00);
+});
+
+it('never highlights a deactivated rate', function (): void {
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 2.00), sourceRuleDirectRate($this->express, 6.00)]);
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create();
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    expect($options->rateOptions[$options->selectedRateIndex]['serviceName'])->toBe('Express')
+        ->and($options->rateOptions[$options->selectedRateIndex])->not->toHaveKey('inactive');
+});
+
+it('highlights nothing when every rate is deactivated', function (): void {
+    $this->ground->update(['active' => false]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 2.00)]);
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    expect($options->rateOptions)->toHaveCount(1)
+        ->and($options->selectedRateIndex)->toBeNull()
+        ->and($options->automationDecline['title'])->toBe('Inactive Services Only');
+});
+
+/**
+ * @return array<string, RuleTraceEntry>
+ */
+function traceByRuleName(Package $package): array
+{
+    $selection = app(UnattendedRateSelector::class)->select($package->fresh());
+
+    return collect($selection->trace->entries)->keyBy('ruleName')->all();
+}
+
+it('traces a Don\'t offer rule by the offers it removed', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00), sourceRuleAmazonRate($this->express, 4.00), sourceRuleDirectRate($this->express, 6.00)]);
+    ShippingRule::factory()->dontOffer()->targetingServices($this->express)->create(['name' => 'No Express']);
+
+    $entry = traceByRuleName($this->package)['No Express'];
+
+    expect($entry->outcome)->toBe(RuleConditionOutcome::Matched)
+        ->and($entry->effect)->toBe(RuleTraceEffect::RemovedOffers)
+        ->and($entry->offerCount)->toBe(2)
+        ->and($entry->summary())->toBe('removed 2 offers');
+});
+
+it('traces the Prefer rule that picked, and outranks the next', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00), sourceRuleDirectRate($this->express, 4.00)]);
+    ShippingRule::factory()->prefer($this->ground)->create(['name' => 'Ground first', 'priority' => 0]);
+    ShippingRule::factory()->prefer($this->express)->create(['name' => 'Express next', 'priority' => 10]);
+
+    $trace = traceByRuleName($this->package);
+
+    expect($trace['Ground first']->effect)->toBe(RuleTraceEffect::Preferred)
+        ->and($trace['Ground first']->summary())->toBe('picked its target')
+        ->and($trace['Express next']->effect)->toBe(RuleTraceEffect::Outranked);
+});
+
+it('traces why a Prefer rule fell back to rate shopping', function (Closure $arrange, PreferFallback $fallback): void {
+    $arrange($this);
+    ShippingRule::factory()->prefer($this->ground)->forMethods($this->method)->create(['name' => 'Prefer Ground']);
+
+    $entry = traceByRuleName($this->package)['Prefer Ground'];
+
+    expect($entry->effect)->toBe(RuleTraceEffect::FellBack)
+        ->and($entry->fallback)->toBe($fallback)
+        ->and($entry->summary())->toBe('fell back to rate shopping: '.$fallback->reason());
+})->with([
+    'not offered' => [function ($test): void {
+        sourceRuleAdapter([sourceRuleDirectRate($test->express, 7.00)]);
+    }, PreferFallback::NotOffered],
+    'none on time' => [function ($test): void {
+        $test->package->shipment->update(['deliver_by' => now()->addDays(3)]);
+        sourceRuleAdapter([sourceRuleDatedRate($test->ground, 3.00, days: 5), sourceRuleDatedRate($test->express, 12.00, days: 2)]);
+    }, PreferFallback::NoneOnTime],
+    'withheld by another rule' => [function ($test): void {
+        sourceRuleAdapter([sourceRuleDirectRate($test->ground, 3.00), sourceRuleDirectRate($test->express, 12.00)]);
+        ShippingRule::factory()->dontAutoBuy()->targetingServices($test->ground)->create();
+    }, PreferFallback::ExcludedByRules],
+]);
+
+it('traces a Prefer rule the method\'s allowance gives nothing to do', function (): void {
+    $unlisted = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'OVERNIGHT', 'active' => true]);
+    sourceRuleAdapter([sourceRuleDirectRate($unlisted, 2.00), sourceRuleDirectRate($this->ground, 5.00)]);
+    ShippingRule::factory()->prefer($unlisted)->create(['name' => 'Overnight']);
+
+    $entry = traceByRuleName($this->package)['Overnight'];
+
+    expect($entry->effect)->toBe(RuleTraceEffect::DoesNothingOnMethod)
+        ->and($entry->summary())->toBe('does nothing on this method');
+});
+
+it('traces an unreadable rule and the condition that could not be checked, and a rule that did not match', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00)]);
+    ShippingRule::factory()->dontOffer()->targetingServices($this->ground)
+        ->withConditions([['type' => 'future_condition_type', 'data' => []]])
+        ->create(['name' => 'Hold oversize']);
+    ShippingRule::factory()->dontAutoBuyEverything()
+        ->withConditions([['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 10]]])
+        ->create(['name' => 'Heavy']);
+
+    $trace = traceByRuleName($this->package);
+
+    expect($trace['Hold oversize']->outcome)->toBe(RuleConditionOutcome::Unreadable)
+        ->and($trace['Hold oversize']->conditionType)->toBe('future_condition_type')
+        ->and($trace['Hold oversize']->summary())->toBe("has a condition that can't be checked")
+        ->and($trace['Heavy']->outcome)->toBe(RuleConditionOutcome::NotMatched)
+        ->and($trace['Heavy']->conditionType)->toBe('weight')
+        ->and($trace['Heavy']->summary())->toBe("didn't match (Package Weight)");
+});
+
+it('traces a price limit by the offers it withheld once rates are known', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 45.00), sourceRuleDirectRate($this->express, 20.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+
+    $entry = traceByRuleName($this->package)['Over $40'];
+
+    expect($entry->effect)->toBe(RuleTraceEffect::WithheldOffers)
+        ->and($entry->offerCount)->toBe(1)
+        ->and($entry->priceLimit)->toBe(40.0)
+        ->and($entry->summary())->toBe('withheld 1 offer over $40.00 from automation');
+});
+
+it('gives the Ship page the same trace', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 45.00), sourceRuleDirectRate($this->express, 20.00)]);
+    ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->dontAutoBuyEverything()
+        ->withConditions([['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 10]]])
+        ->create(['name' => 'Heavy']);
+
+    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    expect(collect($options->ruleTrace)->pluck('summary', 'ruleName')->all())->toBe([
+        'Over $40' => 'withheld 1 offer over $40.00 from automation',
+        'Heavy' => "didn't match (Package Weight)",
+    ]);
+});
+
+it('writes one structured line per automation decision, with no destination or value', function (bool $declines): void {
+    $this->package->shipment->update([
+        'address1' => '742 Evergreen Terrace',
+        'city' => 'Springfield',
+        'postal_code' => '97477',
+        'country' => 'US',
+    ]);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00)]);
+    $declines
+        ? ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'Hold for review'])
+        : ShippingRule::factory()->prefer($this->ground)->create(['name' => 'Prefer Ground']);
+
+    $log = Log::spy();
+
+    autoShipResultUnderRule($this->package);
+
+    $lines = [];
+    $log->shouldHaveReceived('info')->withArgs(function (string $message, array $context = []) use (&$lines): bool {
+        if ($message === 'Shipping automation decided') {
+            $lines[] = $context;
+        }
+
+        return true;
+    });
+
+    expect($lines)->toHaveCount(1);
+    $line = $lines[0];
+
+    $keys = [];
+    array_walk_recursive($line, function ($value, $key) use (&$keys): void {
+        $keys[] = $key;
+    });
+    $flatKeys = collect($line)->keys()->merge($keys)->merge(collect($line['rules'])->flatMap(fn (array $rule): array => array_keys($rule)));
+
+    expect($line['package_id'])->toBe($this->package->id)
+        ->and($line['outcome'])->toBe($declines ? 'declined' : 'rate')
+        ->and($line['rules'][0]['name'])->toBe($declines ? 'Hold for review' : 'Prefer Ground')
+        ->and($flatKeys->intersect(['address1', 'address2', 'city', 'state_or_province', 'postal_code', 'country', 'destination', 'price', 'cost', 'value', 'order_value', 'declared_value', 'items', 'price_limit'])->all())->toBe([]);
+
+    $json = json_encode($line);
+    expect($json)->not->toContain('Evergreen')
+        ->and($json)->not->toContain('Springfield')
+        ->and($json)->not->toContain('97477');
+})->with([
+    'bought' => [false],
+    'declined' => [true],
+]);
+
+it('writes no decision log on a Ship page render', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00)]);
+    $unlisted = CarrierService::factory()->create(['carrier_id' => $this->ground->carrier_id, 'service_code' => 'OVERNIGHT', 'active' => true]);
+    ShippingRule::factory()->prefer($unlisted)->create();
+    ShippingRule::factory()->dontAutoBuyEverything()->create();
+
+    $log = Log::spy();
+
+    app(PackageShippingWorkflow::class)->prepareRates($this->package);
+
+    $log->shouldNotHaveReceived('info', fn (string $message): bool => in_array($message, [
+        'Shipping automation decided',
+        'A Prefer rule had no on-time, quoted and allowed target for this package; rate shopping instead',
+        'Declined an automated purchase a Don\'t auto-buy shipping rule withheld',
+    ], true));
+    $log->shouldNotHaveReceived('warning');
 });

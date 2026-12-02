@@ -11,6 +11,7 @@ use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\PackageStatus;
+use App\Enums\Role;
 use App\Filament\Pages\Pack;
 use App\Filament\Pages\Ship;
 use App\Filament\Resources\ShipmentResource;
@@ -319,12 +320,49 @@ it('warns that a rule cannot be checked, above the rates', function (): void {
         rateOptionDescriptions: [0 => ''],
         deliverByDate: null,
         allRatesLate: false,
-        ruleWarnings: ["Rule “Hold oversize” has a condition that can't be checked."],
+        automationDecline: [
+            'title' => "Shipping Rule Can't Be Checked",
+            'message' => "Rule “Hold oversize” has a condition that can't be checked.",
+        ],
     )));
 
     Livewire::test(Ship::class, ['package_id' => $package->id])
-        ->assertSeeHtml('data-testid="rule-warnings"')
+        ->assertSeeHtml('data-testid="automation-decline"')
+        ->assertSee("Automation wouldn't buy a label for this package", false)
         ->assertSee("Rule “Hold oversize” has a condition that can't be checked.")
-        ->assertSee('You can still choose a rate here.')
+        ->assertSet('selectedRateIndex', null)
         ->assertSee('$6.10');
 });
+
+it('shows what each shipping rule did in a read-only panel, linked to the rules for whoever may read them', function (bool $isManager): void {
+    $this->actingAs($isManager ? User::factory()->manager()->create() : User::factory()->create(['role' => Role::Packer]));
+    $package = clarityPackage();
+
+    app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(new PackageShippingOptions(
+        rateOptions: [0 => (new RateResponse('USPS', 'GROUND', 'Ground Advantage', 6.10))->toArray()],
+        rateOptionLabels: [0 => '[USPS] Ground Advantage'],
+        rateOptionDescriptions: [0 => ''],
+        deliverByDate: null,
+        allRatesLate: false,
+        selectedRateIndex: 0,
+        ruleTrace: [
+            ['ruleId' => 1, 'ruleName' => 'Hawaii Priority', 'action' => 'Prefer', 'outcome' => 'not_matched', 'conditionLabel' => 'Destination', 'summary' => "didn't match (Destination)"],
+            ['ruleId' => 2, 'ruleName' => 'Over $40', 'action' => "Don't auto-buy", 'outcome' => 'matched', 'conditionLabel' => null, 'summary' => 'withheld 0 offers over $40.00 from automation'],
+        ],
+    )));
+
+    $page = Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->assertSeeHtml('data-testid="shipping-rules-panel"')
+        ->assertSee('Hawaii Priority')
+        ->assertSee("Didn't match (Destination).")
+        ->assertSee('Withheld 0 offers over $40.00 from automation.')
+        ->assertDontSeeHtml('data-testid="automation-decline"')
+        ->assertSet('selectedRateIndex', 0);
+
+    $isManager
+        ? $page->assertSee('Open Shipping Rules')
+        : $page->assertDontSee('Open Shipping Rules');
+})->with([
+    'a Manager' => [true],
+    'a packer' => [false],
+]);

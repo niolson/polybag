@@ -161,7 +161,9 @@ it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
     $item = batchShip($this->package);
 
     expect($item->status)->toBe(LabelBatchItemStatus::Failed)
-        ->and($item->error_message)->toBe('No shipping rates available for this package.');
+        ->and($item->error_message)->toStartWith('No shipping rates available for this package.')
+        // The trace's short form names the rule that removed it.
+        ->and($item->error_message)->toContain('removed 1 offer');
 
     Saloon::assertNotSent(PurchaseShipment::class);
 });
