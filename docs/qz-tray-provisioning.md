@@ -131,6 +131,14 @@ appears after that, see Troubleshooting.
   per-install cert is the one to install.
 - **Cert rotation.** If the signing certificate is regenerated, re-run the script;
   it overwrites `polybag-qz.crt` and the `authcert.override` line in place.
+- **QZ Tray upgrades remove the trust.** Installing a new QZ Tray version rewrites
+  `qz-tray.properties` without the `authcert.override` line (seen upgrading to
+  2.3.0 on Windows), and the Allow/Block prompt returns. Re-run the script after
+  every QZ Tray upgrade.
+- **One override per workstation.** `authcert.override` names a single
+  certificate, so a workstation that signs in to two PolyBag sites with different
+  certificates fully trusts only one of them. Trust the other through the
+  prompt's Allow with "Remember this decision".
 
 ## Troubleshooting
 

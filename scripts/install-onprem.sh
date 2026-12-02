@@ -238,7 +238,7 @@ fi
 
 info "Generating QZ Tray certificate..."
 QZ_DOMAIN=$(grep '^APP_URL=' .env | sed 's|^APP_URL=https\?://||' | sed 's|:.*||')
-openssl genrsa -out storage/app/private/qz-private-key.pem 2048 2>/dev/null
+openssl genrsa -out storage/app/private/qz-private-key.pem 4096 2>/dev/null
 openssl req -x509 -new -sha256 -key storage/app/private/qz-private-key.pem \
     -out public/qz-certificate.pem -days 3650 \
     -subj "/CN=${QZ_DOMAIN}" 2>/dev/null

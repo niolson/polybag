@@ -319,3 +319,8 @@ it('returns base64 signature when valid key exists', function (): void {
         }
     }
 });
+
+it('revalidates the signing certificate with the server so a rotated certificate is picked up', function (): void {
+    $this->blade('<x-qz-tray-script />')
+        ->assertSee("fetch('/qz-certificate.pem', { cache: 'no-cache' })", escape: false);
+});
