@@ -28,7 +28,7 @@ See `0006-carriers-are-carriers-sources-are-policy.md`.
 Amended 2026-12-01 (`shipping-rules/06`): the Ship page pre-selects a blind offer when
 configuration would have automation buy it: a Prefer rule sold through Shopify, or Shopify
 as the method's sole choice. The confirmation is never pre-ticked, and ticking it remains
-the packer's consent (decision 6). See the [shipping rules PRD](../issues/archive/shipping-rules/PRD.md),
+the packer's consent (decision 6). See the [shipping rules PRD](../issues/shipping-rules/PRD.md),
 decision 5.
 
 Drafted 2026-09-01 and revised twice. The first draft modeled Shopify as a discovery source

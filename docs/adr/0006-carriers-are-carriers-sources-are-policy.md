@@ -45,12 +45,12 @@ Amended 2026-12-01 (`shipping-rules/04`): rules still never add a service, but a
 service may be reserved for rules by excluding it from rate shopping. There are two
 exclusion strengths, Don't offer and Don't auto-buy; Don't offer applies at purchase as
 well as display; and Prefer buys only an on-time target (decision 7, option J). See the
-[shipping rules PRD](../issues/archive/shipping-rules/PRD.md).
+[shipping rules PRD](../issues/shipping-rules/PRD.md).
 
 Amended 2026-12-01 (`shipping-rules/05`): a Don't auto-buy rule can set a price limit, and
 while one matches, automation buys no blind purchase, whether a rule named it or it was the
 method's sole choice. A blind purchase has no price to compare (decision 8). See the
-[shipping rules PRD](../issues/archive/shipping-rules/PRD.md), decision 4.
+[shipping rules PRD](../issues/shipping-rules/PRD.md), decision 4.
 
 Supersedes in part:
 
@@ -288,7 +288,7 @@ Shipping account can only be scoped to that client (ADR-0002).
 
 **7. Shipping rules pick within the allowance and never add to it.** *Amended
 2026-12-01 (`shipping-rules/04`); the rules themselves are in
-[the shipping rules PRD](../issues/archive/shipping-rules/PRD.md), decisions 1, 2 and 7.*
+[the shipping rules PRD](../issues/shipping-rules/PRD.md), decisions 1, 2 and 7.*
 
 - A rule's targets are services or carriers, and its *Sold through* is a source kind
   (*direct*, *Shopify*, *Amazon Buy Shipping*) or *Any*. *Any* covers priced offers only:

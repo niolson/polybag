@@ -66,6 +66,8 @@ seeds examples.
 
 ### 1. Rules never add services; a listed service can be excluded from rate shopping
 
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
+
 Each service on a method gets an **Exclude from rate shopping** checkbox. Automation buys
 a flagged service only when a Prefer rule picks it; packers can still choose it. The flag
 belongs to the catalog service on that method, whichever source sells it. A mapped Amazon
@@ -81,6 +83,8 @@ and if someone forgets the second, Priority wins rate shopping everywhere.
 This amends ADR-0006 decision 7.
 
 ### 2. Three actions, applied in a fixed order
+
+> *Revisited 2026-12-02 in [`09`](issues/09-plain-action-names-and-also-compare.md) (`needs-triage`): five actions named by their effect, including a new Also compare.*
 
 1. **Don't offer** (every match applies): removes offers from packers and automation, at
    display **and at purchase**.
@@ -148,6 +152,8 @@ A percentage of order value is a later option.
 
 ### 6. One Shipping Rules page; methods and clients are scope
 
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
+
 - Each rule has **Shipping methods** and **Clients** multi-selects, each meaning "all"
   when left blank (clients only in multi-client mode). The page is Admin-only to edit, like
   the rest of method configuration (`warehouse-permissions/02`).
@@ -157,6 +163,8 @@ A percentage of order value is a later option.
 - Priority is one global order.
 
 ### 7. Targets
+
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
 
 - **Don't offer** and **Don't auto-buy (services / carriers):** **Services** and
   **Carriers** multi-selects. An offer matches when its service is listed or its carrier
@@ -254,3 +262,5 @@ No audit-log entries are added.
 | [`05`](issues/05-price-limits.md) Price limits and blind purchases | 03 |
 | [`06`](issues/06-ship-page-highlights-automation-choice.md) Ship page highlights what automation would buy; rules panel and trace | 04, 05 |
 | [`07`](issues/07-destination-and-postal-code-and-demo-rules.md) Destination and postal code conditions; demo example rules | 02 (demo rules: 04, 05) |
+| [`08`](issues/08-set-up-rule-services-from-the-rule.md) Set up a rule's services from the rule | 04 |
+| [`09`](issues/09-plain-action-names-and-also-compare.md) Name actions by their effect; add Also compare | 04 (Part 2 builds on 08) |
