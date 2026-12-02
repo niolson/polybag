@@ -2,6 +2,8 @@
 
 use App\Console\Commands\DemoProvision;
 use App\Enums\Role;
+use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -9,14 +11,19 @@ use App\Models\Channel;
 use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Location;
+use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodAlias;
+use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\PhoneParserService;
+use App\Services\PostageSources\MethodSourceAllowance;
+use App\Services\RuleEvaluator;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
 use Database\Seeders\StoreChannelSeeder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * `live-store-demo/04`: `demo:provision` sets up a demo tenant from the
@@ -172,7 +179,7 @@ it('lists a ground service from every carrier on Standard Ground', function (): 
     $this->artisan('demo:provision')->assertSuccessful();
 
     expect(ShippingMethod::where('name', 'Standard Ground')->sole()->carrierServices()->pluck('service_code')->sort()->values()->all())
-        ->toBe(['03', 'FEDEX_GROUND', 'GROUND_HOME_DELIVERY', 'USPS_GROUND_ADVANTAGE', 'std-us-swa-mfn']);
+        ->toBe(['03', 'FEDEX_GROUND', 'GROUND_HOME_DELIVERY', 'PRIORITY_MAIL', 'USPS_GROUND_ADVANTAGE', 'std-us-swa-mfn']);
 });
 
 it('lets automation buy on the demo Amazon connection, filed under the Amazon channel', function (): void {
@@ -378,4 +385,140 @@ it('refuses --no-mfa while an Amazon connection the prospect made is active', fu
         ->assertFailed();
 
     expect(app(SettingsService::class)->get('require_mfa'))->toBeTruthy();
+});
+
+/*
+|--------------------------------------------------------------------------
+| shipping-rules/07 — the PRD's example rules
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * Each example rule as a comparable snapshot: what it does, where, and on
+ * what, with no IDs that a second run could change.
+ *
+ * @return array<string, array<string, mixed>>
+ */
+function demoRuleSnapshot(): array
+{
+    return ShippingRule::query()->orderBy('priority')->get()->mapWithKeys(fn (ShippingRule $rule): array => [$rule->name => [
+        'action' => $rule->action,
+        'target_kind' => $rule->target_kind,
+        'price_limit' => $rule->priceLimit(),
+        'conditions' => $rule->conditionList(),
+        'methods' => $rule->shippingMethods->pluck('name')->all(),
+        'services' => $rule->targetServices->pluck('service_code')->all(),
+        'targets' => DB::table('shipping_rule_targets')->where('shipping_rule_id', $rule->id)->count(),
+    ]])->all();
+}
+
+function demoStandardGroundPriority(): ?object
+{
+    return DB::table('carrier_service_shipping_method')
+        ->join('carrier_services', 'carrier_services.id', '=', 'carrier_service_shipping_method.carrier_service_id')
+        ->where('carrier_service_shipping_method.shipping_method_id', ShippingMethod::where('name', 'Standard Ground')->value('id'))
+        ->where('carrier_services.service_code', 'PRIORITY_MAIL')
+        ->select('carrier_service_shipping_method.*')
+        ->first();
+}
+
+it('seeds the three example rules, with synthetic values', function (): void {
+    $this->artisan('demo:provision')->assertSuccessful();
+
+    expect(demoRuleSnapshot())->toBe([
+        DemoProvision::RULE_HAWAII_ALASKA => [
+            'action' => ShippingRuleAction::Prefer,
+            'target_kind' => ShippingRuleTargetKind::Services,
+            'price_limit' => null,
+            'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]]],
+            'methods' => ['Standard Ground'],
+            'services' => ['PRIORITY_MAIL'],
+            'targets' => 1,
+        ],
+        DemoProvision::RULE_INTERNATIONAL_REVIEW => [
+            'action' => ShippingRuleAction::DontAutoBuy,
+            'target_kind' => ShippingRuleTargetKind::Everything,
+            'price_limit' => null,
+            'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'international']]],
+            'methods' => [DemoProvision::INTERNATIONAL_METHOD],
+            'services' => [],
+            'targets' => 0,
+        ],
+        DemoProvision::RULE_PRICE_LIMIT => [
+            'action' => ShippingRuleAction::DontAutoBuy,
+            'target_kind' => ShippingRuleTargetKind::Price,
+            'price_limit' => 40.0,
+            'conditions' => [],
+            'methods' => [],
+            'services' => [],
+            'targets' => 0,
+        ],
+    ]);
+});
+
+it('lists Priority Mail on Standard Ground and excludes it from rate shopping, so only the rule buys it', function (): void {
+    $this->artisan('demo:provision')->assertSuccessful();
+
+    $standardGround = ShippingMethod::where('name', 'Standard Ground')->sole();
+    $rule = ShippingRule::where('name', DemoProvision::RULE_HAWAII_ALASKA)->sole();
+
+    expect((bool) demoStandardGroundPriority()?->excluded_from_rate_shopping)->toBeTrue()
+        ->and(app(MethodSourceAllowance::class)->unpermittedPreferTargets($rule, $standardGround))->toBeEmpty()
+        ->and(app(MethodSourceAllowance::class)->servicesNoPreferRuleBuys($standardGround))->toBe([]);
+});
+
+it('applies the example rules to the shipments they describe', function (): void {
+    $this->artisan('demo:provision')->assertSuccessful();
+
+    $ground = ShippingMethod::where('name', 'Standard Ground')->sole();
+    $international = ShippingMethod::where('name', DemoProvision::INTERNATIONAL_METHOD)->sole();
+    $location = Location::where('is_default', true)->sole();
+    $shipment = fn (ShippingMethod $method, array $address) => Shipment::factory()->create([...$address, 'shipping_method_id' => $method->id, 'location_id' => $location->id]);
+
+    $hawaii = app(RuleEvaluator::class)->evaluate($shipment($ground, ['country' => 'US', 'state_or_province' => 'HI', 'postal_code' => '96813']));
+    $toronto = app(RuleEvaluator::class)->evaluate($shipment($international, ['country' => 'CA', 'state_or_province' => 'ON', 'postal_code' => 'M5H 2N2']));
+    $ohio = app(RuleEvaluator::class)->evaluate($shipment($ground, ['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004']));
+
+    $withholding = fn ($result): array => array_map(fn ($exclusion): string => $exclusion->ruleName, $result->automationExclusions);
+
+    expect($hawaii->preference?->ruleName)->toBe(DemoProvision::RULE_HAWAII_ALASKA)
+        ->and($withholding($hawaii))->toBe([DemoProvision::RULE_PRICE_LIMIT])
+        ->and($toronto->hasPreference())->toBeFalse()
+        ->and($withholding($toronto))->toBe([DemoProvision::RULE_INTERNATIONAL_REVIEW, DemoProvision::RULE_PRICE_LIMIT])
+        ->and($ohio->hasPreference())->toBeFalse()
+        ->and($withholding($ohio))->toBe([DemoProvision::RULE_PRICE_LIMIT])
+        ->and([$hawaii, $toronto, $ohio])->each(fn ($result) => $result->hasUnreadableRules()->toBeFalse());
+});
+
+it('leaves each example rule once, unchanged, when run again', function (): void {
+    $this->artisan('demo:provision')->assertSuccessful();
+    $first = demoRuleSnapshot();
+
+    $this->artisan('demo:provision')
+        ->expectsOutputToContain('exists, unchanged')
+        ->assertSuccessful();
+
+    expect(ShippingRule::count())->toBe(3)
+        ->and(demoRuleSnapshot())->toBe($first)
+        ->and(DB::table('shipping_method_shipping_rule')->count())->toBe(2)
+        ->and(DB::table('carrier_service_shipping_method')
+            ->where('shipping_method_id', ShippingMethod::where('name', 'Standard Ground')->value('id'))
+            ->where('carrier_service_id', demoStandardGroundPriority()->carrier_service_id)
+            ->count())->toBe(1);
+});
+
+it('keeps what the presenter changed on a second run', function (): void {
+    $this->artisan('demo:provision')->assertSuccessful();
+
+    $priority = demoStandardGroundPriority();
+    DB::table('carrier_service_shipping_method')
+        ->where('shipping_method_id', $priority->shipping_method_id)
+        ->where('carrier_service_id', $priority->carrier_service_id)
+        ->update(['excluded_from_rate_shopping' => false]);
+    ShippingRule::where('name', DemoProvision::RULE_PRICE_LIMIT)->sole()->update(['price_limit' => 75]);
+
+    $this->artisan('demo:provision')->assertSuccessful();
+
+    expect((bool) demoStandardGroundPriority()->excluded_from_rate_shopping)->toBeFalse()
+        ->and(ShippingRule::where('name', DemoProvision::RULE_PRICE_LIMIT)->sole()->priceLimit())->toBe(75.0);
 });

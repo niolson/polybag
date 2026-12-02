@@ -984,6 +984,27 @@ it('traces an unreadable rule and the condition that could not be checked, and a
         ->and($trace['Heavy']->summary())->toBe("didn't match (Package Weight)");
 });
 
+it('names the Destination and Postal Code conditions in the trace', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 5.00)]);
+    $this->package->shipment->update(['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004', 'validated_state_or_province' => null, 'validated_country' => null, 'validated_postal_code' => null]);
+    ShippingRule::factory()->dontAutoBuyEverything()
+        ->withConditions([['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]]])
+        ->create(['name' => 'Hawaii review']);
+    ShippingRule::factory()->dontAutoBuyEverything()
+        ->withConditions([['type' => 'postal_code', 'data' => ['operator' => 'starts_with', 'codes' => ['995']]]])
+        ->create(['name' => 'Anchorage review']);
+    ShippingRule::factory()->dontAutoBuyEverything()
+        ->withConditions([['type' => 'destination', 'data' => ['operator' => 'not_in', 'countries' => []]]])
+        ->create(['name' => 'Nowhere']);
+
+    $trace = traceByRuleName($this->package);
+
+    expect($trace['Hawaii review']->summary())->toBe("didn't match (Destination)")
+        ->and($trace['Anchorage review']->summary())->toBe("didn't match (Postal Code)")
+        ->and($trace['Nowhere']->outcome)->toBe(RuleConditionOutcome::Unreadable)
+        ->and($trace['Nowhere']->conditionType)->toBe('destination');
+});
+
 it('traces a price limit by the offers it withheld once rates are known', function (): void {
     sourceRuleAdapter([sourceRuleDirectRate($this->ground, 45.00), sourceRuleDirectRate($this->express, 20.00)]);
     ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);

@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Enums\AppMode;
 use App\Enums\ImportExistingBehavior;
 use App\Enums\Role;
+use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -14,17 +16,22 @@ use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Setting;
 use App\Models\ShippingMethod;
+use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Conditions\DestinationCondition;
+use Closure;
 use Database\Seeders\ClientSeeder;
 use Database\Seeders\LocationSeeder;
 use Database\Seeders\OperationalDefaultsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Database\Seeders\StoreChannelSeeder;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -65,6 +72,18 @@ class DemoProvision extends Command
      * fill the database; `demo:reset` reads the same columns.
      */
     public const IMPORT_DATABASE_EXPORT_QUERY = "update shipments set exported = 'y', tracking_number = :tracking_number, carrier = :carrier, service = :service, cost = :cost, weight = :weight, height = :height, width = :width, length = :length, exported_at = CURRENT_TIMESTAMP where id = :shipment_reference";
+
+    /** The example shipping rules, found again by these names (`shipping-rules/07`). */
+    public const RULE_HAWAII_ALASKA = 'Hawaii and Alaska by Priority';
+
+    public const RULE_INTERNATIONAL_REVIEW = 'International: review first';
+
+    public const INTERNATIONAL_METHOD = 'International Economy';
+
+    public const RULE_PRICE_LIMIT = 'Price limit';
+
+    /** The service the Hawaii and Alaska rule prefers, listed and excluded from rate shopping on the standard method. */
+    private const PRIORITY_MAIL_CODE = 'PRIORITY_MAIL';
 
     /** The customer's username when no `--customer-email` is given. */
     public const CUSTOMER_USERNAME = 'customer';
@@ -117,6 +136,7 @@ class DemoProvision extends Command
         $this->provisionCarrierAccounts();
         $requireMfa ? $this->provisionAmazonShipping() : $this->withdrawAmazonShipping();
         $this->provisionImportDatabase();
+        $this->provisionExampleRules();
         $this->provisionUsers($customerEmail, $requireMfa);
 
         return self::SUCCESS;
@@ -383,6 +403,107 @@ class DemoProvision extends Command
         ])->save();
 
         $this->components->twoColumnDetail('Demo import database', "connection ready ({$values['database']} on {$values['host']})");
+    }
+
+    /**
+     * Three example rules from the shipping-rules PRD, made once each and
+     * found again by name. A rule that exists is left as it is, and so is
+     * the standard method's Priority Mail listing: what the presenter
+     * changed survives a second run.
+     */
+    private function provisionExampleRules(): void
+    {
+        $this->provisionExampleRule(self::RULE_HAWAII_ALASKA, function (ShippingRule $rule): ?string {
+            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
+            $priority = CarrierService::query()
+                ->where('service_code', self::PRIORITY_MAIL_CODE)
+                ->whereHas('carrier', fn (Builder $query): Builder => $query->where('name', Carrier::USPS))
+                ->first();
+
+            if (! $method || ! $priority) {
+                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail to prefer';
+            }
+
+            // Listed so the method's allowance permits it, and excluded from
+            // rate shopping so that only this rule buys it: otherwise Priority
+            // would win rate shopping everywhere it is cheapest (PRD decision 1).
+            $method->carrierServices()->syncWithoutDetaching([$priority->id => ['excluded_from_rate_shopping' => true]]);
+
+            $rule->fill([
+                'action' => ShippingRuleAction::Prefer,
+                'conditions' => ShippingRule::allOf([[
+                    'type' => 'destination',
+                    'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_COUNTRIES, 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']],
+                ]]),
+            ])->save();
+            $rule->shippingMethods()->sync([$method->id]);
+            $rule->syncTargets([$priority->id]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_INTERNATIONAL_REVIEW, function (ShippingRule $rule): ?string {
+            $method = ShippingMethod::query()->where('name', self::INTERNATIONAL_METHOD)->first();
+
+            if (! $method) {
+                return 'no '.self::INTERNATIONAL_METHOD.' method to scope it to';
+            }
+
+            $rule->fill([
+                'action' => ShippingRuleAction::DontAutoBuy,
+                'target_kind' => ShippingRuleTargetKind::Everything,
+                'conditions' => ShippingRule::allOf([[
+                    'type' => 'destination',
+                    'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_INTERNATIONAL],
+                ]]),
+            ])->save();
+            $rule->shippingMethods()->sync([$method->id]);
+            $rule->syncTargets([]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_PRICE_LIMIT, function (ShippingRule $rule): ?string {
+            $rule->fill([
+                'action' => ShippingRuleAction::DontAutoBuy,
+                'target_kind' => ShippingRuleTargetKind::Price,
+                'price_limit' => 40,
+                'conditions' => ShippingRule::allOf([]),
+            ])->save();
+            $rule->syncTargets([]);
+
+            return null;
+        });
+    }
+
+    /**
+     * Make the rule named `$name` with `$build`, ranked last, unless it
+     * exists. `$build` saves the rule, or returns why it can't before
+     * writing anything.
+     *
+     * @param  Closure(ShippingRule): ?string  $build
+     */
+    private function provisionExampleRule(string $name, Closure $build): void
+    {
+        if (ShippingRule::query()->where('name', $name)->exists()) {
+            $this->components->twoColumnDetail("Rule {$name}", 'exists, unchanged');
+
+            return;
+        }
+
+        $problem = DB::transaction(function () use ($name, $build): ?string {
+            $rule = new ShippingRule([
+                'name' => $name,
+                'enabled' => true,
+                'priority' => ((int) ShippingRule::query()->max('priority')) + 1,
+            ]);
+
+            return $build($rule);
+        });
+
+        $problem === null
+            ? $this->components->twoColumnDetail("Rule {$name}", 'created')
+            : $this->components->warn("Rule {$name}: skipped, {$problem}");
     }
 
     private function provisionUsers(string $customerEmail, bool $requireMfa): void

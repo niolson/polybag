@@ -6,10 +6,10 @@ use App\Contracts\ShippingRuleCondition;
 use App\Services\ShippingRules\Conditions\AddressTypeCondition;
 use App\Services\ShippingRules\Conditions\AmazonProgramCondition;
 use App\Services\ShippingRules\Conditions\ChannelCondition;
-use App\Services\ShippingRules\Conditions\DestinationStateCondition;
-use App\Services\ShippingRules\Conditions\DestinationZoneCondition;
+use App\Services\ShippingRules\Conditions\DestinationCondition;
 use App\Services\ShippingRules\Conditions\ItemCountCondition;
 use App\Services\ShippingRules\Conditions\OrderValueCondition;
+use App\Services\ShippingRules\Conditions\PostalCodeCondition;
 use App\Services\ShippingRules\Conditions\WeightCondition;
 
 /**
@@ -26,8 +26,8 @@ class ShippingRuleConditions
         WeightCondition::class,
         OrderValueCondition::class,
         ItemCountCondition::class,
-        DestinationZoneCondition::class,
-        DestinationStateCondition::class,
+        DestinationCondition::class,
+        PostalCodeCondition::class,
         ChannelCondition::class,
         AddressTypeCondition::class,
         AmazonProgramCondition::class,
