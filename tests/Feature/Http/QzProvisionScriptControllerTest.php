@@ -28,14 +28,14 @@ it('serves the Windows script with the site URL baked in', function (): void {
         // rewrites the guard too and it always trips. Regression for that bug.
         ->and($body)->toContain("-notmatch '^https?://'")
         ->and($body)->not->toContain('$Url -eq "'.url('/').'"')
-        // qz-tray.properties must be written WITHOUT a BOM (Set-Content -Encoding
-        // UTF8 adds one, which QZ rejects). Regression for that bug.
-        ->and($body)->toContain('System.Text.UTF8Encoding($false)')
-        ->and($body)->not->toContain('-Encoding UTF8')
-        // Trust anchor via authcert.override (allowed.dat alone does not suppress
-        // the prompt on current QZ versions), pointed at the install-dir cert.
-        ->and($body)->toContain('authcert.override=')
-        ->and($body)->toContain('($certPath -replace')
+        // Trust anchor via override.crt, which survives QZ Tray upgrades; an
+        // upgrade drops authcert.override from qz-tray.properties, so the script
+        // must not depend on it or edit that file.
+        ->and($body)->toContain('Join-Path $QzDir "override.crt"')
+        ->and($body)->not->toContain('authcert.override=')
+        ->and($body)->not->toContain('qz-tray.properties"')
+        // Copied, not moved, so the file takes the install directory's permissions.
+        ->and($body)->toContain('Copy-Item -Path $certPath -Destination $overrideCrt')
         // Restart stops every process running from the QZ install directory (not
         // just one named qz-tray), waits for it to exit, then starts QZ Tray as the
         // signed-in user. Regression for the restart that left the old copy running.
@@ -58,7 +58,9 @@ it('serves the unix script with the site URL baked in', function (): void {
         ->and($body)->not->toContain('__POLYBAG_URL__')
         // Guard validates URL shape, not the placeholder literal (see windows test).
         ->and($body)->toContain('=~ ^https?://')
-        ->and($body)->not->toContain('"$URL" == "'.url('/').'"');
+        ->and($body)->not->toContain('"$URL" == "'.url('/').'"')
+        ->and($body)->toContain('OVERRIDE_CRT="${CONFIG_DIR}/override.crt"')
+        ->and($body)->not->toContain('authcert.override=');
 });
 
 it('serves a self-elevating Windows launcher with the embedded script and URL', function (): void {
@@ -75,7 +77,7 @@ it('serves a self-elevating Windows launcher with the embedded script and URL', 
     expect($body)->toContain('Start-Process -Verb RunAs')
         ->and($body)->toContain('Select-Object -Skip 6')
         // Embedded PowerShell payload, with the URL baked in.
-        ->and($body)->toContain('authcert.override=')
+        ->and($body)->toContain('Join-Path $QzDir "override.crt"')
         ->and($body)->toContain(url('/'))
         ->and($body)->not->toContain('__POLYBAG_URL__')
         ->and($body)->not->toContain('__SKIP__');

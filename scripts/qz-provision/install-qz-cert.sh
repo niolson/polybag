@@ -4,9 +4,9 @@ set -euo pipefail
 # Pre-trusts the PolyBag QZ Tray signing certificate on a macOS or Linux workstation,
 # removing the "Allow / Block" prompt QZ Tray shows for untrusted signers.
 #
-# Mechanism: downloads PolyBag's signing certificate into the QZ Tray install
-# directory and sets "authcert.override=<cert>" in qz-tray.properties, making it a
-# trusted signing anchor. Applied on QZ Tray restart.
+# Mechanism: downloads PolyBag's signing certificate to override.crt in the QZ Tray
+# install directory, which QZ Tray trusts as a signing anchor for all users.
+# Applied on QZ Tray restart, and kept across QZ Tray upgrades.
 #
 # Usage:   sudo ./install-qz-cert.sh [--insecure] <polybag-url>
 # Example: sudo ./install-qz-cert.sh https://acme.polybag.app
@@ -67,7 +67,11 @@ if [[ "$(id -u)" -ne 0 ]]; then
     exit 1
 fi
 
-CERT_PATH="${CONFIG_DIR}/polybag-qz.crt"
+OVERRIDE_CRT="${CONFIG_DIR}/override.crt"
+# Download to a temporary file first, so a failed or bad download never replaces a
+# working override.crt.
+CERT_PATH="$(mktemp)"
+trap 'rm -f "$CERT_PATH"' EXIT
 
 # --- Fetch certificate --------------------------------------------------------
 
@@ -84,26 +88,22 @@ if ! grep -q "BEGIN CERTIFICATE" "$CERT_PATH"; then
     error "Downloaded file is not a PEM certificate. Check the URL: $CERT_URL"
     exit 1
 fi
-ok "Certificate saved to $CERT_PATH"
 
-# --- Trust as a signing anchor (authcert.override) ----------------------------
+# --- Trust as a signing anchor (override.crt) ---------------------------------
 
-# authcert.override makes our self-signed certificate a trusted signing anchor in
-# qz-tray.properties, suppressing QZ Tray's Allow/Block prompt system-wide. (An
-# allowed.dat "allowed" entry alone does not, on current QZ versions.) Read at
-# QZ Tray startup, so the restart below applies it.
-
-PROPS_PATH="${CONFIG_DIR}/qz-tray.properties"
-
-# Drop any existing authcert.override line, then point it at our certificate.
-if [[ -f "$PROPS_PATH" ]]; then
-    grep -v '^[[:space:]]*authcert\.override[[:space:]]*=' "$PROPS_PATH" > "${PROPS_PATH}.tmp" || true
-    mv "${PROPS_PATH}.tmp" "$PROPS_PATH"
+# QZ Tray trusts <install dir>/override.crt as a signing anchor, suppressing its
+# Allow/Block prompt for every user. It is the file QZ Tray's own Site Manager
+# writes, and QZ Tray upgrades copy over the install directory without deleting
+# it. (authcert.override in qz-tray.properties does the same job, but an upgrade
+# rewrites that file and drops the line.) Read at QZ Tray startup, so the restart
+# below applies it.
+if [[ -f "$OVERRIDE_CRT" ]]; then
+    info "Replacing the existing override.crt; QZ Tray will no longer trust the certificate it held."
 fi
-printf 'authcert.override=%s\n' "$CERT_PATH" >> "$PROPS_PATH"
-ok "Set authcert.override in $PROPS_PATH"
+install -m 644 "$CERT_PATH" "$OVERRIDE_CRT"
+ok "Certificate saved to $OVERRIDE_CRT"
 
-# --- Restart QZ Tray (applies authcert.override) ------------------------------
+# --- Restart QZ Tray (applies override.crt) -----------------------------------
 
 info "Restarting QZ Tray to apply trust..."
 case "$(uname -s)" in

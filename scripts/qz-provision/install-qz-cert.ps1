@@ -7,9 +7,9 @@
     "Allow / Block" prompt that otherwise appears the first time each browser
     session talks to QZ Tray.
 
-    Mechanism: downloads PolyBag's signing certificate into the QZ Tray install
-    directory and sets "authcert.override=<cert>" in qz-tray.properties, which
-    makes it a trusted signing anchor system-wide. Applied on QZ Tray restart.
+    Mechanism: downloads PolyBag's signing certificate to override.crt in the
+    QZ Tray install directory, which QZ Tray trusts as a signing anchor for all
+    users. Applied on QZ Tray restart, and kept across QZ Tray upgrades.
 
     Must be run as Administrator (writes under Program Files).
 
@@ -71,7 +71,10 @@ if (-not (Test-Path $QzDir)) {
 }
 
 $certUrl = "$($Url.TrimEnd('/'))/qz-certificate.pem"
-$certPath = Join-Path $QzDir "polybag-qz.crt"
+$overrideCrt = Join-Path $QzDir "override.crt"
+# Download to a temporary file first, so a failed or bad download never replaces
+# a working override.crt.
+$certPath = Join-Path $env:TEMP "polybag-qz-$([guid]::NewGuid()).crt"
 
 # --- Fetch certificate --------------------------------------------------------
 
@@ -103,35 +106,29 @@ if ($Insecure) {
 }
 
 if ((Get-Content $certPath -Raw) -notmatch "BEGIN CERTIFICATE") {
+    Remove-Item $certPath -Force -ErrorAction SilentlyContinue
     Write-Err "Downloaded file is not a PEM certificate. Check the URL: $certUrl"
     exit 1
 }
-Write-Ok "Certificate saved to $certPath"
 
-# --- Trust as a signing anchor (authcert.override) ----------------------------
+# --- Trust as a signing anchor (override.crt) ---------------------------------
 
-# authcert.override makes our self-signed certificate a trusted signing anchor in
-# qz-tray.properties, suppressing QZ Tray's Allow/Block prompt system-wide. (An
-# allowed.dat "allowed" entry alone does not, on current QZ versions.) Read at
-# QZ Tray startup, so the restart below applies it.
-#
-# Java .properties escaping for the Windows path: backslashes doubled and the colon
-# escaped, e.g. C\:\\Program Files\\QZ Tray\\polybag-qz.crt. This is exactly how
-# java.util.Properties serializes a path, and what QZ Tray's parser expects.
-$overridePath = ($certPath -replace '\\', '\\') -replace ':', '\:'
-$propsPath = Join-Path $QzDir "qz-tray.properties"
-
-$props = @()
-if (Test-Path $propsPath) {
-    $props = @(Get-Content $propsPath | Where-Object { $_ -notmatch '^\s*authcert\.override\s*=' })
+# QZ Tray trusts <install dir>\override.crt as a signing anchor, suppressing its
+# Allow/Block prompt for every user. It is the file QZ Tray's own Site Manager
+# writes, and QZ Tray upgrades copy over the install directory without deleting
+# it. (authcert.override in qz-tray.properties does the same job, but an upgrade
+# rewrites that file and drops the line.) Read at QZ Tray startup, so the restart
+# below applies it.
+if (Test-Path $overrideCrt) {
+    Write-Info "Replacing the existing override.crt; QZ Tray will no longer trust the certificate it held."
 }
-$props += "authcert.override=$overridePath"
+# Copy, not move: a copy takes the install directory's permissions, while a moved
+# file keeps the elevated user's TEMP permissions, which QZ Tray cannot read.
+Copy-Item -Path $certPath -Destination $overrideCrt -Force
+Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+Write-Ok "Certificate saved to $overrideCrt"
 
-# UTF-8 without BOM: a BOM would corrupt the first property line.
-[System.IO.File]::WriteAllLines($propsPath, [string[]]$props, (New-Object System.Text.UTF8Encoding($false)))
-Write-Ok "Set authcert.override in $propsPath"
-
-# --- Restart QZ Tray (applies authcert.override) ------------------------------
+# --- Restart QZ Tray (applies override.crt) -----------------------------------
 
 Write-Info "Restarting QZ Tray to apply trust..."
 
