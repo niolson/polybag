@@ -25,6 +25,12 @@ The rest stands:
 
 See `0006-carriers-are-carriers-sources-are-policy.md`.
 
+Amended 2026-12-01 (`shipping-rules/06`): the Ship page pre-selects a blind offer when
+configuration would have automation buy it: a Prefer rule sold through Shopify, or Shopify
+as the method's sole choice. The confirmation is never pre-ticked, and ticking it remains
+the packer's consent (decision 6). See the [shipping rules PRD](../issues/shipping-rules/PRD.md),
+decision 5.
+
 Drafted 2026-09-01 and revised twice. The first draft modeled Shopify as a discovery source
 alongside Amazon, on the assumption that the purchased service becomes knowable after the fact.
 It does not. That assumption is removed here and Shopify is carved out as a different kind of
@@ -185,11 +191,20 @@ invented service name and `Shopify` as the carrier; leaving that in place would 
 implementation drifts back to the model this ADR rejects.
 
 It is modeled as a **priceless offer** — a type of its own, not a `RateResponse` — presented
-alongside rates, visually separated, requiring explicit confirmation when a person selects it,
+alongside rates, visually separated, requiring explicit confirmation before a person buys it,
 and never entering any comparison or ranking. It is *not* a separate attended action on its own
 screen: the packer's workflow is "look at the options, choose one," and moving the single path
 that saves ~25% off that screen is how it ends up never being used. Unattended selection is
 instead gated by the explicit configuration in decision 5.
+
+The Ship page's default is what automation would buy, so a blind offer is **pre-selected
+exactly when that configuration would have automation buy it**: a rule names it, or it is the
+method's sole choice. It is never pre-selected otherwise, and never when automation would hold
+it, for a price limit or for duties terms nobody has verified. Pre-selection is not consent.
+The confirmation that price and service are unknown until purchase is never pre-ticked and is
+asked for every purchase. Ticking it is the packer's informed consent, whatever was
+pre-selected. Configuration that already authorizes automation to buy blind is opt-in enough
+to show the packer that choice first; there is no separate per-rule setting for it.
 
 **7. The service value carries evidence; the requested preference is separate.** "Requested" is
 not a provenance state — we can ask Shopify for Ground Advantage and still end up with a

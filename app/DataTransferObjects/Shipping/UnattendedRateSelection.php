@@ -44,6 +44,7 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Prefer rule buys them; a packer can still choose them
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersReservedForRules  Blind offers requesting such a service, left out of the sole-choice count for the same reason
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Each source whose blind purchase automation would have bought but a price-limit rule withheld, as a packer reads it, with that rule's name
+     * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log (shipping-rules PRD decision 10)
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -66,6 +67,7 @@ readonly class UnattendedRateSelection
         public ?Collection $reservedForRules = null,
         public ?Collection $blindOffersReservedForRules = null,
         public array $blindOffersStoppedByPriceLimits = [],
+        public RuleTrace $trace = new RuleTrace,
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -180,28 +182,11 @@ readonly class UnattendedRateSelection
             return $this;
         }
 
-        return new self(
-            rate: $this->rate,
-            notAllowed: $this->notAllowed,
-            shippingMethodName: $this->shippingMethodName,
-            blindOffer: $this->blindOffer,
-            attendedAlternativeAvailable: true,
-            late: $this->late,
-            unprotected: $this->unprotected,
-            requirements: $this->requirements,
-            deadlineMissing: $this->deadlineMissing,
-            contentRestricted: $this->contentRestricted,
-            deactivated: $this->deactivated,
-            heldForSourceTerms: $this->heldForSourceTerms,
-            blindOffersHeldForSourceTerms: ($this->blindOffersHeldForSourceTerms ?? collect())->merge($heldForSourceTerms)->values(),
-            sourceTermsDestination: $heldForSourceTerms->isNotEmpty() ? $sourceTermsDestination : $this->sourceTermsDestination,
-            unreadableRules: $this->unreadableRules,
-            withheldByRules: $this->withheldByRules,
-            withholdingRuleNames: $this->withholdingRuleNames,
-            reservedForRules: $this->reservedForRules,
-            blindOffersReservedForRules: $this->blindOffersReservedForRules,
-            blindOffersStoppedByPriceLimits: $this->blindOffersStoppedByPriceLimits,
-        );
+        return $this->copy([
+            'attendedAlternativeAvailable' => true,
+            'blindOffersHeldForSourceTerms' => ($this->blindOffersHeldForSourceTerms ?? collect())->merge($heldForSourceTerms)->values(),
+            'sourceTermsDestination' => $sourceTermsDestination,
+        ]);
     }
 
     /**
@@ -217,28 +202,30 @@ readonly class UnattendedRateSelection
             return $this;
         }
 
-        return new self(
-            rate: $this->rate,
-            notAllowed: $this->notAllowed,
-            shippingMethodName: $this->shippingMethodName,
-            blindOffer: $this->blindOffer,
-            attendedAlternativeAvailable: true,
-            late: $this->late,
-            unprotected: $this->unprotected,
-            requirements: $this->requirements,
-            deadlineMissing: $this->deadlineMissing,
-            contentRestricted: $this->contentRestricted,
-            deactivated: $this->deactivated,
-            heldForSourceTerms: $this->heldForSourceTerms,
-            blindOffersHeldForSourceTerms: $this->blindOffersHeldForSourceTerms,
-            sourceTermsDestination: $this->sourceTermsDestination,
-            unreadableRules: $this->unreadableRules,
-            withheldByRules: $this->withheldByRules,
-            withholdingRuleNames: array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
-            reservedForRules: $this->reservedForRules,
-            blindOffersReservedForRules: $this->blindOffersReservedForRules,
-            blindOffersStoppedByPriceLimits: [...$this->blindOffersStoppedByPriceLimits, ...$blindOffersStoppedByPriceLimits],
-        );
+        return $this->copy([
+            'attendedAlternativeAvailable' => true,
+            'withholdingRuleNames' => array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
+            'blindOffersStoppedByPriceLimits' => [...$this->blindOffersStoppedByPriceLimits, ...$blindOffersStoppedByPriceLimits],
+        ]);
+    }
+
+    /**
+     * The same selection, with what each shipping rule in scope did.
+     */
+    public function withTrace(RuleTrace $trace): self
+    {
+        return $this->copy(['trace' => $trace]);
+    }
+
+    /**
+     * A copy with these constructor arguments replaced. Every property is a
+     * promoted constructor parameter of the same name.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function copy(array $changes): self
+    {
+        return new self(...[...get_object_vars($this), ...$changes]);
     }
 
     /**

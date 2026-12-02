@@ -13,7 +13,9 @@ readonly class PackageShippingOptions
      * @param  list<array{carrier: string|null, reason: string, fixUrl: string|null, fixLabel: string|null}>  $droppedRates  Why quoted rates were dropped for the Shipment's customs terms, one per carrier and reason (ADR-0008 decision 4)
      * @param  bool  $allRatesDroppedForCustomsTerms  Rates were quoted and the customs terms dropped every one, rather than no source answering
      * @param  list<string>  $unratedSources  Sellers asked that returned no rate, so the page can say so
-     * @param  list<string>  $ruleWarnings  Shipping rules in scope that can't be checked: automation declines on them, a packer can still buy
+     * @param  string|null  $selectedBlindOfferId  The blind purchase automation would buy, pre-selected. The packer must still confirm it (ADR-0003 decision 6)
+     * @param  array{title: string, message: string}|null  $automationDecline  Why automation would buy nothing, shown above the rates; nothing is highlighted then
+     * @param  list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string}>  $ruleTrace  What each shipping rule in scope did, for the page's panel
      */
     public function __construct(
         public array $rateOptions,
@@ -28,7 +30,9 @@ readonly class PackageShippingOptions
         public array $droppedRates = [],
         public bool $allRatesDroppedForCustomsTerms = false,
         public array $unratedSources = [],
-        public array $ruleWarnings = [],
+        public ?string $selectedBlindOfferId = null,
+        public ?array $automationDecline = null,
+        public array $ruleTrace = [],
     ) {}
 
     public static function blocked(string $message): self

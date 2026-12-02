@@ -18,6 +18,7 @@ use App\Exceptions\PackageDraftIncompleteException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
 use App\Filament\Resources\ShipmentResource;
+use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Support\ResolveUnaccountedPurchaseAction;
 use App\Models\Client;
 use App\Models\ClientTaxRegistration;
@@ -114,12 +115,22 @@ class Ship extends Page
     public array $unratedSources = [];
 
     /**
-     * Shipping rules in scope that can't be checked. Automation declines on
-     * them; the packer is told and can still buy.
+     * Why automation would buy nothing for this package, in the words a batch
+     * row or the Pack banner uses. Shown above the rates, with nothing
+     * highlighted, so a declined package gets a deliberate choice
+     * (shipping-rules PRD decision 5).
      *
-     * @var list<string>
+     * @var array{title: string, message: string}|null
      */
-    public array $ruleWarnings = [];
+    public ?array $automationDecline = null;
+
+    /**
+     * What each shipping rule in scope did to this package, for the
+     * collapsible panel beside the rates (shipping-rules PRD decision 10).
+     *
+     * @var list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string}>
+     */
+    public array $ruleTrace = [];
 
     /** Rates were quoted and the customs terms dropped every one. */
     public bool $allRatesDroppedForCustomsTerms = false;
@@ -675,15 +686,27 @@ class Ship extends Page
         $this->droppedRates = $options->droppedRates;
         $this->allRatesDroppedForCustomsTerms = $options->allRatesDroppedForCustomsTerms;
         $this->unratedSources = $options->unratedSources;
-        $this->ruleWarnings = $options->ruleWarnings;
-        $this->selectedBlindOfferId = null;
+        $this->automationDecline = $options->automationDecline;
+        $this->ruleTrace = $options->ruleTrace;
+        // Pre-selected only when automation would buy it. The confirmation
+        // is never: consent is the packer's, per purchase (ADR-0003 decision 6).
+        $this->selectedBlindOfferId = $options->selectedBlindOfferId;
         $this->confirmedBlindPurchase = false;
     }
 
     /**
-     * The two selections are one choice, so each clears the other. A blind
-     * purchase is never pre-selected — `selectedRateIndex` may arrive already
-     * set from a shipping rule, and nothing sets this but a packer.
+     * Where a Manager or Admin reads the rules the panel names. Null for
+     * anyone who may not.
+     */
+    public function shippingRulesUrl(): ?string
+    {
+        return ShippingRuleResource::canViewAny() ? ShippingRuleResource::getUrl('index') : null;
+    }
+
+    /**
+     * The two selections are one choice, so each clears the other. Either may
+     * arrive set from {@see applyRateOptions()}, as automation's choice: a rate,
+     * or a blind purchase that still needs the packer's confirmation.
      */
     public function updatedSelectedRateIndex(): void
     {

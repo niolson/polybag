@@ -299,17 +299,18 @@
                         </div>
                     @endif
 
-                    {{-- A rule that can't be checked stops automation, not the
-                         packer: said here so the choice is made knowing it. --}}
-                    @if(!empty($ruleWarnings))
-                        <div class="rounded-lg bg-warning-50 dark:bg-warning-950 p-3 mb-4 border border-warning-300 dark:border-warning-700" data-testid="rule-warnings">
+                    {{-- Automation would buy nothing, so nothing is highlighted and
+                         this says why, in the words batch ship and Pack use
+                         (shipping-rules PRD decision 5). Only beside something to
+                         choose: with nothing quoted, the empty state says it. --}}
+                    @if($automationDecline && (!empty($rateOptions) || !empty($blindPurchaseOffers)))
+                        <div class="rounded-lg bg-warning-50 dark:bg-warning-950 p-3 mb-4 border border-warning-300 dark:border-warning-700" data-testid="automation-decline">
                             <div class="flex items-start gap-2">
-                                <x-filament::icon icon="heroicon-o-exclamation-triangle" class="w-5 h-5 flex-shrink-0 text-warning-600 dark:text-warning-400" />
+                                <x-filament::icon icon="heroicon-o-hand-raised" class="w-5 h-5 flex-shrink-0 text-warning-600 dark:text-warning-400" />
                                 <div class="text-sm text-warning-800 dark:text-warning-200 space-y-1">
-                                    @foreach($ruleWarnings as $warning)
-                                        <p>{{ $warning }}</p>
-                                    @endforeach
-                                    <p>Automation won't buy a label for this package until the rule is fixed. You can still choose a rate here.</p>
+                                    <p class="font-medium">Automation wouldn't buy a label for this package</p>
+                                    <p class="font-medium">{{ $automationDecline['title'] }}</p>
+                                    <p>{{ $automationDecline['message'] }}</p>
                                 </div>
                             </div>
                         </div>
@@ -523,6 +524,42 @@
                         </div>
                     @endif
                 </x-filament::section>
+
+                {{-- Why the default is what it is: every rule in scope, whether
+                     it matched, and what it did (shipping-rules PRD decision 10).
+                     Read-only. --}}
+                @if(!empty($ruleTrace))
+                    <x-filament::section collapsible collapsed class="mt-6" data-testid="shipping-rules-panel">
+                        <x-slot name="heading">Shipping rules</x-slot>
+                        <x-slot name="description">What each rule for this shipment's method and client did to this package.</x-slot>
+
+                        <ul class="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+                            @foreach($ruleTrace as $entry)
+                                <li class="py-2 flex items-start gap-2" wire:key="rule-trace-{{ $entry['ruleId'] }}">
+                                    <x-filament::badge
+                                        size="sm"
+                                        :color="match ($entry['outcome']) { 'matched' => 'success', 'unreadable' => 'warning', default => 'gray' }"
+                                    >
+                                        {{ match ($entry['outcome']) { 'matched' => 'Matched', 'unreadable' => "Can't check", default => 'No match' } }}
+                                    </x-filament::badge>
+                                    <div class="min-w-0">
+                                        <p class="font-medium text-gray-900 dark:text-white">
+                                            {{ $entry['ruleName'] }}
+                                            <span class="font-normal text-gray-500 dark:text-gray-400">· {{ $entry['action'] }}</span>
+                                        </p>
+                                        <p class="text-gray-600 dark:text-gray-300">{{ ucfirst($entry['summary']) }}.</p>
+                                    </div>
+                                </li>
+                            @endforeach
+                        </ul>
+
+                        @if($rulesUrl = $this->shippingRulesUrl())
+                            <p class="mt-3 text-sm">
+                                <x-filament::link :href="$rulesUrl">Open Shipping Rules</x-filament::link>
+                            </p>
+                        @endif
+                    </x-filament::section>
+                @endif
                 @endif
             </div>
         </div>

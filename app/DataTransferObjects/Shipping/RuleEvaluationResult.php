@@ -12,7 +12,8 @@ use App\Models\ShippingOffer;
  * auto-buy rule is in `$automationExclusions`, kept apart because only
  * automation reads them. The highest-priority matching Prefer rule is the
  * preference. A rule with a condition that can't be checked applies nothing,
- * and is named in `$unreadableRules` so automation declines.
+ * and is named in `$unreadableRules` so automation declines. The trace records
+ * every rule in scope, matched or not (PRD decision 10).
  */
 readonly class RuleEvaluationResult
 {
@@ -26,6 +27,7 @@ readonly class RuleEvaluationResult
         public array $exclusions = [],
         public array $automationExclusions = [],
         public array $unreadableRules = [],
+        public RuleTrace $trace = new RuleTrace,
     ) {}
 
     public function hasPreference(): bool
@@ -36,16 +38,6 @@ readonly class RuleEvaluationResult
     public function hasUnreadableRules(): bool
     {
         return $this->unreadableRules !== [];
-    }
-
-    /**
-     * One sentence per unreadable rule, for a decline reason or the Ship page.
-     *
-     * @return list<string>
-     */
-    public function unreadableRuleMessages(): array
-    {
-        return array_map(fn (UnreadableRule $rule): string => $rule->message(), $this->unreadableRules);
     }
 
     public function shouldFilterRates(): bool
@@ -155,14 +147,5 @@ readonly class RuleEvaluationResult
     public function excludesBlindOfferFromAutomation(BlindPurchaseOffer $offer): bool
     {
         return $this->excludesBlindOffer($offer) || $this->withholdingRuleForBlindOffer($offer) !== null;
-    }
-
-    /**
-     * Whether this quoted rate is among the Prefer rule's targets, for the
-     * Ship page's default highlight.
-     */
-    public function isPreSelected(RateResponse $rate): bool
-    {
-        return $this->preference?->matchesRate($rate) ?? false;
     }
 }

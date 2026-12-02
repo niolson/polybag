@@ -722,6 +722,7 @@ it('refuses an auto-ship rate carrying no offer before any adapter is called', f
             new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days', carrierServiceId: CarrierService::where('service_code', 'GROUND')->value('id')),
         ]));
         $mock->shouldReceive('soleBlindPurchaseOfferForAutomation')->andReturnNull();
+        $mock->shouldReceive('getBlindPurchaseOffers')->andReturn(collect());
     });
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
@@ -1388,7 +1389,10 @@ it('warns the packer about a rule it cannot read, and still offers the rates', f
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package);
 
-    expect($options->ruleWarnings)->toBe(["Rule “Hold oversize” has a condition that can't be checked."])
+    // Automation would decline, so the page says why and highlights nothing.
+    expect($options->automationDecline['title'])->toBe("Shipping Rule Can't Be Checked")
+        ->and($options->automationDecline['message'])->toContain("Rule “Hold oversize” has a condition that can't be checked.")
+        ->and($options->selectedRateIndex)->toBeNull()
         ->and($options->rateOptions)->toHaveCount(1);
 });
 
