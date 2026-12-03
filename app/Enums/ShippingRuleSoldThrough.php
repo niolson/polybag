@@ -8,7 +8,7 @@ use Filament\Support\Contracts\HasLabel;
  * Which postage source a rule's offers must come from (shipping-rules PRD
  * decision 7).
  *
- * Any narrows nothing. A Prefer rule sold through Any ranks priced offers
+ * Any narrows nothing. A Try first rule sold through Any ranks priced offers
  * only, so it never picks a blind purchase; naming Shopify is how a rule
  * opts into one.
  */

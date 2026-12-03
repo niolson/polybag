@@ -3,6 +3,7 @@
 namespace App\Services\ShippingRules;
 
 use App\Contracts\ShippingRuleCondition;
+use App\Models\ShippingRule;
 use App\Services\ShippingRules\Conditions\AddressTypeCondition;
 use App\Services\ShippingRules\Conditions\AmazonProgramCondition;
 use App\Services\ShippingRules\Conditions\ChannelCondition;
@@ -49,6 +50,33 @@ class ShippingRuleConditions
     public function find(string $key): ?ShippingRuleCondition
     {
         return $this->byKey()[$key] ?? null;
+    }
+
+    /**
+     * What a sentence says of a condition that can't be read.
+     */
+    public const UNREADABLE_CLAUSE = 'an unreadable condition applies';
+
+    /**
+     * Each condition as a clause of the rule's sentence, "an unreadable
+     * condition applies" for one that can't be read. Null conditions are a
+     * stored value that can't be read at all ({@see ShippingRule::conditionList()}).
+     *
+     * @param  list<mixed>|null  $conditions
+     * @return list<string>
+     */
+    public function clauses(?array $conditions): array
+    {
+        if ($conditions === null) {
+            return [self::UNREADABLE_CLAUSE];
+        }
+
+        return array_map(function (mixed $condition): string {
+            $type = is_array($condition) && is_string($condition['type'] ?? null) ? $condition['type'] : null;
+            $data = is_array($condition) && is_array($condition['data'] ?? []) ? ($condition['data'] ?? []) : null;
+
+            return ($type !== null && $data !== null ? $this->find($type)?->clause($data) : null) ?? self::UNREADABLE_CLAUSE;
+        }, $conditions);
     }
 
     /**

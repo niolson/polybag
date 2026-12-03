@@ -29,16 +29,16 @@ readonly class RuleTrace
     ) {}
 
     /**
-     * Each matching Don't offer and Don't auto-buy rule's count of the offers
-     * it matched. Don't offer counts every quoted offer it matches. Don't
-     * auto-buy counts only what Don't offer left and is not deactivated, as
-     * the selection withholds it. Both count blind purchases, except a price
-     * limit: it matches every blind purchase, having no price to compare, so
-     * it counts only those automation would have bought
+     * Each matching Never use, Don't buy automatically and Hold for a person
+     * rule's count of the offers it matched. Never use counts every quoted
+     * offer it matches. The others count only what Never use left and is not
+     * deactivated, as the selection withholds it. All count blind purchases,
+     * except a price limit: it matches blind purchases, having no price to
+     * compare, so it counts only those automation would have bought
      * ({@see withholdingBlindOffers()}), never one it merely could have.
      *
-     * @param  Collection<int, RateResponse>  $quoted  Every rate quoted, before Don't offer
-     * @param  Collection<int, BlindPurchaseOffer>  $blindOffers  Every blind purchase advertised, before Don't offer
+     * @param  Collection<int, RateResponse>  $quoted  Every rate quoted, before Never use
+     * @param  Collection<int, BlindPurchaseOffer>  $blindOffers  Every blind purchase advertised, before Never use
      */
     public function countingOffers(RuleEvaluationResult $rules, Collection $quoted, Collection $blindOffers, InactiveCatalog $inactive): self
     {
@@ -55,11 +55,11 @@ readonly class RuleTrace
                 return $entry;
             }
 
-            if ($entry->action === ShippingRuleAction::DontOffer && ($rule = $exclusions->get($entry->ruleId)) !== null) {
+            if ($entry->action === ShippingRuleAction::NeverUse && ($rule = $exclusions->get($entry->ruleId)) !== null) {
                 return $entry->withEffect(RuleTraceEffect::RemovedOffers, $count($rule, $quoted, $blindOffers));
             }
 
-            if ($entry->action === ShippingRuleAction::DontAutoBuy && ($rule = $automationExclusions->get($entry->ruleId)) !== null) {
+            if ($entry->action !== ShippingRuleAction::NeverUse && ($rule = $automationExclusions->get($entry->ruleId)) !== null) {
                 return $entry->withEffect(RuleTraceEffect::WithheldOffers, $count($rule, $offeredRates, $rule->setsPriceLimit() ? collect() : $offeredBlindOffers));
             }
 
@@ -79,17 +79,17 @@ readonly class RuleTrace
             return $this;
         }
 
-        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => isset($countsByRuleId[$entry->ruleId]) && $entry->action === ShippingRuleAction::DontAutoBuy
+        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => isset($countsByRuleId[$entry->ruleId]) && $entry->action === ShippingRuleAction::DontBuyAutomatically
             ? $entry->withEffect(RuleTraceEffect::WithheldOffers, ($entry->offerCount ?? 0) + $countsByRuleId[$entry->ruleId])
             : $entry);
     }
 
     /**
-     * The deciding Prefer rule's effect, once the selection knows it.
+     * The deciding Try first rule's effect, once the selection knows it.
      */
     public function preferring(int $ruleId, RuleTraceEffect $effect, ?PreferFallback $fallback = null): self
     {
-        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => $entry->ruleId === $ruleId && $entry->action === ShippingRuleAction::Prefer
+        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => $entry->ruleId === $ruleId && $entry->action === ShippingRuleAction::TryFirst
             ? $entry->withEffect($effect, fallback: $fallback)
             : $entry);
     }
@@ -99,7 +99,7 @@ readonly class RuleTrace
      * decline reason, leaving out an exclusion that matched no offer. Null
      * when there is none to name.
      *
-     * "Rules: “Over $40” withheld 2 offers over $40.00 from automation;
+     * "Rules: “Over $40” kept 2 offers over $40.00 from automatic purchase;
      * “Hawaii Priority” fell back to rate shopping: none of its targets was offered."
      */
     public function shortForm(): ?string

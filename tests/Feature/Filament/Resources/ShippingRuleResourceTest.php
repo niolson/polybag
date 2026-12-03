@@ -1,9 +1,9 @@
 <?php
 
 use App\Contracts\ShippingRuleCondition;
+use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
-use App\Enums\ShippingRuleTargetKind;
 use App\Filament\Resources\Carriers\Pages\EditCarrier;
 use App\Filament\Resources\CarrierServiceResource\Pages\EditCarrierService;
 use App\Filament\Resources\Clients\Pages\EditClient;
@@ -55,7 +55,7 @@ it('creates a rule for two methods and one client, with its targets and conditio
             'name' => 'No OnTrac for Acme',
             'shippingMethods' => [$economy->id, $standard->id],
             'clients' => [$client->id],
-            'action' => ShippingRuleAction::DontOffer->value,
+            'action' => ShippingRuleAction::NeverUse->value,
             'targetCarriers' => [$onTrac->id],
             'targetServices' => [$fedexGround->id],
             'conditions' => [['type' => 'amazon_program', 'data' => ['program' => 'prime']]],
@@ -65,7 +65,7 @@ it('creates a rule for two methods and one client, with its targets and conditio
 
     $rule = ShippingRule::sole();
 
-    expect($rule->action)->toBe(ShippingRuleAction::DontOffer)
+    expect($rule->action)->toBe(ShippingRuleAction::NeverUse)
         ->and($rule->sold_through)->toBe(ShippingRuleSoldThrough::Any)
         ->and($rule->shippingMethods->pluck('id')->all())->toEqualCanonicalizing([$economy->id, $standard->id])
         ->and($rule->clients->pluck('id')->all())->toBe([$client->id])
@@ -74,18 +74,50 @@ it('creates a rule for two methods and one client, with its targets and conditio
         ->and($rule->conditions)->toBe(['match' => 'all', 'conditions' => [['type' => 'amazon_program', 'data' => ['program' => 'prime']]]]);
 });
 
-it('creates Don\'t auto-buy everything with no targets, for every method, ranked last', function (): void {
-    ShippingRule::factory()->dontOffer()->create(['priority' => 7]);
+it('offers four actions, each described, and no target kind', function (): void {
+    $form = Livewire::test(CreateShippingRule::class);
 
+    $form->assertFormFieldExists('action', function (Select $field): bool {
+        return $field->getOptions() === [
+            'never_use' => 'Never use',
+            'dont_buy_automatically' => "Don't buy automatically",
+            'hold_for_person' => 'Hold for a person',
+            'try_first' => 'Try first',
+        ];
+    })->assertFormFieldDoesNotExist('target_kind');
+
+    foreach (ShippingRuleAction::offered() as $action) {
+        $form->fillForm(['action' => $action->value])
+            ->assertSee($action->getDescription());
+    }
+});
+
+it('shows each action only its fields', function (ShippingRuleAction $action, array $visible, array $hidden): void {
+    // A Shopify row makes Sold through worth showing.
+    ShippingMethodPostageSource::factory()->create(['source_kind' => PostageSourceKind::Shopify]);
+
+    $form = Livewire::test(CreateShippingRule::class)->fillForm(['action' => $action->value]);
+
+    foreach ($visible as $field) {
+        $form->assertFormFieldVisible($field);
+    }
+
+    foreach ($hidden as $field) {
+        $form->assertFormFieldHidden($field);
+    }
+})->with([
+    'Never use' => [ShippingRuleAction::NeverUse, ['targetServices', 'targetCarriers', 'sold_through'], ['price_limit']],
+    'Don\'t buy automatically' => [ShippingRuleAction::DontBuyAutomatically, ['targetServices', 'targetCarriers', 'sold_through', 'price_limit'], []],
+    'Hold for a person' => [ShippingRuleAction::HoldForPerson, [], ['targetServices', 'targetCarriers', 'sold_through', 'price_limit']],
+    'Try first' => [ShippingRuleAction::TryFirst, ['targetServices', 'sold_through'], ['targetCarriers', 'price_limit']],
+]);
+
+it('creates Hold for a person with no targets, for every method', function (): void {
     Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'International review',
-            'action' => ShippingRuleAction::DontAutoBuy->value,
+            'action' => ShippingRuleAction::HoldForPerson->value,
         ])
-        ->assertFormFieldVisible('target_kind')
-        ->fillForm(['target_kind' => ShippingRuleTargetKind::Everything->value])
-        ->assertFormFieldHidden('targetServices')
-        ->assertFormFieldHidden('targetCarriers')
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -93,11 +125,43 @@ it('creates Don\'t auto-buy everything with no targets, for every method, ranked
 
     expect($rule->withholdsEverything())->toBeTrue()
         ->and($rule->shippingMethods)->toBeEmpty()
-        ->and($rule->priority)->toBe(8)
         ->and($rule->conditions)->toBe(['match' => 'all', 'conditions' => []]);
 });
 
-it('refuses a rule that names nothing, and Prefer carriers', function (array $data, string $error): void {
+it('creates a Try first rule at the bottom of the Try first order', function (): void {
+    $service = CarrierService::factory()->create();
+    ShippingRule::factory()->tryFirst($service)->create(['priority' => 7]);
+    // Another action's priority is ignored, however high.
+    ShippingRule::factory()->neverUse()->targetingServices($service)->create(['priority' => 30]);
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Hawaii Priority',
+            'action' => ShippingRuleAction::TryFirst->value,
+            'targetServices' => [$service->id],
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::where('name', 'Hawaii Priority')->sole()->priority)->toBe(8);
+});
+
+it('moves a rule edited into Try first to the bottom of the Try first order', function (): void {
+    $service = CarrierService::factory()->create();
+    ShippingRule::factory()->tryFirst($service)->create(['priority' => 1]);
+    ShippingRule::factory()->tryFirst($service)->create(['priority' => 4]);
+    $rule = ShippingRule::factory()->neverUse()->targetingServices($service)->create(['priority' => 0]);
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
+        ->fillForm(['action' => ShippingRuleAction::TryFirst->value])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->priority)->toBe(5)
+        ->and(ShippingRule::query()->where('action', ShippingRuleAction::TryFirst)->orderByDesc('priority')->value('id'))->toBe($rule->id);
+});
+
+it('refuses a rule that names nothing, and Try first carriers', function (array $data, string $error): void {
     $form = Livewire::test(CreateShippingRule::class)
         ->fillForm(['name' => 'Incoherent', ...$data])
         ->call('create')
@@ -106,26 +170,26 @@ it('refuses a rule that names nothing, and Prefer carriers', function (array $da
     expect(ShippingRule::count())->toBe(0)
         ->and(collect($form->errors()->get('data.action'))->implode(' '))->toContain($error);
 })->with([
-    'Don\'t offer, nothing' => [['action' => ShippingRuleAction::DontOffer->value], 'Name at least one service or carrier'],
-    'Don\'t auto-buy services, nothing' => [['action' => ShippingRuleAction::DontAutoBuy->value, 'target_kind' => ShippingRuleTargetKind::Services->value], 'Name at least one service or carrier'],
-    'Prefer, nothing' => [['action' => ShippingRuleAction::Prefer->value], 'Name at least one service'],
+    'Never use, nothing' => [['action' => ShippingRuleAction::NeverUse->value], 'Name at least one service or carrier'],
+    'Don\'t buy automatically, nothing' => [['action' => ShippingRuleAction::DontBuyAutomatically->value], 'Name at least one service or carrier, a source that sells it, or a price'],
+    'Try first, nothing' => [['action' => ShippingRuleAction::TryFirst->value], 'Name at least one service'],
 ]);
 
-it('offers Prefer services only, not carriers', function (): void {
+it('offers Try first services only, not carriers', function (): void {
     Livewire::test(CreateShippingRule::class)
-        ->fillForm(['action' => ShippingRuleAction::Prefer->value])
+        ->fillForm(['action' => ShippingRuleAction::TryFirst->value])
         ->assertFormFieldVisible('targetServices')
         ->assertFormFieldHidden('targetCarriers')
-        ->fillForm(['action' => ShippingRuleAction::DontOffer->value])
+        ->fillForm(['action' => ShippingRuleAction::NeverUse->value])
         ->assertFormFieldVisible('targetCarriers');
 });
 
-it('drops carriers when a rule becomes a Prefer rule', function (): void {
+it('drops carriers when a rule becomes a Try first rule', function (): void {
     $service = CarrierService::factory()->create();
-    $rule = ShippingRule::factory()->dontOffer()->targetingServices($service)->targetingCarriers(Carrier::factory()->create())->create();
+    $rule = ShippingRule::factory()->neverUse()->targetingServices($service)->targetingCarriers(Carrier::factory()->create())->create();
 
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
-        ->fillForm(['action' => ShippingRuleAction::Prefer->value])
+        ->fillForm(['action' => ShippingRuleAction::TryFirst->value])
         ->call('save')
         ->assertHasNoFormErrors();
 
@@ -137,7 +201,7 @@ it('keeps a rule\'s Sold through on edit when the form hides it, rather than wid
     $direct = ShippingMethod::factory()->create();
     $amazon = ShippingMethod::factory()->create();
     ShippingMethodPostageSource::factory()->amazon()->for($amazon)->create();
-    $rule = ShippingRule::factory()->dontOffer()->targetingCarriers(Carrier::factory()->create())
+    $rule = ShippingRule::factory()->neverUse()->targetingCarriers(Carrier::factory()->create())
         ->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($amazon)->create();
 
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
@@ -147,7 +211,7 @@ it('keeps a rule\'s Sold through on edit when the form hides it, rather than wid
         ->call('save')
         ->assertHasNoFormErrors();
 
-    // Saved as Any, "Don't offer this carrier, sold through Amazon" would
+    // Saved as Any, "Never use this carrier, sold through Amazon" would
     // remove the carrier's direct rates too.
     expect($rule->fresh()->sold_through)->toBe(ShippingRuleSoldThrough::Amazon)
         ->and($rule->fresh()->name)->toBe('Renamed');
@@ -155,7 +219,7 @@ it('keeps a rule\'s Sold through on edit when the form hides it, rather than wid
 
 it('keeps a hidden Sold through on edit even when the rule names nothing else', function (): void {
     $direct = ShippingMethod::factory()->create();
-    $rule = ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($direct)->create();
+    $rule = ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($direct)->create();
 
     // Coherence reads the value that will be saved, so this stays valid.
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
@@ -174,7 +238,7 @@ it('creates a rule sold through Any when the form hides Sold through', function 
         ->fillForm([
             'name' => 'No FedEx Ground',
             'shippingMethods' => [$direct->id],
-            'action' => ShippingRuleAction::DontOffer->value,
+            'action' => ShippingRuleAction::NeverUse->value,
             'targetServices' => [CarrierService::factory()->fedexGround()->create()->id],
         ])
         ->assertFormFieldHidden('sold_through')
@@ -189,7 +253,7 @@ it('loads a rule\'s conditions into the form and saves them back in the stored s
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
         ['type' => 'address_type', 'data' => ['type' => 'commercial']],
     ];
-    $rule = ShippingRule::factory()->dontOffer()->targetingServices(CarrierService::factory()->create())->withConditions($conditions)->create();
+    $rule = ShippingRule::factory()->neverUse()->targetingServices(CarrierService::factory()->create())->withConditions($conditions)->create();
 
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
         ->assertSchemaStateSet(fn (array $state): bool => array_values($state['conditions']) === $conditions)
@@ -205,7 +269,7 @@ it('loads a rule\'s conditions into the form and saves them back in the stored s
  */
 function oldFormatRule(): ShippingRule
 {
-    $rule = ShippingRule::factory()->dontOffer()->targetingServices(CarrierService::factory()->upsGround()->create())->create([
+    $rule = ShippingRule::factory()->neverUse()->targetingServices(CarrierService::factory()->upsGround()->create())->create([
         'name' => 'Old heavy exclusion',
         'priority' => 5,
     ]);
@@ -219,7 +283,8 @@ it('marks a rule whose conditions can\'t be read instead of showing it as always
     $rule = oldFormatRule();
 
     Livewire::test(ListShippingRules::class)
-        ->assertTableColumnStateSet('conditions_summary', "Can't be checked — delete or rebuild", $rule);
+        ->assertTableColumnStateSet('sentence', "When an unreadable condition applies, never use {$rule->describeTargets()}.", $rule)
+        ->assertTableColumnHasDescription('sentence', "Can't be checked — delete or rebuild", $rule);
 });
 
 it('refuses to save a rule whose conditions can\'t be read with no conditions', function (): void {
@@ -260,8 +325,7 @@ it('requires a program on an Amazon program condition', function (): void {
     Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'Prime review',
-            'action' => ShippingRuleAction::DontAutoBuy->value,
-            'target_kind' => ShippingRuleTargetKind::Everything->value,
+            'action' => ShippingRuleAction::HoldForPerson->value,
             'conditions' => [['type' => 'amazon_program', 'data' => ['program' => null]]],
         ])
         ->call('create')
@@ -270,22 +334,44 @@ it('requires a program on an Amazon program condition', function (): void {
     expect(ShippingRule::exists())->toBeFalse();
 });
 
-it('lists every rule in priority order, with its scope, action and targets', function (): void {
+it('lists every rule as a sentence, scope first, by action then name', function (): void {
+    config()->set('features.multi_client_enabled', true);
     $method = ShippingMethod::factory()->create(['name' => 'Economy']);
+    $client = Client::factory()->create(['name' => 'Acme']);
     $onTrac = Carrier::factory()->create(['name' => 'OnTrac']);
-    $scoped = ShippingRule::factory()->dontOffer()->targetingCarriers($onTrac)->forMethods($method)->withConditions([
+    $scoped = ShippingRule::factory()->neverUse()->targetingCarriers($onTrac)->forMethods($method)->forClients($client)->withConditions([
         ['type' => 'amazon_program', 'data' => ['program' => 'premium']],
         ['type' => 'address_type', 'data' => ['type' => 'residential']],
     ])->create(['priority' => 2]);
-    $everywhere = ShippingRule::factory()->dontAutoBuyEverything()->create(['priority' => 1]);
+    $everywhere = ShippingRule::factory()->holdForPerson()->create(['priority' => 1]);
 
     Livewire::test(ListShippingRules::class)
-        ->assertCanSeeTableRecords([$everywhere, $scoped], inOrder: true)
-        ->assertTableColumnStateSet('shippingMethods.name', ['Economy'], $scoped)
-        ->assertTableColumnStateSet('targets', 'OnTrac', $scoped)
-        ->assertTableColumnStateSet('targets', 'Everything', $everywhere)
-        ->assertTableColumnStateSet('conditions_summary', 'Amazon Premium, Residential', $scoped)
-        ->assertTableColumnHidden('clients.name');
+        // Never use before Hold for a person, whatever their priority.
+        ->assertCanSeeTableRecords([$scoped, $everywhere], inOrder: true)
+        ->assertTableColumnStateSet('sentence', 'On Economy, for Acme: when the order is Amazon Premium and the address is residential, never use OnTrac.', $scoped)
+        ->assertTableColumnStateSet('sentence', 'For every shipment, hold for a person.', $everywhere);
+});
+
+it('reorders only Try first rules, on their own tab', function (): void {
+    $service = CarrierService::factory()->create();
+    $first = ShippingRule::factory()->tryFirst($service)->create(['priority' => 1]);
+    $second = ShippingRule::factory()->tryFirst($service)->create(['priority' => 2]);
+    $never = ShippingRule::factory()->neverUse()->targetingServices($service)->create(['priority' => 5]);
+
+    $page = Livewire::test(ListShippingRules::class)
+        // Not on the list of every rule.
+        ->call('reorderTable', [(string) $second->id, (string) $first->id]);
+
+    expect($first->fresh()->priority)->toBe(1);
+
+    $page->set('activeTab', 'try_first')
+        ->assertCanSeeTableRecords([$first, $second], inOrder: true)
+        ->assertCanNotSeeTableRecords([$never])
+        ->call('reorderTable', [(string) $second->id, (string) $never->id, (string) $first->id]);
+
+    expect($second->fresh()->priority)->toBeLessThan($first->fresh()->priority)
+        // Sent along with them, but not a Try first rule: untouched.
+        ->and($never->fresh()->priority)->toBe(5);
 });
 
 it('hides the client selector when multi-client is disabled', function (): void {
@@ -297,34 +383,35 @@ it('hides the client selector when multi-client is disabled', function (): void 
 
 it('lists a method\'s own rules and every all-method rule, and not another method\'s', function (string $page): void {
     $method = ShippingMethod::factory()->create();
-    $own = ShippingRule::factory()->dontOffer()->forMethods($method)->create(['priority' => 2]);
-    $allMethods = ShippingRule::factory()->dontAutoBuyEverything()->create(['priority' => 1]);
-    $elsewhere = ShippingRule::factory()->dontOffer()->forMethods(ShippingMethod::factory()->create())->create();
+    $own = ShippingRule::factory()->neverUse()->forMethods($method)->create(['priority' => 2]);
+    $allMethods = ShippingRule::factory()->holdForPerson()->create(['priority' => 1]);
+    $elsewhere = ShippingRule::factory()->neverUse()->forMethods(ShippingMethod::factory()->create())->create();
 
     Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
-        ->assertCanSeeTableRecords([$allMethods, $own], inOrder: true)
+        // Never use before Hold for a person.
+        ->assertCanSeeTableRecords([$own, $allMethods], inOrder: true)
         ->assertCanNotSeeTableRecords([$elsewhere])
-        // Marked: the Methods column says "All methods" for a rule listing none.
-        ->assertSee('All methods');
+        // The method's own name is left out of each sentence.
+        ->assertTableColumnStateSet('sentence', 'For every shipment, hold for a person.', $allMethods);
 })->with([
     'Edit page' => [EditShippingMethod::class],
     'View page' => [ViewShippingMethod::class],
 ]);
 
-it('warns that a Prefer target the method\'s allowance doesn\'t permit does nothing here', function (): void {
+it('warns that a Try first target the method\'s allowance doesn\'t permit does nothing here', function (): void {
     $listed = CarrierService::factory()->uspsPriority()->create();
     $unlisted = CarrierService::factory()->fedexGround()->create();
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($listed);
-    $permitted = ShippingRule::factory()->prefer($listed)->create();
-    $doesNothing = ShippingRule::factory()->prefer($unlisted)->create();
-    $amazon = ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+    $permitted = ShippingRule::factory()->tryFirst($listed)->create();
+    $doesNothing = ShippingRule::factory()->tryFirst($unlisted)->create();
+    $amazon = ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
 
     Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
         ->assertTableColumnStateSet('warning', null, $permitted)
         ->assertTableColumnStateSet('warning', "{$unlisted->carrier->label()} {$unlisted->name} does nothing here: this method doesn't let automation buy it.", $doesNothing)
         // The method has no Amazon Buy Shipping row.
-        ->assertTableColumnStateSet('warning', 'sold through Amazon Buy Shipping does nothing here: this method doesn\'t let automation buy it.', $amazon);
+        ->assertTableColumnStateSet('warning', 'anything sold through Amazon Buy Shipping does nothing here: this method doesn\'t let automation buy it.', $amazon);
 
     ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
 
@@ -332,7 +419,7 @@ it('warns that a Prefer target the method\'s allowance doesn\'t permit does noth
         ->assertTableColumnStateSet('warning', null, $amazon);
 });
 
-it('warns about a service excluded from rate shopping until an enabled Prefer rule that could buy it targets it', function (): void {
+it('warns about a service excluded from rate shopping until an enabled Try first rule that could buy it targets it', function (): void {
     $priority = CarrierService::factory()->uspsPriority()->create();
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($priority, ['excluded_from_rate_shopping' => true]);
@@ -345,17 +432,17 @@ it('warns about a service excluded from rate shopping until an enabled Prefer ru
 
     // None of these covers it: disabled, for another method, or sold
     // through a source this method doesn't let sell.
-    ShippingRule::factory()->prefer($priority)->disabled()->create();
-    ShippingRule::factory()->prefer($priority)->forMethods(ShippingMethod::factory()->create())->create();
-    ShippingRule::factory()->prefer($priority)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+    ShippingRule::factory()->tryFirst($priority)->disabled()->create();
+    ShippingRule::factory()->tryFirst($priority)->forMethods(ShippingMethod::factory()->create())->create();
+    ShippingRule::factory()->tryFirst($priority)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
     $see(true);
 
     // A rule for every method does.
-    ShippingRule::factory()->prefer($priority)->create();
+    ShippingRule::factory()->tryFirst($priority)->create();
     $see(false);
 });
 
-it('counts a Prefer rule naming only a priced source as buying a service excluded from rate shopping', function (): void {
+it('counts a Try first rule naming only a priced source as buying a service excluded from rate shopping', function (): void {
     $priority = CarrierService::factory()->uspsPriority()->create();
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($priority, ['excluded_from_rate_shopping' => true]);
@@ -367,11 +454,11 @@ it('counts a Prefer rule naming only a priced source as buying a service exclude
 
     // Sold through Shopify with no service is Shopify's own choice, which
     // names no service.
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
     $see(true);
 
     // Sold through Direct with no service prefers any direct rate, Priority's included.
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Direct)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Direct)->create();
     $see(false);
 });
 
@@ -389,7 +476,7 @@ it('does not warn about a service the method lists without excluding it from rat
 it('refuses to delete a service a rule names, naming the rule', function (): void {
     $method = ShippingMethod::factory()->create(['name' => 'Standard']);
     $service = CarrierService::factory()->create();
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create(['name' => 'Ground for heavy']);
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create(['name' => 'Ground for heavy']);
 
     Livewire::test(EditCarrierService::class, ['record' => $service->id])
         ->callAction(DeleteAction::class)
@@ -405,7 +492,7 @@ it('refuses to delete a service a rule names, naming the rule', function (): voi
 
 it('refuses to delete a carrier a rule names, or one of whose services it names', function (bool $byService): void {
     $onTrac = Carrier::factory()->create(['name' => 'OnTrac']);
-    $factory = ShippingRule::factory()->dontOffer();
+    $factory = ShippingRule::factory()->neverUse();
     ($byService
         ? $factory->targetingServices(CarrierService::factory()->create(['carrier_id' => $onTrac->id]))
         : $factory->targetingCarriers($onTrac))->create(['name' => 'Never OnTrac']);
@@ -429,7 +516,7 @@ it('refuses to delete a method or client that is a rule\'s only one, rather than
     config()->set('features.multi_client_enabled', true);
     $method = ShippingMethod::factory()->create();
     $client = Client::factory()->create();
-    ShippingRule::factory()->dontAutoBuyEverything()->forMethods($method)->forClients($client)->create(['name' => 'Hold']);
+    ShippingRule::factory()->holdForPerson()->forMethods($method)->forClients($client)->create(['name' => 'Hold']);
 
     Livewire::test(EditShippingMethod::class, ['record' => $method->id])
         ->callAction(DeleteAction::class)
@@ -446,7 +533,7 @@ it('deletes a method or client a rule also scopes to others, narrowing the rule'
     config()->set('features.multi_client_enabled', true);
     [$economy, $standard] = ShippingMethod::factory()->count(2)->create();
     [$acme, $globex] = Client::factory()->count(2)->create();
-    $rule = ShippingRule::factory()->dontAutoBuyEverything()->forMethods($economy, $standard)->forClients($acme, $globex)->create();
+    $rule = ShippingRule::factory()->holdForPerson()->forMethods($economy, $standard)->forClients($acme, $globex)->create();
 
     Livewire::test(EditShippingMethod::class, ['record' => $economy->id])->callAction(DeleteAction::class);
     Livewire::test(EditClient::class, ['record' => $acme->id])->callAction(DeleteAction::class);
@@ -463,24 +550,13 @@ it('deletes a method or client a rule also scopes to others, narrowing the rule'
 |--------------------------------------------------------------------------
 */
 
-it('creates Don\'t auto-buy rates over a price with a limit and nothing else', function (): void {
-    $amazon = ShippingMethod::factory()->create();
-    ShippingMethodPostageSource::factory()->amazon()->for($amazon)->create();
-
+it('creates Don\'t buy automatically for every rate over a price', function (): void {
     Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'Over $40',
-            'shippingMethods' => [$amazon->id],
-            'action' => ShippingRuleAction::DontAutoBuy->value,
+            'action' => ShippingRuleAction::DontBuyAutomatically->value,
+            'price_limit' => '40',
         ])
-        ->assertFormFieldHidden('price_limit')
-        ->fillForm(['target_kind' => ShippingRuleTargetKind::Price->value])
-        ->assertFormFieldVisible('price_limit')
-        ->assertFormFieldHidden('targetServices')
-        ->assertFormFieldHidden('targetCarriers')
-        // A price limit stops every blind purchase, so it names no source.
-        ->assertFormFieldHidden('sold_through')
-        ->fillForm(['price_limit' => '40'])
         ->call('create')
         ->assertHasNoFormErrors();
 
@@ -489,15 +565,35 @@ it('creates Don\'t auto-buy rates over a price with a limit and nothing else', f
     expect($rule->setsPriceLimit())->toBeTrue()
         ->and($rule->priceLimit())->toBe(40.0)
         ->and($rule->sold_through)->toBe(ShippingRuleSoldThrough::Any)
-        ->and($rule->targetServices)->toBeEmpty();
+        ->and($rule->targetServices)->toBeEmpty()
+        ->and($rule->sentence())->toBe("For every shipment, don't buy any rate over \$40.00 automatically.");
 });
 
-it('refuses a price rule without a positive limit, on the limit', function (?string $limit, string $error): void {
+it('saves "Don\'t buy automatically UPS over $30"', function (): void {
+    $ups = Carrier::factory()->create(['name' => 'UPS']);
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Expensive UPS',
+            'action' => ShippingRuleAction::DontBuyAutomatically->value,
+            'targetCarriers' => [$ups->id],
+            'price_limit' => '30',
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $rule = ShippingRule::sole();
+
+    expect($rule->priceLimit())->toBe(30.0)
+        ->and($rule->targetCarriers->pluck('id')->all())->toBe([$ups->id])
+        ->and($rule->sentence())->toBe("For every shipment, don't buy UPS over \$30.00 automatically.");
+});
+
+it('refuses a price that is not a positive amount, on the price', function (string $limit, string $error): void {
     $form = Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'Over nothing',
-            'action' => ShippingRuleAction::DontAutoBuy->value,
-            'target_kind' => ShippingRuleTargetKind::Price->value,
+            'action' => ShippingRuleAction::DontBuyAutomatically->value,
             'price_limit' => $limit,
         ])
         ->call('create')
@@ -507,7 +603,6 @@ it('refuses a price rule without a positive limit, on the limit', function (?str
     expect(ShippingRule::count())->toBe(0)
         ->and(collect($form->errors()->get('data.price_limit'))->implode(' '))->toContain($error);
 })->with([
-    'none' => [null, 'required'],
     'zero' => ['0', 'Set a price limit above $0'],
     'negative' => ['-5', 'Set a price limit above $0'],
     // decimal(10,2): MySQL would refuse the save, and a third decimal would round.
@@ -519,8 +614,7 @@ it('accepts the largest limit the column holds, and whole dollars', function (st
     Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'Over a lot',
-            'action' => ShippingRuleAction::DontAutoBuy->value,
-            'target_kind' => ShippingRuleTargetKind::Price->value,
+            'action' => ShippingRuleAction::DontBuyAutomatically->value,
             'price_limit' => $limit,
         ])
         ->call('create')
@@ -529,18 +623,27 @@ it('accepts the largest limit the column holds, and whole dollars', function (st
     expect(ShippingRule::sole()->priceLimit())->toBe((float) $limit);
 })->with(['99999999.99', '40']);
 
-it('drops a price rule\'s limit when it is edited into another kind', function (): void {
+it('drops a rule\'s price when it is cleared, or the rule becomes another action', function (): void {
     $service = CarrierService::factory()->create();
-    $rule = ShippingRule::factory()->dontAutoBuyOver(40)->create();
+    $rule = ShippingRule::factory()->dontBuyAutomatically(over: 40)->create();
 
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
         ->assertFormSet(['price_limit' => '40.00'])
-        ->fillForm(['target_kind' => ShippingRuleTargetKind::Services->value, 'targetServices' => [$service->id]])
+        ->fillForm(['price_limit' => '', 'targetServices' => [$service->id]])
         ->call('save')
         ->assertHasNoFormErrors();
 
     expect($rule->fresh()->price_limit)->toBeNull()
         ->and($rule->fresh()->targetServices->pluck('id')->all())->toBe([$service->id]);
+
+    $rule->update(['price_limit' => 25]);
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
+        ->fillForm(['action' => ShippingRuleAction::NeverUse->value])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($rule->fresh()->price_limit)->toBeNull();
 });
 
 /**
@@ -562,11 +665,11 @@ function priceLimitBadgeMethod(bool $shopifyRow, bool $sellsPostage): ShippingMe
 
 it('badges a price-limit rule only where Shopify postage is possible', function (bool $shopifyRow, bool $sellsPostage, bool $badged): void {
     $method = priceLimitBadgeMethod($shopifyRow, $sellsPostage);
-    $limit = ShippingRule::factory()->dontAutoBuyOver(40)->create(['name' => 'Over $40']);
-    $everything = ShippingRule::factory()->dontAutoBuyEverything()->create();
+    $limit = ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    $everything = ShippingRule::factory()->holdForPerson()->create();
 
     $page = Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
-        ->assertTableColumnStateSet('targets', 'Rates over $40.00', $limit)
+        ->assertTableColumnStateSet('sentence', "For every shipment, don't buy any rate over \$40.00 automatically.", $limit)
         ->assertTableColumnStateSet('warning', null, $everything);
 
     $badged
@@ -578,10 +681,18 @@ it('badges a price-limit rule only where Shopify postage is possible', function 
     'a Shopify row and a connection that sells postage' => [true, true, true],
 ]);
 
+it('does not badge a price rule sold through another source', function (): void {
+    $method = priceLimitBadgeMethod(shopifyRow: true, sellsPostage: true);
+    $amazon = ShippingRule::factory()->dontBuyAutomatically(over: 40)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('warning', null, $amazon);
+});
+
 it('does not count an inactive Shopify connection as one that sells postage', function (): void {
     $method = priceLimitBadgeMethod(shopifyRow: true, sellsPostage: true);
     DataSource::query()->update(['active' => false]);
-    $limit = ShippingRule::factory()->dontAutoBuyOver(40)->create();
+    $limit = ShippingRule::factory()->dontBuyAutomatically(over: 40)->create();
 
     Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => ViewShippingMethod::class])
         ->assertTableColumnStateSet('warning', null, $limit);
@@ -594,7 +705,7 @@ it('does not count an inactive Shopify connection as one that sells postage', fu
 */
 
 /**
- * A Don't auto-buy everything rule's form with one Destination condition.
+ * A Hold for a person rule's form with one Destination condition.
  *
  * @param  array<string, mixed>  $destination
  */
@@ -603,8 +714,7 @@ function destinationRuleForm(array $destination): Testable
     return Livewire::test(CreateShippingRule::class)
         ->fillForm([
             'name' => 'Remote review',
-            'action' => ShippingRuleAction::DontAutoBuy->value,
-            'target_kind' => ShippingRuleTargetKind::Everything->value,
+            'action' => ShippingRuleAction::HoldForPerson->value,
             'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'regions' => [], ...$destination]]],
         ]);
 }
@@ -675,8 +785,7 @@ it('saves a preset with no countries, and requires countries without one', funct
 it('saves a postal code condition, and requires its codes', function (): void {
     $form = fn (array $codes): Testable => Livewire::test(CreateShippingRule::class)->fillForm([
         'name' => 'Anchorage review',
-        'action' => ShippingRuleAction::DontAutoBuy->value,
-        'target_kind' => ShippingRuleTargetKind::Everything->value,
+        'action' => ShippingRuleAction::HoldForPerson->value,
         'conditions' => [['type' => 'postal_code', 'data' => ['operator' => 'starts_with', 'codes' => $codes]]],
     ]);
 
@@ -684,11 +793,11 @@ it('saves a postal code condition, and requires its codes', function (): void {
     $form(['995', '996'])->call('create')->assertHasNoFormErrors();
 
     Livewire::test(ListShippingRules::class)
-        ->assertTableColumnStateSet('conditions_summary', 'Postal code starts with 995, 996', ShippingRule::sole());
+        ->assertTableColumnStateSet('sentence', 'When the postal code starts with 995, 996, hold for a person.', ShippingRule::sole());
 });
 
 it('opens and saves a destination stored without its operator or preset', function (): void {
-    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+    $rule = ShippingRule::factory()->holdForPerson()->withConditions([
         ['type' => 'destination', 'data' => ['countries' => ['US'], 'regions' => ['US-HI']]],
     ])->create();
 
@@ -703,18 +812,18 @@ it('opens and saves a destination stored without its operator or preset', functi
     expect($rule->fresh()->conditionList()[0]['data'])->toMatchArray(['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-HI']]);
 });
 
-it('summarizes a destination on the rules list', function (): void {
-    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+it('reads a destination as a clause on the rules list', function (): void {
+    $rule = ShippingRule::factory()->holdForPerson()->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]],
     ])->create();
 
     Livewire::test(ListShippingRules::class)
-        ->assertTableColumnStateSet('conditions_summary', 'In US (AK, HI)', $rule);
+        ->assertTableColumnStateSet('sentence', 'When the destination is in US (AK, HI), hold for a person.', $rule);
 });
 
 it('shows a Manager the destination read-only, shortcuts included', function (): void {
     $this->actingAs(User::factory()->manager()->create());
-    $rule = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([
+    $rule = ShippingRule::factory()->holdForPerson()->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-HI']]],
         ['type' => 'postal_code', 'data' => ['operator' => 'in', 'codes' => ['96813']]],
     ])->create();

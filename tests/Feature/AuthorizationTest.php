@@ -623,7 +623,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets a Manager view rules but not create, edit or delete them', function (): void {
         $this->actingAs(User::factory()->manager()->create());
-        $rule = ShippingRule::factory()->dontOffer()->targetingCarriers(Carrier::factory()->create())->create();
+        $rule = ShippingRule::factory()->neverUse()->targetingCarriers(Carrier::factory()->create())->create();
 
         Livewire::test(ListShippingRules::class)
             ->assertCanSeeTableRecords([$rule])
@@ -645,7 +645,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets an Admin create, edit and delete rules', function (): void {
         $this->actingAs(User::factory()->admin()->create());
-        $rule = ShippingRule::factory()->dontOffer()->targetingCarriers(Carrier::factory()->create())->create();
+        $rule = ShippingRule::factory()->neverUse()->targetingCarriers(Carrier::factory()->create())->create();
 
         Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])->assertSuccessful();
         Livewire::test(CreateShippingRule::class)->assertSuccessful();
@@ -658,10 +658,11 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets only an Admin reorder rules', function (Role $role, bool $reorders): void {
         $this->actingAs(User::factory()->create(['role' => $role]));
-        $first = ShippingRule::factory()->dontOffer()->create(['priority' => 1]);
-        $second = ShippingRule::factory()->dontOffer()->create(['priority' => 2]);
+        $first = ShippingRule::factory()->tryFirst()->create(['priority' => 1]);
+        $second = ShippingRule::factory()->tryFirst()->create(['priority' => 2]);
 
         Livewire::test(ListShippingRules::class)
+            ->set('activeTab', 'try_first')
             ->call('reorderTable', [(string) $second->getKey(), (string) $first->getKey()]);
 
         expect($second->fresh()->priority < $first->fresh()->priority)->toBe($reorders);
@@ -672,7 +673,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets only an Admin switch a rule on or off', function (Role $role, bool $switches): void {
         $this->actingAs(User::factory()->create(['role' => $role]));
-        $rule = ShippingRule::factory()->dontOffer()->create(['enabled' => true]);
+        $rule = ShippingRule::factory()->neverUse()->create(['enabled' => true]);
 
         Livewire::test(ListShippingRules::class)
             ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
@@ -686,7 +687,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     it('shows a Manager the rules that apply to a method, read-only', function (string $page): void {
         $this->actingAs(User::factory()->manager()->create());
         $method = ShippingMethod::factory()->create();
-        $rule = ShippingRule::factory()->dontOffer()->forMethods($method)->create(['enabled' => true, 'priority' => 1]);
+        $rule = ShippingRule::factory()->neverUse()->forMethods($method)->create(['enabled' => true, 'priority' => 1]);
 
         expect(ApplicableShippingRulesRelationManager::canViewForRecord($method, $page))->toBeTrue();
 

@@ -128,7 +128,7 @@ class Ship extends Page
      * What each shipping rule in scope did to this package, for the
      * collapsible panel beside the rates (shipping-rules PRD decision 10).
      *
-     * @var list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string}>
+     * @var list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
      */
     public array $ruleTrace = [];
 

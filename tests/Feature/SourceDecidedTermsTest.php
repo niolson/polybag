@@ -276,7 +276,7 @@ function sdRegisterShopify(): MockInterface
 
 function sdShopifyRule(Package $package): void
 {
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 }
 
 function sdBatchShip(Package $package): LabelBatchItem
@@ -503,9 +503,9 @@ it('buys a direct rate on the same EU package while the Amazon offer is held', f
         ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
 });
 
-it('falls back to rate shopping when a Prefer rule\'s Amazon target is held for the destination', function (): void {
+it('falls back to rate shopping when a Try first rule\'s Amazon target is held for the destination', function (): void {
     $package = sdEuPackage('DE');
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
     // The rule prefers Amazon, and its offer is cheaper too: only the hold
     // keeps it from being bought.
     sdRegisterAmazonQuote([sdAmazonRate(2.00), sdDirectRate(9.00)]);
@@ -602,7 +602,7 @@ it('keeps a held offer held whatever the shipping method allows, and says so bes
 
 it('holds a strict Amazon rule\'s pre-selected rate', function (): void {
     $package = sdAmazonPackage('DE');
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
     $adapter = sdRegisterAmazonQuote();
 
     $result = sdAutoShip($this->user, $package);

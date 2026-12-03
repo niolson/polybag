@@ -23,6 +23,7 @@ use App\DataTransferObjects\Shipping\DroppedRate;
 use App\DataTransferObjects\Shipping\PackageData;
 use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RuleTrace;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\DataTransferObjects\Shipping\UnreadableRule;
@@ -47,6 +48,7 @@ use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingOffer;
+use App\Models\ShippingRule;
 use App\Models\SpecialService;
 use App\Models\User;
 use App\Notifications\LabelNotRecorded;
@@ -235,8 +237,34 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 'title' => (string) $decline->title,
                 'message' => (string) $decline->message,
             ],
-            ruleTrace: ($automation === null ? $ruleResult->trace : $automation->trace)->toArray(),
+            ruleTrace: $this->ruleTraceForPanel($automation === null ? $ruleResult->trace : $automation->trace),
         );
+    }
+
+    /**
+     * The trace for the Ship page's panel, each rule with its sentence
+     * (`shipping-rules/09` decision 3). The page belongs to one method, so
+     * the sentence leaves the scope out.
+     *
+     * @return list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
+     */
+    private function ruleTraceForPanel(RuleTrace $trace): array
+    {
+        $entries = $trace->toArray();
+
+        if ($entries === []) {
+            return [];
+        }
+
+        $rules = ShippingRule::query()
+            ->with(['targetServices.carrier', 'targetCarriers'])
+            ->findMany(array_column($entries, 'ruleId'))
+            ->keyBy('id');
+
+        return array_map(fn (array $entry): array => [
+            ...$entry,
+            'sentence' => $rules->get($entry['ruleId'])?->sentence(withScope: false),
+        ], $entries);
     }
 
     /**
@@ -993,12 +1021,12 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     }
 
     /**
-     * The refusal to redeem an Offer a Don't offer rule now matches, or null.
+     * The refusal to redeem an Offer a Never use rule now matches, or null.
      *
      * The Ship page drops those rates from its list, but an Offer issued
      * before the rule (or before the Shipment changed to match it) is still
      * redeemable from a stale page. Checked again here, as a blind purchase
-     * already is in {@see resolveBlindOffer()}. A Don't auto-buy rule binds
+     * already is in {@see resolveBlindOffer()}. A Don't buy automatically rule binds
      * automation only, so it is not asked. A rule that can't be checked
      * excludes nothing, so a packer can still buy.
      */

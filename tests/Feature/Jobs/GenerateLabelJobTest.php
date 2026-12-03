@@ -57,7 +57,7 @@ function createBatchContext(): array
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
 
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
     $shipmentItem = ShipmentItem::factory()->create(['shipment_id' => $shipment->id]);
@@ -133,9 +133,9 @@ it('updates batch item on successful label generation', function (): void {
         ->and((float) $ctx['batch']->total_cost)->toBe(7.50);
 });
 
-it('records a Don\'t auto-buy rule as the reason on the batch item', function (): void {
+it('records a Hold for a person rule as the reason on the batch item', function (): void {
     $ctx = createBatchContext();
-    ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'International review', 'priority' => 10]);
+    ShippingRule::factory()->holdForPerson()->create(['name' => 'International review', 'priority' => 10]);
 
     $mockAdapter = batchQuotingAdapter();
     $mockAdapter->shouldReceive('createShipment')->never();
@@ -147,7 +147,7 @@ it('records a Don\'t auto-buy rule as the reason on the batch item', function ()
 
     // Not "No shipping rates available": a packer can still buy it.
     expect($ctx['item']->status)->toBe(LabelBatchItemStatus::Failed)
-        ->and($ctx['item']->error_message)->toContain('Not bought automatically: rule “International review”.')
+        ->and($ctx['item']->error_message)->toContain('Held for a person by “International review”.')
         ->and($ctx['item']->error_message)->not->toContain('No shipping rates available');
 });
 

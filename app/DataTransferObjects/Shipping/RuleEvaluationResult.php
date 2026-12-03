@@ -7,19 +7,19 @@ use App\Models\ShippingOffer;
 /**
  * What the rules in scope do to one Package (shipping-rules PRD decision 2).
  *
- * Every matching Don't offer rule is in `$exclusions`: those apply to packers
- * and automation alike, at display and at purchase. Every matching Don't
- * auto-buy rule is in `$automationExclusions`, kept apart because only
- * automation reads them. The highest-priority matching Prefer rule is the
- * preference. A rule with a condition that can't be checked applies nothing,
+ * Every matching Never use rule is in `$exclusions`: those apply to packers
+ * and automation alike, at display and at purchase. Every matching Don't buy
+ * automatically and Hold for a person rule is in `$automationExclusions`,
+ * kept apart because only automation reads them. The highest-priority
+ * matching Try first rule is the preference. A rule with a condition that can't be checked applies nothing,
  * and is named in `$unreadableRules` so automation declines. The trace records
  * every rule in scope, matched or not (PRD decision 10).
  */
 readonly class RuleEvaluationResult
 {
     /**
-     * @param  list<RuleExclusion>  $exclusions  Don't offer
-     * @param  list<RuleExclusion>  $automationExclusions  Don't auto-buy
+     * @param  list<RuleExclusion>  $exclusions  Never use
+     * @param  list<RuleExclusion>  $automationExclusions  Don't buy automatically and Hold for a person
      * @param  list<UnreadableRule>  $unreadableRules
      */
     public function __construct(
@@ -46,7 +46,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * Whether a Don't offer rule matches this rate. Nobody sees or buys it.
+     * Whether a Never use rule matches this rate. Nobody sees or buys it.
      */
     public function excludes(RateResponse $rate): bool
     {
@@ -54,7 +54,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * The Don't offer rule that matches this rate, if any.
+     * The Never use rule that matches this rate, if any.
      */
     public function exclusionFor(RateResponse $rate): ?RuleExclusion
     {
@@ -68,7 +68,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * The Don't offer rule that matches this Offer as it is redeemed, if any.
+     * The Never use rule that matches this Offer as it is redeemed, if any.
      */
     public function exclusionForOffer(ShippingOffer $offer): ?RuleExclusion
     {
@@ -82,7 +82,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * Whether a Don't offer rule matches this Offer, as it is redeemed.
+     * Whether a Never use rule matches this Offer, as it is redeemed.
      */
     public function excludesOffer(ShippingOffer $offer): bool
     {
@@ -90,7 +90,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * Whether a Don't offer rule matches this blind purchase.
+     * Whether a Never use rule matches this blind purchase.
      */
     public function excludesBlindOffer(BlindPurchaseOffer $offer): bool
     {
@@ -104,8 +104,8 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * The Don't auto-buy rule withholding this rate from automation, if any.
-     * A rate a Don't offer rule removes is not withheld: nobody can buy it.
+     * The Don't buy automatically or Hold for a person rule withholding this rate from automation, if any.
+     * A rate a Never use rule removes is not withheld: nobody can buy it.
      */
     public function withholdingRuleFor(RateResponse $rate): ?RuleExclusion
     {
@@ -123,7 +123,7 @@ readonly class RuleEvaluationResult
     }
 
     /**
-     * The Don't auto-buy rule withholding this blind purchase from
+     * The Don't buy automatically or Hold for a person rule withholding this blind purchase from
      * automation, if any.
      */
     public function withholdingRuleForBlindOffer(BlindPurchaseOffer $offer): ?RuleExclusion

@@ -31,6 +31,11 @@ class WeightCondition extends NumericCondition
         return 'Weight';
     }
 
+    protected function clauseSubject(): string
+    {
+        return 'the weight';
+    }
+
     protected function valueLabel(): string
     {
         return 'Weight (lbs)';

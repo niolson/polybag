@@ -15,7 +15,7 @@ readonly class PackageShippingOptions
      * @param  list<string>  $unratedSources  Sellers asked that returned no rate, so the page can say so
      * @param  string|null  $selectedBlindOfferId  The blind purchase automation would buy, pre-selected. The packer must still confirm it (ADR-0003 decision 6)
      * @param  array{title: string, message: string}|null  $automationDecline  Why automation would buy nothing, shown above the rates; nothing is highlighted then
-     * @param  list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string}>  $ruleTrace  What each shipping rule in scope did, for the page's panel
+     * @param  list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>  $ruleTrace  What each shipping rule in scope did, for the page's panel
      */
     public function __construct(
         public array $rateOptions,

@@ -16,7 +16,7 @@ class CarrierServicesRelationManager extends RelationManager
     /**
      * What the flag means (shipping-rules PRD decision 1).
      */
-    private const EXCLUDED_FROM_RATE_SHOPPING_HELP = 'Automation buys this service only when a shipping rule prefers it. Packers can still choose it.';
+    private const EXCLUDED_FROM_RATE_SHOPPING_HELP = 'Automation buys this service only when a Try first shipping rule picks it. Packers can still choose it.';
 
     protected static string $relationship = 'carrierServices';
 

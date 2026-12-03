@@ -5,7 +5,7 @@ use App\DataTransferObjects\Shipping\RuleEvaluationResult;
 use App\DataTransferObjects\Shipping\RuleExclusion;
 use App\Enums\PostageSourceKind;
 
-it('keeps Don\'t auto-buy apart from Don\'t offer for a blind purchase', function (): void {
+it('keeps Don\'t buy automatically apart from Never use for a blind purchase', function (): void {
     $offer = new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'auto', "Shopify's choice");
     $holdEverything = new RuleExclusion(ruleId: 1, ruleName: 'Hold', everything: true);
 
@@ -16,7 +16,7 @@ it('keeps Don\'t auto-buy apart from Don\'t offer for a blind purchase', functio
         ->and($withheld->excludesBlindOfferFromAutomation($offer))->toBeTrue()
         ->and($withheld->withholdingRuleForBlindOffer($offer)?->ruleName)->toBe('Hold')
         ->and($removed->excludesBlindOffer($offer))->toBeTrue()
-        // Nobody can buy what Don't offer removed, so nothing withheld it.
+        // Nobody can buy what Never use removed, so nothing withheld it.
         ->and($removed->withholdingRuleForBlindOffer($offer))->toBeNull();
 });
 

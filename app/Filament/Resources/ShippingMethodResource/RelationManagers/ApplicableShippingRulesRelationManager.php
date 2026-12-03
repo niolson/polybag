@@ -4,6 +4,7 @@ namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
 use App\Models\DataSource;
@@ -20,7 +21,8 @@ use Illuminate\Support\HtmlString;
 
 /**
  * Every rule that applies on this method, read-only: its own and every
- * all-method rule, in priority order (shipping-rules PRD decision 6).
+ * all-method rule, by action, Try first rules in their order
+ * (shipping-rules PRD decision 6, `shipping-rules/09` decision 4).
  *
  * This is the one place derived warnings belong. Rules are changed on the
  * Shipping Rules page, which each row links to.
@@ -48,13 +50,12 @@ class ApplicableShippingRulesRelationManager extends RelationManager
             ->query(fn () => ShippingRule::query()
                 ->forMethod($this->method()->id)
                 ->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers'])
-                ->orderBy('priority')
-                ->orderBy('id'))
+                ->inListOrder())
             ->description(fn (): Htmlable => $this->description())
             ->recordUrl(fn (ShippingRule $record): string => self::urlFor($record))
             ->paginated(false)
             ->columns([
-                ...ShippingRulesTable::columns(withEnabledToggle: false),
+                ...ShippingRulesTable::columns(withEnabledToggle: false, withScope: false),
                 IconColumn::make('enabled')
                     ->boolean(),
                 TextColumn::make('warning')
@@ -76,16 +77,16 @@ class ApplicableShippingRulesRelationManager extends RelationManager
 
     /**
      * How the rules combine, then a warning for each service the method
-     * excludes from rate shopping that no enabled Prefer rule here buys.
+     * excludes from rate shopping that no enabled Try first rule here buys.
      * The warning is about a service, not a rule, so it has no row.
      */
     private function description(): Htmlable
     {
-        $text = e('Change these on the Shipping Rules page. Every matching Don\'t offer and Don\'t auto-buy rule applies; of the matching Prefer rules, only the highest counts.');
+        $text = e('Change these on the Shipping Rules page. Every matching Never use, Don\'t buy automatically and Hold for a person rule applies; of the matching Try first rules, only the first in their order counts.');
 
         foreach (app(MethodSourceAllowance::class)->servicesNoPreferRuleBuys($this->method()) as $service) {
             $text .= '<br><span class="text-warning-600 dark:text-warning-400">'
-                .e("Automation never buys {$service} on this method: it is excluded from rate shopping, and no enabled Prefer rule here picks it.")
+                .e("Automation never buys {$service} on this method: it is excluded from rate shopping, and no enabled Try first rule here picks it.")
                 .'</span>';
         }
 
@@ -93,19 +94,29 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     }
 
     /**
-     * What a rule does here that its own page doesn't show: a Prefer target
+     * What a rule does here that its own page doesn't show: a Try first target
      * this method's allowance doesn't permit does nothing, and a price limit
-     * stops automatic Shopify Shipping where it could be bought.
+     * stops automatic Shopify Shipping where it could be bought: every
+     * Shopify purchase when the rule names nothing else, and Shopify's own
+     * choice always.
      */
     private function warningFor(ShippingRule $rule): ?string
     {
         if ($rule->setsPriceLimit()) {
-            return $this->allowsShopifyPostage()
+            // A rule sold through another source never reaches Shopify.
+            if (! $this->allowsShopifyPostage() || ! in_array($rule->sold_through, [ShippingRuleSoldThrough::Any, ShippingRuleSoldThrough::Shopify], true)) {
+                return null;
+            }
+
+            // Shopify's own choice is within a price rule's targets whatever
+            // they name, and a blind purchase for a service it names counts
+            // as over.
+            return $rule->targetServices->isEmpty() && $rule->targetCarriers->isEmpty()
                 ? 'Stops automatic Shopify Shipping: a Shopify Shipping label has no price until it is bought, so automation never buys one while this rule matches.'
-                : null;
+                : "Stops automatic Shopify Shipping where Shopify chooses the service: that label has no price or service until it is bought, so automation never buys Shopify's own choice while this rule matches.";
         }
 
-        if ($rule->action !== ShippingRuleAction::Prefer) {
+        if ($rule->action !== ShippingRuleAction::TryFirst) {
             return null;
         }
 

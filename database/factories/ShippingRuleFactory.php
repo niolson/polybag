@@ -4,7 +4,6 @@ namespace Database\Factories;
 
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
-use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
@@ -28,8 +27,7 @@ class ShippingRuleFactory extends Factory
             'name' => fake()->words(3, true),
             'priority' => 0,
             'conditions' => null,
-            'action' => ShippingRuleAction::Prefer,
-            'target_kind' => ShippingRuleTargetKind::Services,
+            'action' => ShippingRuleAction::TryFirst,
             'sold_through' => ShippingRuleSoldThrough::Any,
             'enabled' => true,
         ];
@@ -40,46 +38,34 @@ class ShippingRuleFactory extends Factory
         return $this->state(fn (): array => ['enabled' => false]);
     }
 
-    public function prefer(CarrierService ...$services): static
+    /**
+     * Try first: buys the cheapest on-time of these services, else rate shops.
+     */
+    public function tryFirst(CarrierService ...$services): static
     {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::Prefer])->targetingServices(...$services);
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::TryFirst])->targetingServices(...$services);
     }
 
-    public function dontOffer(): static
+    public function neverUse(): static
     {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::DontOffer]);
-    }
-
-    public function dontAutoBuy(): static
-    {
-        return $this->state(fn (): array => [
-            'action' => ShippingRuleAction::DontAutoBuy,
-            'target_kind' => ShippingRuleTargetKind::Services,
-        ]);
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::NeverUse]);
     }
 
     /**
-     * Don't auto-buy *everything*: how "hold for a person" is written.
+     * Don't buy automatically what its targets match, or with a price, only
+     * what is over it: every rate when it names no target.
      */
-    public function dontAutoBuyEverything(): static
+    public function dontBuyAutomatically(?float $over = null): static
     {
         return $this->state(fn (): array => [
-            'action' => ShippingRuleAction::DontAutoBuy,
-            'target_kind' => ShippingRuleTargetKind::Everything,
+            'action' => ShippingRuleAction::DontBuyAutomatically,
+            'price_limit' => $over,
         ]);
     }
 
-    /**
-     * Don't auto-buy *rates over a price*: every rate whose quoted total is
-     * over the limit, in USD, or unknown, and every blind purchase.
-     */
-    public function dontAutoBuyOver(float $priceLimit = 40.0): static
+    public function holdForPerson(): static
     {
-        return $this->state(fn (): array => [
-            'action' => ShippingRuleAction::DontAutoBuy,
-            'target_kind' => ShippingRuleTargetKind::Price,
-            'price_limit' => $priceLimit,
-        ]);
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::HoldForPerson]);
     }
 
     public function soldThrough(ShippingRuleSoldThrough $soldThrough): static

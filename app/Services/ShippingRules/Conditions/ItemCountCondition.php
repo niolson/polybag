@@ -29,6 +29,11 @@ class ItemCountCondition extends NumericCondition
         return 'Items';
     }
 
+    protected function clauseSubject(): string
+    {
+        return 'the item count';
+    }
+
     protected function valueLabel(): string
     {
         return 'Count';

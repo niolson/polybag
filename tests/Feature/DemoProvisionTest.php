@@ -3,7 +3,6 @@
 use App\Console\Commands\DemoProvision;
 use App\Enums\Role;
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -403,7 +402,6 @@ function demoRuleSnapshot(): array
 {
     return ShippingRule::query()->orderBy('priority')->get()->mapWithKeys(fn (ShippingRule $rule): array => [$rule->name => [
         'action' => $rule->action,
-        'target_kind' => $rule->target_kind,
         'price_limit' => $rule->priceLimit(),
         'conditions' => $rule->conditionList(),
         'methods' => $rule->shippingMethods->pluck('name')->all(),
@@ -427,8 +425,7 @@ it('seeds the three example rules, with synthetic values', function (): void {
 
     expect(demoRuleSnapshot())->toBe([
         DemoProvision::RULE_HAWAII_ALASKA => [
-            'action' => ShippingRuleAction::Prefer,
-            'target_kind' => ShippingRuleTargetKind::Services,
+            'action' => ShippingRuleAction::TryFirst,
             'price_limit' => null,
             'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]]],
             'methods' => ['Standard Ground'],
@@ -436,8 +433,7 @@ it('seeds the three example rules, with synthetic values', function (): void {
             'targets' => 1,
         ],
         DemoProvision::RULE_INTERNATIONAL_REVIEW => [
-            'action' => ShippingRuleAction::DontAutoBuy,
-            'target_kind' => ShippingRuleTargetKind::Everything,
+            'action' => ShippingRuleAction::HoldForPerson,
             'price_limit' => null,
             'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'international']]],
             'methods' => [DemoProvision::INTERNATIONAL_METHOD],
@@ -445,8 +441,7 @@ it('seeds the three example rules, with synthetic values', function (): void {
             'targets' => 0,
         ],
         DemoProvision::RULE_PRICE_LIMIT => [
-            'action' => ShippingRuleAction::DontAutoBuy,
-            'target_kind' => ShippingRuleTargetKind::Price,
+            'action' => ShippingRuleAction::DontBuyAutomatically,
             'price_limit' => 40.0,
             'conditions' => [],
             'methods' => [],

@@ -6,7 +6,7 @@ use App\Enums\PostageSourceKind;
 use App\Services\Carriers\ShopifyAdapter;
 
 /**
- * What the highest-priority matching Prefer rule chooses among
+ * What the highest-priority matching Try first rule chooses among
  * (shipping-rules PRD decisions 2 and 7).
  *
  * Sold through Any or Direct or Amazon, it is a scope of quoted offers that

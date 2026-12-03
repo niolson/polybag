@@ -12,8 +12,9 @@ class CreateShippingRule extends CreateRecord
     protected static string $resource = ShippingRuleResource::class;
 
     /**
-     * A new rule goes last: priority orders Prefer rules, and a new one
-     * shouldn't silently outrank the ones already there.
+     * A new rule goes to the bottom of the Try first order: priority orders
+     * only those, and a new one shouldn't silently outrank the ones already
+     * there (`shipping-rules/09` decision 4).
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -22,7 +23,7 @@ class CreateShippingRule extends CreateRecord
     {
         return [
             ...ShippingRuleForm::dehydrate($data),
-            'priority' => ((int) ShippingRule::query()->max('priority')) + 1,
+            'priority' => ShippingRule::nextTryFirstPriority(),
         ];
     }
 }

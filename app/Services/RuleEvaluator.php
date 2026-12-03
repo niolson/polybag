@@ -20,20 +20,21 @@ use App\Models\ShippingRule;
 use App\Services\ShippingRules\ShippingRuleConditions;
 
 /**
- * Which rules apply to a Package, and what they withhold and prefer
- * (shipping-rules PRD decision 2).
+ * Which rules apply to a Package, and what they withhold and try first
+ * (shipping-rules PRD decision 2, `shipping-rules/09`).
  *
  * A rule is in scope when it lists the Shipment's method or no method, and
- * its client or no client. Every matching Don't offer and Don't auto-buy rule
- * applies, whatever its priority. Of the matching Prefer rules, only the
- * highest-priority one counts: Prefer rules never merge. Whether the method's
- * allowance permits what a Prefer rule names is decided where it is bought,
- * not here, so a rule that permits nothing falls back to rate shopping rather
- * than to the next Prefer rule.
+ * its client or no client. Every matching Never use, Don't buy automatically
+ * and Hold for a person rule applies, whatever its priority. Of the matching
+ * Try first rules, only the highest-priority one counts: they never merge.
+ * Whether the method's allowance permits what a Try first rule names is
+ * decided where it is bought, not here, so a rule that permits nothing falls
+ * back to rate shopping rather than to the next Try first rule. Also compare
+ * does nothing yet (`shipping-rules/09` Part 2).
  *
  * It also records the trace (PRD decision 10): each rule in scope, whether it
  * matched, the condition that decided it, and whatever effect is known before
- * rates are: a lower-priority Prefer rule is outranked. The rest is filled in
+ * rates are: a lower-priority Try first rule is outranked. The rest is filled in
  * where rates are known. Recording it reads nothing more than evaluating does.
  */
 class RuleEvaluator
@@ -70,7 +71,7 @@ class RuleEvaluator
                 outcome: $outcome instanceof UnreadableRule ? RuleConditionOutcome::Unreadable : $outcome,
                 conditionType: $conditionType,
                 conditionLabel: $conditionType === null ? null : $this->conditions->find($conditionType)?->label(),
-                priceLimit: $rule->setsPriceLimit() ? ($rule->priceLimit() ?? 0.0) : null,
+                priceLimit: $rule->priceLimit(),
             );
 
             if ($outcome instanceof UnreadableRule) {
@@ -86,18 +87,25 @@ class RuleEvaluator
                 continue;
             }
 
-            if ($rule->action === ShippingRuleAction::Prefer && $preference !== null) {
+            if ($rule->action === ShippingRuleAction::TryFirst && $preference !== null) {
                 $entry = $entry->withEffect(RuleTraceEffect::Outranked);
             }
 
             $trace[] = $entry;
 
             match ($rule->action) {
-                ShippingRuleAction::DontOffer => $exclusions[] = $this->exclusionFor($rule),
-                ShippingRuleAction::DontAutoBuy => $automationExclusions[] = $this->exclusionFor($rule),
-                ShippingRuleAction::Prefer => $preference ??= $this->preferenceFor($rule),
+                ShippingRuleAction::NeverUse => $exclusions[] = $this->exclusionFor($rule),
+                ShippingRuleAction::DontBuyAutomatically,
+                ShippingRuleAction::HoldForPerson => $automationExclusions[] = $this->exclusionFor($rule),
+                ShippingRuleAction::TryFirst => $preference ??= $this->preferenceFor($rule),
+                ShippingRuleAction::AlsoCompare => null,
             };
         }
+
+        // Hold for a person first: a rate it and a Don't buy automatically
+        // rule both match is credited to the first, and the hold is what a
+        // decline should name. Their hidden priority means nothing.
+        usort($automationExclusions, fn (RuleExclusion $a, RuleExclusion $b): int => (int) $b->everything <=> (int) $a->everything);
 
         $trace = new RuleTrace($trace);
 
@@ -127,10 +135,7 @@ class RuleEvaluator
             carrierServiceIds: $rule->targetServices->map(fn (CarrierService $service): int => $service->id)->values()->all(),
             carrierIds: $rule->targetCarriers->map(fn (Carrier $carrier): int => $carrier->id)->values()->all(),
             everything: $rule->withholdsEverything(),
-            // A price rule saved without a limit (coherence refuses one) is
-            // read as $0, withholding every priced rate, rather than as no
-            // limit, which would leave it a rule with no targets.
-            priceLimit: $rule->setsPriceLimit() ? ($rule->priceLimit() ?? 0.0) : null,
+            priceLimit: $rule->priceLimit(),
         );
     }
 

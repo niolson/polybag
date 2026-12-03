@@ -120,23 +120,23 @@ class RateSelector
      * Rate shopping also skips a service the method excludes from rate
      * shopping, whichever source sells it: a direct rate or a mapped Amazon
      * offer. An unmapped Amazon offer names no catalog service, so no flag
-     * reaches it. A Prefer rule choosing among its targets passes
+     * reaches it. A Try first rule choosing among its targets passes
      * {@see AutomationSelectionMode::Preferring}, because the flag reserves
      * the service for exactly that choice (shipping-rules PRD decision 1).
      * A skipped service is still a packer's to buy, so it is kept and named
-     * in the result. It is checked after the allowance: a Prefer rule could
+     * in the result. It is checked after the allowance: a Try first rule could
      * not buy a service the allowance refuses either, so that is the honest
      * reason for one.
      *
      * @param  Collection<int, RateResponse>  $rates
      * @param  ShippingMethod  $method  The shipment's shipping method, whose postage-source rows are the allowance. A shipment with none is never rated (`carrier-catalog-reset/16`)
-     *                                  Rates a Don't auto-buy rule withheld never reach this, but a packer can
+     *                                  Rates a Don't buy automatically rule withheld never reach this, but a packer can
      *                                  still buy them, so they come in as `$withheldByRules` to say so: a
      *                                  decline they caused is not "No shipping rates available"
      *                                  (shipping-rules PRD decision 2).
      * @param  string|null  $sourceTermsDestination  The destination country when source-decided duties terms are held from automation there, else null
-     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation, never a deactivated one
-     * @param  AutomationSelectionMode  $mode  Rate shopping, or a Prefer rule choosing among its targets
+     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't buy automatically rule withheld from automation, never a deactivated one
+     * @param  AutomationSelectionMode  $mode  Rate shopping, or a Try first rule choosing among its targets
      */
     public function selectForAutomation(
         Collection $rates,
@@ -211,7 +211,7 @@ class RateSelector
 
     /**
      * Split off the allowed rates for a service this method excludes from
-     * rate shopping, when rate shopping is choosing. A Prefer rule's choice
+     * rate shopping, when rate shopping is choosing. A Try first rule's choice
      * splits off nothing.
      *
      * @param  Collection<int, RateResponse>  $rates

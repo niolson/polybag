@@ -24,29 +24,29 @@ function traceEntry(string $name, ShippingRuleAction $action, RuleConditionOutco
 
 it('names every rule that matched or could not be checked, in order, and leaves out the rest', function (): void {
     $trace = new RuleTrace([
-        traceEntry('Heavy', ShippingRuleAction::DontAutoBuy, RuleConditionOutcome::NotMatched, 'Package Weight'),
-        traceEntry('No OnTrac', ShippingRuleAction::DontOffer)->withEffect(RuleTraceEffect::RemovedOffers, 1),
-        traceEntry('Hawaii Priority', ShippingRuleAction::Prefer)->withEffect(RuleTraceEffect::FellBack, fallback: PreferFallback::NotOffered),
-        traceEntry('Hold oversize', ShippingRuleAction::DontAutoBuy, RuleConditionOutcome::Unreadable),
+        traceEntry('Heavy', ShippingRuleAction::DontBuyAutomatically, RuleConditionOutcome::NotMatched, 'Package Weight'),
+        traceEntry('No OnTrac', ShippingRuleAction::NeverUse)->withEffect(RuleTraceEffect::RemovedOffers, 1),
+        traceEntry('Hawaii Priority', ShippingRuleAction::TryFirst)->withEffect(RuleTraceEffect::FellBack, fallback: PreferFallback::NotOffered),
+        traceEntry('Hold oversize', ShippingRuleAction::HoldForPerson, RuleConditionOutcome::Unreadable),
     ]);
 
     expect($trace->shortForm())->toBe(
-        'Rules: “No OnTrac” removed 1 offer; “Hawaii Priority” fell back to rate shopping: none of its targets was offered; '
+        'Rules: “No OnTrac” hid 1 offer from packers and automation; “Hawaii Priority” fell back to rate shopping: none of its targets was offered; '
         ."“Hold oversize” has a condition that can't be checked.",
     );
 });
 
 it('leaves out an exclusion that matched no offer, since it stood in nobody\'s way', function (): void {
     $trace = new RuleTrace([
-        traceEntry('Over $40', ShippingRuleAction::DontAutoBuy)->withEffect(RuleTraceEffect::WithheldOffers, 0),
+        traceEntry('Over $40', ShippingRuleAction::DontBuyAutomatically)->withEffect(RuleTraceEffect::WithheldOffers, 0),
     ]);
 
     expect($trace->shortForm())->toBeNull()
         // The panel still shows it.
-        ->and($trace->toArray()[0]['summary'])->toBe('withheld 0 offers from automation');
+        ->and($trace->toArray()[0]['summary'])->toBe('kept 0 offers from automatic purchase');
 });
 
 it('has no short form when no rule applied', function (): void {
     expect((new RuleTrace)->shortForm())->toBeNull()
-        ->and((new RuleTrace([traceEntry('Heavy', ShippingRuleAction::Prefer, RuleConditionOutcome::NotMatched)]))->shortForm())->toBeNull();
+        ->and((new RuleTrace([traceEntry('Heavy', ShippingRuleAction::TryFirst, RuleConditionOutcome::NotMatched)]))->shortForm())->toBeNull();
 });
