@@ -43,8 +43,10 @@ trait OffersToListRuleServices
             return false;
         }
 
-        // Offer only for a rule that would save.
-        $this->form->getState();
+        // Offer only for a rule that would save. Validate without the
+        // hooks: on Edit they would save the rule's relationships before
+        // the admin answers, and a cancel must save nothing.
+        $this->form->getState(shouldCallHooksBefore: false);
 
         if ($this->offersFor(ShippingRuleForm::ruleFromState($this->form->getRawState(), $this->ruleBeingEdited())) === []) {
             return false;
@@ -94,7 +96,7 @@ trait OffersToListRuleServices
     /**
      * Lists the ticked services on their methods, as *Only by rules*. Called
      * once the rule and its relationships are saved, inside the save's
-     * transaction. The offers are worked out again from the saved rule, so
+     * transaction (each page turns Filament's transactions on). The offers are worked out again from the saved rule, so
      * only what is still on offer is listed.
      */
     protected function listChosenServices(ShippingRule $rule): void

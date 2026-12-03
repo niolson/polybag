@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Role;
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
@@ -136,6 +137,40 @@ it('leaves the method unchanged when the offer is cancelled, and saves nothing',
 
     expect(ShippingRule::count())->toBe(0)
         ->and($this->ground->carrierServices()->count())->toBe(0);
+});
+
+it('saves nothing on Edit when the offer is cancelled, the rule\'s methods and targets included', function (): void {
+    $express = ShippingMethod::factory()->create(['name' => 'Express']);
+    $rule = ShippingRule::factory()->neverUse()->targetingServices($this->priority)->forMethods($this->ground)->create();
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->id])
+        ->fillForm(['action' => ShippingRuleAction::TryFirst->value, 'shippingMethods' => [$express->id]])
+        ->call('save')
+        ->assertActionMounted('listRuleServices')
+        ->unmountAction();
+
+    $rule->refresh();
+
+    expect($rule->action)->toBe(ShippingRuleAction::NeverUse)
+        ->and($rule->shippingMethods->pluck('id')->all())->toBe([$this->ground->id])
+        ->and($express->carrierServices()->count())->toBe(0);
+});
+
+it('creates another after the offer, listing the service and staying on the form', function (): void {
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Hawaii by Priority',
+            'shippingMethods' => [$this->ground->id],
+            'action' => ShippingRuleAction::TryFirst->value,
+            'targetServices' => [$this->priority->id],
+        ])
+        ->call('create', true)
+        ->assertActionMounted('listRuleServices')
+        ->callMountedAction()
+        ->assertNoRedirect();
+
+    expect(ShippingRule::count())->toBe(1)
+        ->and($this->ground->serviceIdsExcludedFromRateShopping())->toBe([$this->priority->id]);
 });
 
 it('offers every active method that does not list the service, unticked, for a rule left blank for every method', function (): void {
@@ -326,6 +361,16 @@ it('does not warn while another enabled rule buys it, by name or through a price
         ->assertActionHidden(TestAction::make('remove')->table($this->priority));
 })->with(['named', 'priced source']);
 
+it('never offers Remove to a Manager', function (): void {
+    $this->ground->carrierServices()->attach($this->priority, ['excluded_from_rate_shopping' => true]);
+    $tab = servicesTab($this->ground)->assertActionVisible(TestAction::make('remove')->table($this->priority));
+
+    // A Manager never sees this tab; the action says it too.
+    $this->actingAs(User::factory()->create(['role' => Role::Manager]));
+
+    $tab->assertActionHidden(TestAction::make('remove')->table($this->priority));
+});
+
 it('never offers to remove a Rate shopping service', function (): void {
     $this->ground->carrierServices()->attach($this->priority);
 
@@ -350,9 +395,11 @@ it('lists each method a rule does nothing on, and collapses past three', functio
             'sold_through' => ShippingRuleSoldThrough::Amazon->value,
         ]);
 
+    $form->assertSee('Does nothing on Ground:');
+
     $collapsed
-        ? $form->assertSee("Does nothing on {$methods} methods")
-        : $form->assertDontSee("Does nothing on {$methods} methods")->assertSee('Does nothing on Ground:');
+        ? $form->assertSeeHtml('<details>')->assertSee("Does nothing on {$methods} methods")
+        : $form->assertDontSeeHtml('<details>')->assertDontSee('methods</summary>', false);
 })->with([
     'three methods' => [3, false],
     'four methods' => [4, true],

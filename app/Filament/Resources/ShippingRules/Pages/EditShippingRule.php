@@ -19,6 +19,16 @@ class EditShippingRule extends EditRecord
 
     protected static string $resource = ShippingRuleResource::class;
 
+    /** The rule and the services its save lists are saved together. */
+    protected ?bool $hasDatabaseTransactions = true;
+
+    /**
+     * How the save the offer interrupted was asked to finish.
+     *
+     * @var array{redirect: bool, notify: bool}
+     */
+    public array $saveOptions = ['redirect' => true, 'notify' => true];
+
     /**
      * Saving may first offer to list the rule's services
      * (`shipping-rules/08`). Deleting or disabling a rule asks nothing about
@@ -27,6 +37,8 @@ class EditShippingRule extends EditRecord
     public function save(bool $shouldRedirect = true, bool $shouldSendSavedNotification = true): void
     {
         if ($this->offerBeforeSaving()) {
+            $this->saveOptions = ['redirect' => $shouldRedirect, 'notify' => $shouldSendSavedNotification];
+
             return;
         }
 
@@ -35,7 +47,7 @@ class EditShippingRule extends EditRecord
 
     protected function saveAfterOffer(): void
     {
-        parent::save();
+        parent::save($this->saveOptions['redirect'], $this->saveOptions['notify']);
     }
 
     protected function afterSave(): void

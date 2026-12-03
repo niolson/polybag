@@ -197,3 +197,13 @@ Rejected:
   (`ShippingRuleForm::ruleFromState()`), active methods only, collapsed into `<details>`
   past three methods.
 - `demo:provision` is unchanged in behavior; only a comment's wording changed.
+
+**2026-12-03 — review fixes.**
+- Cancelling the offer on Edit saved the rule's methods and targets: Filament's `getState()`
+  saves relationships when the form has a record. The pre-save check now validates without
+  hooks (tested, and checked by mutation).
+- The panel doesn't use database transactions, so both rule pages now turn them on, and the
+  rule and the services it lists are saved together.
+- Edit keeps the save's redirect and notification options through the offer. The editor
+  warning is worked out once per render. Added tests: Edit cancel, "create another", and that
+  a Manager never sees **Remove**.

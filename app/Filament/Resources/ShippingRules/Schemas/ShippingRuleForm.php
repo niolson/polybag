@@ -124,8 +124,9 @@ class ShippingRuleForm
                         TextEntry::make('does_nothing')
                             ->hiddenLabel()
                             ->state(fn (Get $get, ?ShippingRule $record): ?HtmlString => self::doesNothingWarning(self::ruleFromState(self::stateFrom($get), $record)))
-                            ->visible(fn (Get $get, ?ShippingRule $record): bool => self::actionFrom($get)?->buysServices() === true
-                                && self::doesNothingWarning(self::ruleFromState(self::stateFrom($get), $record)) !== null)
+                            // Worked out once per render, in state(): empty when
+                            // every target does something.
+                            ->visible(fn (Get $get): bool => self::actionFrom($get)?->buysServices() === true)
                             ->columnSpanFull(),
                         TextInput::make('price_limit')
                             ->label('Only rates over')

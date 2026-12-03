@@ -14,6 +14,9 @@ class CreateShippingRule extends CreateRecord
 
     protected static string $resource = ShippingRuleResource::class;
 
+    /** The rule and the services its save lists are saved together. */
+    protected ?bool $hasDatabaseTransactions = true;
+
     /** Whether the save the offer interrupted was "Create & create another". */
     public bool $creatingAnother = false;
 
