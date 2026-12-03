@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ShippingRules\Pages;
 
+use App\Filament\Resources\ShippingRules\Pages\Concerns\OffersToListRuleServices;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Models\ShippingRule;
@@ -9,7 +10,40 @@ use Filament\Resources\Pages\CreateRecord;
 
 class CreateShippingRule extends CreateRecord
 {
+    use OffersToListRuleServices;
+
     protected static string $resource = ShippingRuleResource::class;
+
+    /** Whether the save the offer interrupted was "Create & create another". */
+    public bool $creatingAnother = false;
+
+    /**
+     * Saving may first offer to list the rule's services
+     * (`shipping-rules/08`).
+     */
+    public function create(bool $another = false): void
+    {
+        if ($this->offerBeforeSaving()) {
+            $this->creatingAnother = $another;
+
+            return;
+        }
+
+        parent::create($another);
+    }
+
+    protected function saveAfterOffer(): void
+    {
+        parent::create($this->creatingAnother);
+    }
+
+    protected function afterCreate(): void
+    {
+        /** @var ShippingRule $rule */
+        $rule = $this->record;
+
+        $this->listChosenServices($rule);
+    }
 
     /**
      * A new rule goes to the bottom of the Try first order: priority orders

@@ -295,7 +295,8 @@ client's own account goes through that client's connection. A client's own Amazo
 Shipping account can only be scoped to that client (ADR-0002).
 
 **7. Shipping rules pick within the allowance and never add to it.** *Amended
-2026-12-01 (`shipping-rules/04`); the rules themselves are in
+2026-12-01 (`shipping-rules/04`) and 2026-12-03 (`shipping-rules/08`); the rules
+themselves are in
 [the shipping rules PRD](../issues/shipping-rules/PRD.md), decisions 1, 2 and 7.*
 
 - A rule's targets are services or carriers, and its *Sold through* is a source kind
@@ -303,13 +304,18 @@ Shipping account can only be scoped to that client (ADR-0002).
   a blind purchase is reached only by naming Shopify.
 - **Rules never add a service.** The method's services and postage-source rows still
   answer "what does this method buy?". A listed service can instead be **reserved for
-  rules**: its *Exclude from rate shopping* flag, on the method's service row, has rate
-  shopping skip it while a Try first rule can still buy it and a packer can still choose
-  it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
+  rules**: the method's service row says it is **Bought by** *Only by rules* rather than
+  *Rate shopping* (stored as `excluded_from_rate_shopping`), so rate shopping skips it
+  while a Try first rule can still buy it and a packer can still choose it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
   a mapped Amazon offer, a Shopify sole-choice blind purchase requesting it. An unmapped
   Amazon service and Shopify's own choice name no catalog service, so no flag reaches
-  them. "Ship Hawaii by USPS Priority" is Priority listed and flagged, plus one Try first
-  rule.
+  them. "Ship Hawaii by USPS Priority" is Priority listed as *Only by rules*, plus one Try
+  first rule.
+- **The listing is set up from the rule, not by it.** Saving a rule that buys a service
+  offers to list it as *Only by rules* on the active methods in its scope that don't list
+  it and could then sell it, in the same save; the admin can untick any. Nothing records
+  which rule listed a service: the method page reads the rules when it renders, warns on
+  an *Only by rules* service no enabled rule buys, and offers to remove it.
 - **Two exclusion strengths.** *Never use* removes an offer from packers and automation
   alike. *Don't buy automatically* removes it from automation only, optionally only above
   a price, and a decline it causes names the rule and says a packer can still buy. *Hold

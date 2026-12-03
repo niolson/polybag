@@ -32,7 +32,7 @@ Rules are not for:
   A shipment that needs a different commitment needs a different method.
 - **Packaging, customs terms, address validation.** Each of these already has its own owner.
 - **What a method's services tab and postage-source rows already say.** "Never buy X
-  automatically on this method" is the service's *Exclude from rate shopping* flag, or
+  automatically on this method" is the service listed as bought *Only by rules*, or
   leaving it off the method. It isn't a rule. A rule can still have no conditions when it
   spans methods or clients, or sets a price limit.
 
@@ -66,7 +66,14 @@ seeds examples.
 
 ### 1. Rules never add services; a listed service can be excluded from rate shopping
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md), built
+> 2026-12-03: rules still never add services, but they are set up from the rule. The flag
+> is shown as **Bought by**: *Rate shopping* or *Only by rules* (still stored as
+> `excluded_from_rate_shopping`), and an *Only by rules* service links the rules that buy
+> it. Saving a Try first rule offers to list each service it names on the active methods
+> in its scope that don't list it, as *Only by rules*, in the same save. A service no
+> enabled rule buys any more gets a warning and a **Remove** action on the method's
+> Services tab.*
 
 Each service on a method gets an **Exclude from rate shopping** checkbox. Automation buys
 a flagged service only when a Prefer rule picks it; packers can still choose it. The flag
@@ -163,7 +170,8 @@ A percentage of order value is a later option.
 
 ### 6. One Shipping Rules page; methods and clients are scope
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md), built
+> 2026-12-03: saving a rule offers to list its services; see decision 1.*
 
 - Each rule has **Shipping methods** and **Clients** multi-selects, each meaning "all"
   when left blank (clients only in multi-client mode). The page is Admin-only to edit, like
@@ -175,7 +183,8 @@ A percentage of order value is a later option.
 
 ### 7. Targets
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md), built
+> 2026-12-03: saving a rule offers to list its services; see decision 1.*
 
 - **Never use** and **Don't buy automatically:** **Services** and
   **Carriers** multi-selects. An offer matches when its service is listed or its carrier

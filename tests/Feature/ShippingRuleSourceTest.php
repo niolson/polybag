@@ -18,8 +18,10 @@ use App\Enums\PostageSourceKind;
 use App\Enums\PreferFallback;
 use App\Enums\RuleConditionOutcome;
 use App\Enums\RuleTraceEffect;
+use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
+use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
 use App\Http\Integrations\Ups\Requests\CreateShipment as UpsCreateShipment;
 use App\Http\Integrations\Ups\Requests\Rate as UpsRate;
 use App\Models\BoxSize;
@@ -39,6 +41,7 @@ use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\UnattendedRateSelector;
 use App\Services\RuleEvaluator;
 use Illuminate\Support\Facades\Log;
+use Livewire\Livewire;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 
@@ -608,6 +611,36 @@ it('buys a service excluded from rate shopping when a Try first rule picks it', 
 
     expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
 })->with(['direct' => false, 'mapped Amazon' => true]);
+
+it('buys a service listed from a rule\'s save for the shipments the rule matches, and rate shops past it elsewhere', function (): void {
+    // `shipping-rules/08`: the rule names Express, which the method doesn't
+    // list; saving it offers to list Express as Only by rules.
+    $this->actingAs(User::factory()->admin()->create());
+    $this->method->carrierServices()->detach($this->express->id);
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 3.00), sourceRuleDirectRate($this->express, 2.00)]);
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'name' => 'Hawaii by Express',
+            'shippingMethods' => [$this->method->id],
+            'action' => ShippingRuleAction::TryFirst->value,
+            'targetServices' => [$this->express->id],
+            'conditions' => [['type' => 'destination', 'data' => ['operator' => 'in', 'preset' => 'countries', 'countries' => ['US'], 'regions' => ['US-HI']]]],
+        ])
+        ->call('create')
+        ->assertActionMounted('listRuleServices')
+        ->callMountedAction()
+        ->assertHasNoActionErrors();
+
+    expect($this->method->serviceIdsExcludedFromRateShopping())->toBe([$this->express->id]);
+
+    $this->package->shipment->update(['country' => 'US', 'state_or_province' => 'HI', 'postal_code' => '96813']);
+    $mainland = sourceRulePackage($this->method);
+    $mainland->shipment->update(['country' => 'US', 'state_or_province' => 'CA', 'postal_code' => '90210']);
+
+    expect(autoShipUnderRule($this->package)->cost)->toEqual(2.00)
+        ->and(autoShipUnderRule($mainland)->cost)->toEqual(3.00);
+});
 
 it('rate shops past a late Prefer target excluded from rate shopping', function (): void {
     $this->package->shipment->update(['deliver_by' => now()->addDays(3)]);

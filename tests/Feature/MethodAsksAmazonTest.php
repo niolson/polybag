@@ -148,7 +148,7 @@ describe('the method\'s carrier services', function (): void {
             ->assertTableColumnStateSet('active', false, $inactiveCarrier);
     });
 
-    it('lets an Admin exclude a listed service from rate shopping, on the row or when attaching it', function (): void {
+    it('lets an Admin set a listed service as bought only by rules, on the row or when attaching it', function (): void {
         $method = ShippingMethod::factory()->create();
         $listed = CarrierService::factory()->uspsGroundAdvantage()->create();
         $attached = CarrierService::factory()->uspsPriority()->create();
@@ -158,11 +158,11 @@ describe('the method\'s carrier services', function (): void {
             'ownerRecord' => $method,
             'pageClass' => EditShippingMethod::class,
         ])
-            ->assertTableColumnStateSet('excluded_from_rate_shopping', false, $listed)
-            ->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $listed->getKey(), true)
+            ->assertTableColumnStateSet('excluded_from_rate_shopping', 0, $listed)
+            ->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $listed->getKey(), '1')
             ->callAction(TestAction::make(AttachAction::class)->table(), [
                 'recordId' => $attached->id,
-                'excluded_from_rate_shopping' => true,
+                'excluded_from_rate_shopping' => '1',
             ])
             ->assertHasNoActionErrors();
 

@@ -458,8 +458,8 @@ it('lists Priority Mail on Standard Ground and excludes it from rate shopping, s
     $rule = ShippingRule::where('name', DemoProvision::RULE_HAWAII_ALASKA)->sole();
 
     expect((bool) demoStandardGroundPriority()?->excluded_from_rate_shopping)->toBeTrue()
-        ->and(app(MethodSourceAllowance::class)->unpermittedPreferTargets($rule, $standardGround))->toBeEmpty()
-        ->and(app(MethodSourceAllowance::class)->servicesNoPreferRuleBuys($standardGround))->toBe([]);
+        ->and(app(MethodSourceAllowance::class)->unpermittedTryFirstTargets($rule, $standardGround))->toBeEmpty()
+        ->and(app(MethodSourceAllowance::class)->servicesNoRuleBuys($standardGround))->toBe([]);
 });
 
 it('applies the example rules to the shipments they describe', function (): void {

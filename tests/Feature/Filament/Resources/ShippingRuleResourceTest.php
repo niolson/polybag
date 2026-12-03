@@ -409,9 +409,9 @@ it('warns that a Try first target the method\'s allowance doesn\'t permit does n
 
     Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
         ->assertTableColumnStateSet('warning', null, $permitted)
-        ->assertTableColumnStateSet('warning', "{$unlisted->carrier->label()} {$unlisted->name} does nothing here: this method doesn't let automation buy it.", $doesNothing)
+        ->assertTableColumnStateSet('warning', "{$unlisted->carrier->label()} {$unlisted->name} does nothing here: this method doesn't list it.", $doesNothing)
         // The method has no Amazon Buy Shipping row.
-        ->assertTableColumnStateSet('warning', 'anything sold through Amazon Buy Shipping does nothing here: this method doesn\'t let automation buy it.', $amazon);
+        ->assertTableColumnStateSet('warning', 'anything sold through Amazon Buy Shipping does nothing here: this method doesn\'t let Amazon Buy Shipping sell.', $amazon);
 
     ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
 
