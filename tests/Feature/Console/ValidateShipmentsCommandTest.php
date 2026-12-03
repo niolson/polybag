@@ -191,7 +191,8 @@ it('warns about capped international shipments', function (): void {
     ]);
 
     $this->artisan('shipments:validate')
-        ->expectsOutputToContain('1 shipment(s) reached the limit');
+        ->expectsOutputToContain('1 shipment(s) reached the limit')
+        ->assertSuccessful();
 });
 
 it('stops reading candidates once the limit is filled', function (): void {
@@ -242,5 +243,6 @@ it('does not warn about a capped Shipment that is no longer open', function (): 
     ]);
 
     $this->artisan('shipments:validate')
-        ->doesntExpectOutputToContain('reached the limit');
+        ->doesntExpectOutputToContain('reached the limit')
+        ->assertSuccessful();
 });
