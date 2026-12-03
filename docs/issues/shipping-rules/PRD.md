@@ -66,7 +66,7 @@ seeds examples.
 
 ### 1. Rules never add services; a listed service can be excluded from rate shopping
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
 
 Each service on a method gets an **Exclude from rate shopping** checkbox. Automation buys
 a flagged service only when a Prefer rule picks it; packers can still choose it. The flag
@@ -152,7 +152,7 @@ A percentage of order value is a later option.
 
 ### 6. One Shipping Rules page; methods and clients are scope
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
 
 - Each rule has **Shipping methods** and **Clients** multi-selects, each meaning "all"
   when left blank (clients only in multi-client mode). The page is Admin-only to edit, like
@@ -164,7 +164,7 @@ A percentage of order value is a later option.
 
 ### 7. Targets
 
-> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving or removing a rule offers to list or unlist its services.*
+> *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
 
 - **Don't offer** and **Don't auto-buy (services / carriers):** **Services** and
   **Carriers** multi-selects. An offer matches when its service is listed or its carrier
