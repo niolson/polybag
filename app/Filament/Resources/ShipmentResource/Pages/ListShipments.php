@@ -2,19 +2,26 @@
 
 namespace App\Filament\Resources\ShipmentResource\Pages;
 
+use App\DataTransferObjects\ShipmentContents\ContentsMakeup;
+use App\DataTransferObjects\ShipmentContents\ContentsSummary;
 use App\Enums\Deliverability;
 use App\Enums\ShipmentStatus;
 use App\Filament\Concerns\KeepsStatusTabInStepWithStatusFilter;
 use App\Filament\Resources\ShipmentResource;
+use App\Services\SettingsService;
+use App\Services\ShipmentContentsSummary;
 use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\EmbeddedTable;
 use Filament\Schemas\Components\RenderHook;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
+use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Tables\Table;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Database\Eloquent\Builder;
+use Livewire\Attributes\Session;
 use Livewire\Attributes\Url;
 
 class ListShipments extends ListRecords
@@ -28,6 +35,19 @@ class ListShipments extends ListRecords
 
     #[Url(as: 'deliverability_tab')]
     public ?string $activeDeliverabilityTab = 'all';
+
+    /**
+     * The filters that narrow the list by what its orders hold. The Contents
+     * summary leaves them out, so it describes the list they would narrow.
+     */
+    private const CONTENTS_FILTERS = ['product', 'units', 'line_items', 'contents'];
+
+    /**
+     * Whether the Contents summary panel is open; collapsed, the default, it runs
+     * no query.
+     */
+    #[Session]
+    public bool $contentsSummaryOpen = false;
 
     protected function getHeaderActions(): array
     {
@@ -44,6 +64,8 @@ class ListShipments extends ListRecords
                     ->viewData([
                         'groups' => $this->getTabGroups(),
                     ]),
+                View::make('filament.components.shipment-contents-summary')
+                    ->visible(fn (): bool => $this->offersContentsSummary()),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_BEFORE),
                 EmbeddedTable::make(),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_AFTER),
@@ -70,6 +92,113 @@ class ListShipments extends ListRecords
         }
 
         return $this->activeStatusTab === ShipmentStatus::Open->value;
+    }
+
+    /**
+     * Whether the list offers the Contents summary and its Contents filter: only
+     * while it shows open Shipments, and only with batch shipping on, since the
+     * summary is there to find orders that can be Batch Shipped together.
+     */
+    #[Unexposed]
+    public function offersContentsSummary(): bool
+    {
+        return $this->showsOnlyOpenShipments()
+            && (bool) app(SettingsService::class)->get('batch_shipping_enabled', true);
+    }
+
+    /**
+     * The most common make-ups among the listed open Shipments, following every
+     * filter but the contents filters (`shipments-product-filters/02`). Null while
+     * the panel is collapsed or the list does not offer it.
+     */
+    #[Unexposed]
+    public function contentsSummary(): ?ContentsSummary
+    {
+        if (! $this->contentsSummaryOpen || ! $this->offersContentsSummary()) {
+            return null;
+        }
+
+        $filters = $this->tableFilters;
+
+        try {
+            foreach (self::CONTENTS_FILTERS as $filter) {
+                unset($this->tableFilters[$filter]);
+            }
+
+            $shipments = $this->getFilteredTableQuery();
+        } finally {
+            $this->tableFilters = $filters;
+        }
+
+        return $shipments === null
+            ? null
+            : app(ShipmentContentsSummary::class)->summarize($shipments, $this->namesClientsInContents());
+    }
+
+    /**
+     * Whether a make-up names each product's client: in multi-client mode, while
+     * the Client filter leaves more than one client's orders in the list.
+     */
+    #[Unexposed]
+    public function namesClientsInContents(): bool
+    {
+        return (bool) app(SettingsService::class)->get('multi_client_enabled', false)
+            && blank($this->tableFilters['client']['value'] ?? null);
+    }
+
+    public function toggleContentsSummary(): void
+    {
+        $this->contentsSummaryOpen = ! $this->contentsSummaryOpen;
+    }
+
+    /**
+     * Narrows the list to orders of exactly the clicked make-up. The other contents
+     * filters are cleared, since the summary counted orders without them.
+     */
+    public function filterByContents(string $key): void
+    {
+        if (! $this->offersContentsSummary() || ContentsMakeup::parse($key) === []) {
+            return;
+        }
+
+        $this->tableFilters['product'] = ['products' => [], 'mode' => 'any'];
+        $this->tableFilters['units'] = ['min_units' => null, 'max_units' => null];
+        $this->tableFilters['line_items'] = ['value' => null];
+        $this->tableFilters['contents'] = ['makeup' => $key];
+
+        $this->handleTableFilterUpdates();
+    }
+
+    /**
+     * The Contents filter has no field in the filters form, so removing its chip
+     * clears its state directly: Filament's own removal resets form fields only.
+     */
+    #[Exposed]
+    public function removeTableFilter(string $filterName, ?string $field = null, bool $isRemovingAllFilters = false): void
+    {
+        if ($filterName !== 'contents') {
+            parent::removeTableFilter($filterName, $field, $isRemovingAllFilters);
+
+            return;
+        }
+
+        $this->tableFilters['contents'] = ['makeup' => null];
+
+        if (! $isRemovingAllFilters) {
+            $this->handleTableFilterUpdates();
+        }
+    }
+
+    /**
+     * Resetting the filters form leaves the Contents filter, which has no field in
+     * it, so it is cleared here as well.
+     */
+    #[Exposed]
+    public function resetTableFiltersForm(): void
+    {
+        $this->tableFilters['contents'] = ['makeup' => null];
+
+        parent::resetTableFiltersForm();
     }
 
     public function updatedActiveStatusTab(): void

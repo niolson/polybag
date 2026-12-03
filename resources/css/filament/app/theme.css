@@ -198,6 +198,20 @@
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
     }
 
+    /*
+     * The rule above replaces the ring Filament draws as a box-shadow, so contained
+     * sections have no border. The Shipments list's Contents panel sits directly
+     * above the table, so it gets the table container's ring (ring-1, gray-950/5)
+     * back to match it.
+     */
+    .fi-section.fi-shipment-contents-summary {
+        box-shadow: 0 0 0 1px color-mix(in oklab, var(--gray-950) 5%, transparent), 0 1px 3px rgba(0, 0, 0, 0.04);
+    }
+
+    .dark .fi-section.fi-shipment-contents-summary {
+        box-shadow: 0 0 0 1px color-mix(in oklab, white 10%, transparent);
+    }
+
     .fi-wi-chart {
         box-shadow: none;
     }
