@@ -283,3 +283,12 @@ it('lists rules by action, Try first rules by priority, then by name', function 
     expect(ShippingRule::query()->inListOrder()->pluck('name')->all())
         ->toBe(['A never', 'B never', 'Over $40', 'Hold', 'Z try first', 'A try second']);
 });
+
+it('puts a Try first rule made without a priority at the bottom of the Try first order', function (): void {
+    $service = CarrierService::factory()->create();
+    ShippingRule::factory()->tryFirst($service)->priority(4)->create();
+
+    $rule = ShippingRule::create(['name' => 'Made elsewhere', 'action' => ShippingRuleAction::TryFirst]);
+
+    expect($rule->fresh()->priority)->toBe(5);
+});

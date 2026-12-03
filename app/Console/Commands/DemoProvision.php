@@ -420,7 +420,7 @@ class DemoProvision extends Command
                 ->first();
 
             if (! $method || ! $priority) {
-                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail to prefer';
+                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail to try first';
             }
 
             // Listed so the method's allowance permits it, and excluded from

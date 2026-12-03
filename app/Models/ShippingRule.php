@@ -78,7 +78,9 @@ class ShippingRule extends Model
             // A rule that becomes Try first goes to the bottom of their
             // order, so it never jumps ahead of the rules already there. One
             // that leaves keeps its priority, which nothing reads.
-            if ($rule->exists && $rule->isDirty('action') && $rule->action === ShippingRuleAction::TryFirst) {
+            // A new one with no priority given does too, however it is made.
+            if ($rule->action === ShippingRuleAction::TryFirst
+                && ($rule->exists ? $rule->isDirty('action') : $rule->getAttribute('priority') === null)) {
                 $rule->priority = self::nextTryFirstPriority($rule->getKey());
             }
 

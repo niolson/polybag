@@ -102,6 +102,11 @@ class RuleEvaluator
             };
         }
 
+        // Hold for a person first: a rate it and a Don't buy automatically
+        // rule both match is credited to the first, and the hold is what a
+        // decline should name. Their hidden priority means nothing.
+        usort($automationExclusions, fn (RuleExclusion $a, RuleExclusion $b): int => (int) $b->everything <=> (int) $a->everything);
+
         $trace = new RuleTrace($trace);
 
         // A shipment with no method is allowed nothing, so nothing is

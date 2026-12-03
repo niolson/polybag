@@ -487,6 +487,17 @@ it('lets an exclusion beat a Try first rule: Don\'t buy automatically', function
     expect(autoShipUnderRule($this->package)->cost)->toEqual(12.00);
 });
 
+it('names a Hold for a person rule in the decline even when a Don\'t buy automatically rule matches the same rates first', function (): void {
+    sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00)]);
+    ShippingRule::factory()->dontBuyAutomatically()->targetingServices($this->ground)->create(['name' => 'No Ground auto', 'priority' => 1]);
+    ShippingRule::factory()->holdForPerson()->create(['name' => 'International review', 'priority' => 5]);
+
+    $result = autoShipResultUnderRule($this->package);
+
+    expect($result->title)->toBe('Held for a Person')
+        ->and($result->message)->toStartWith('Held for a person by “International review”.');
+});
+
 it('declines Hold for a person with the rule as the reason, and a packer can still buy', function (): void {
     sourceRuleAdapter([sourceRuleDirectRate($this->ground, 9.00)]);
     ShippingRule::factory()->holdForPerson()->create(['name' => 'International review']);
