@@ -23,6 +23,7 @@ use App\Filament\Resources\ShipmentResource\RelationManagers\ShipmentItemsRelati
 use App\Filament\Support\AddressForm;
 use App\Models\BoxSize;
 use App\Models\Location;
+use App\Models\Product;
 use App\Models\Shipment;
 use App\Services\AddressReferenceService;
 use App\Services\BatchLabelService;
@@ -45,12 +46,14 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\IconPosition;
 use Filament\Tables;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Livewire\Component;
 
 class ShipmentResource extends Resource
 {
@@ -123,6 +126,77 @@ class ShipmentResource extends Resource
     private static function flagsMissingMethod(Shipment $record): bool
     {
         return $record->status === ShipmentStatus::Open && $record->needsShippingMethod();
+    }
+
+    /**
+     * Products for the Product filter, by SKU or name. Inactive Products are kept:
+     * open orders can still hold them. In multi-client mode the selected Client's
+     * catalog only, so two clients' identical SKUs aren't mixed up.
+     *
+     * @return array<int, string>
+     */
+    private static function searchProducts(string $search, HasTable $livewire): array
+    {
+        $multiClient = (bool) app(SettingsService::class)->get('multi_client_enabled', false);
+        $clientId = $multiClient ? ($livewire->getTableFilterState('client')['value'] ?? null) : null;
+        $pattern = '%'.addcslashes($search, '\\%_').'%';
+
+        return Product::query()
+            ->with('client')
+            ->when(filled($clientId), fn (Builder $query): Builder => $query->where('client_id', $clientId))
+            ->where(fn (Builder $query): Builder => $query
+                ->where('sku', 'like', $pattern)
+                ->orWhere('name', 'like', $pattern))
+            ->orderBy('sku')
+            ->limit(50)
+            ->get()
+            ->mapWithKeys(fn (Product $product): array => [$product->id => self::productLabel($product, $multiClient && blank($clientId))])
+            ->all();
+    }
+
+    /**
+     * @param  array<int, int|string>  $productIds
+     * @return array<int, string>
+     */
+    private static function productLabels(array $productIds): array
+    {
+        $multiClient = (bool) app(SettingsService::class)->get('multi_client_enabled', false);
+
+        return Product::query()
+            ->with('client')
+            ->whereKey($productIds)
+            ->get()
+            ->mapWithKeys(fn (Product $product): array => [$product->id => self::productLabel($product, $multiClient)])
+            ->all();
+    }
+
+    private static function productLabel(Product $product, bool $withClient): string
+    {
+        $label = implode(' — ', array_filter([$product->sku, $product->name], filled(...)));
+
+        return $withClient && $product->client !== null ? "{$label} ({$product->client->name})" : $label;
+    }
+
+    /**
+     * The Product, Total Units and SKUs on Order filters are offered only while the list
+     * shows open Shipments; see `ListShipments::showsOnlyOpenShipments()`.
+     */
+    private static function offersContentsFilters(Component $livewire): bool
+    {
+        return $livewire instanceof Pages\ListShipments && $livewire->showsOnlyOpenShipments();
+    }
+
+    /**
+     * The Total Units filter's bounds as whole numbers, a blank bound as null.
+     *
+     * @param  array{min_units?: mixed, max_units?: mixed}  $data
+     * @return array{0: ?int, 1: ?int}
+     */
+    private static function unitBounds(array $data): array
+    {
+        $bound = fn (mixed $value): ?int => is_numeric($value) && (int) $value >= 0 ? (int) $value : null;
+
+        return [$bound($data['min_units'] ?? null), $bound($data['max_units'] ?? null)];
     }
 
     public static function getNavigationBadge(): ?string
@@ -520,6 +594,76 @@ class ShipmentResource extends Resource
                         'today_or_overdue' => $query->scopes('dueToShip'),
                         default => $query,
                     }),
+                Tables\Filters\Filter::make('product')
+                    ->schema([
+                        Forms\Components\Select::make('products')
+                            ->label('Product')
+                            ->multiple()
+                            ->searchable()
+                            ->getSearchResultsUsing(fn (string $search, HasTable $livewire): array => self::searchProducts($search, $livewire))
+                            ->getOptionLabelsUsing(fn (array $values): array => self::productLabels($values)),
+                        Forms\Components\Select::make('mode')
+                            ->label('Match')
+                            ->options([
+                                'any' => 'Contains any',
+                                'only' => 'Only these',
+                            ])
+                            ->default('any')
+                            ->selectablePlaceholder(false),
+                    ])
+                    ->columns(2)
+                    ->columnSpan(2)
+                    ->visible(fn (Component $livewire): bool => self::offersContentsFilters($livewire))
+                    ->query(fn (Builder $query, array $data): Builder => filled($data['products'] ?? null)
+                        ? $query->scopes(['withProducts' => [$data['products'], ($data['mode'] ?? 'any') === 'only']])
+                        : $query)
+                    ->indicateUsing(fn (array $data): ?string => filled($data['products'] ?? null)
+                        ? (($data['mode'] ?? 'any') === 'only' ? 'Only: ' : 'Contains: ')
+                            .Product::query()->whereKey($data['products'])->orderBy('sku')->pluck('sku')->implode(', ')
+                        : null),
+                Tables\Filters\Filter::make('units')
+                    ->schema([
+                        Forms\Components\TextInput::make('min_units')
+                            ->label('Total Units (Min)')
+                            ->integer()
+                            ->minValue(1),
+                        Forms\Components\TextInput::make('max_units')
+                            ->label('Total Units (Max)')
+                            ->integer()
+                            ->minValue(1),
+                    ])
+                    ->columns(2)
+                    ->visible(fn (Component $livewire): bool => self::offersContentsFilters($livewire))
+                    ->query(function (Builder $query, array $data): Builder {
+                        [$min, $max] = self::unitBounds($data);
+
+                        return $min === null && $max === null
+                            ? $query
+                            : $query->scopes(['withUnitCount' => [$min, $max]]);
+                    })
+                    ->indicateUsing(function (array $data): ?string {
+                        [$min, $max] = self::unitBounds($data);
+
+                        return match (true) {
+                            $min === null && $max === null => null,
+                            $min === $max => "Total Units: {$min}",
+                            $max === null => "Total Units: {$min} or more",
+                            $min === null => "Total Units: up to {$max}",
+                            default => "Total Units: {$min}–{$max}",
+                        };
+                    }),
+                Tables\Filters\SelectFilter::make('line_items')
+                    ->label('SKUs on Order')
+                    ->visible(fn (Component $livewire): bool => self::offersContentsFilters($livewire))
+                    ->options([
+                        'single' => 'Single SKU',
+                        'multiple' => 'Multiple SKUs',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'single' => $query->scopes(['withSingleProduct' => [true]]),
+                        'multiple' => $query->scopes(['withSingleProduct' => [false]]),
+                        default => $query,
+                    }),
                 Tables\Filters\Filter::make('needs_shipping_method')
                     ->label('Needs Shipping Method')
                     ->toggle()
@@ -557,6 +701,9 @@ class ShipmentResource extends Resource
                 app(SettingsService::class)->get('multi_client_enabled', false) ? $filters['client'] : null,
                 $filters['channel'],
                 $filters['shipping_method'],
+                $filters['product'] ?? null,
+                $filters['units'] ?? null,
+                $filters['line_items'] ?? null,
                 app(SettingsService::class)->packSlipsEnabled() ? $filters['pack_slip'] : null,
                 $filters['needs_shipping_method'],
                 $filters['created_at'],

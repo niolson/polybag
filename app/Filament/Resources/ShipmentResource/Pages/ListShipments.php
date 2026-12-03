@@ -57,10 +57,44 @@ class ListShipments extends ListRecords
             ->modifyQueryUsing(fn (Builder $query): Builder => $this->modifyQueryWithDeliverabilityTab($query));
     }
 
+    /**
+     * Whether the list shows only open Shipments, by the Open tab or the Status
+     * filter. The contents filters are offered only then: elsewhere nothing narrows
+     * the list before they check each Shipment's items, so they would scan the whole
+     * order history (`shipments-product-filters/01`).
+     */
+    public function showsOnlyOpenShipments(): bool
+    {
+        if ($this->hasStatusFilter()) {
+            return $this->tableFilters['status']['value'] === ShipmentStatus::Open->value;
+        }
+
+        return $this->activeStatusTab === ShipmentStatus::Open->value;
+    }
+
     public function updatedActiveStatusTab(): void
     {
         $this->clearStatusFilterForStatusTab();
         $this->resetPage();
+        $this->rebuildTableFiltersForm();
+    }
+
+    public function updatedTableFilters(): void
+    {
+        parent::updatedTableFilters();
+
+        $this->rebuildTableFiltersForm();
+    }
+
+    /**
+     * The filters form is built and cached when a request starts, before an update
+     * changes the tab or the Status filter, so it would render the filters that
+     * applied before the change until the next request. Which filters it offers
+     * depends on `showsOnlyOpenShipments()`, so it is rebuilt after either changes.
+     */
+    private function rebuildTableFiltersForm(): void
+    {
+        $this->cacheSchema('tableFiltersForm', $this->getTableFiltersForm(...));
     }
 
     public function updatedActiveDeliverabilityTab(): void
