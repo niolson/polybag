@@ -488,6 +488,62 @@ class Shipment extends Model
     }
 
     /**
+     * Shipments holding any of the given products or, with `$only`, made up of
+     * nothing else. A Shipment with no items matches neither.
+     *
+     * @param  Builder<Shipment>  $query
+     * @param  array<int, int|string>  $productIds
+     * @return Builder<Shipment>
+     */
+    public function scopeWithProducts(Builder $query, array $productIds, bool $only = false): Builder
+    {
+        if (! $only) {
+            return $query->whereHas('shipmentItems', fn (Builder $items): Builder => $items->whereIn('product_id', $productIds));
+        }
+
+        return $query
+            ->whereHas('shipmentItems')
+            ->whereDoesntHave('shipmentItems', fn (Builder $items): Builder => $items->whereNotIn('product_id', $productIds));
+    }
+
+    /**
+     * Shipments whose items add up to between `$min` and `$max` units, either
+     * bound optional. A Shipment with no items matches no range.
+     *
+     * Correlated on purpose: its cost follows the Shipments the rest of the query
+     * leaves, each answered from `shipment_items_contents_index`. A grouped
+     * `id IN (... GROUP BY shipment_id)` reads every item ever imported, about 13 s
+     * against 3 million orders where this takes 30 ms (`shipments-product-filters/01`).
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeWithUnitCount(Builder $query, ?int $min = null, ?int $max = null): Builder
+    {
+        $units = '(select sum(quantity) from shipment_items where shipment_items.shipment_id = '.$query->qualifyColumn('id').')';
+
+        return $query
+            ->whereHas('shipmentItems')
+            ->when($min !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} >= ?", [$min]))
+            ->when($max !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} <= ?", [$max]));
+    }
+
+    /**
+     * Shipments holding exactly one distinct product, or with `$single` false,
+     * two or more. A Shipment with no items matches neither. Correlated for the
+     * same reason as `scopeWithUnitCount()`.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeWithSingleProduct(Builder $query, bool $single = true): Builder
+    {
+        $products = '(select count(distinct product_id) from shipment_items where shipment_items.shipment_id = '.$query->qualifyColumn('id').')';
+
+        return $query->whereRaw($single ? "{$products} = 1" : "{$products} >= 2");
+    }
+
+    /**
      * Whether Amazon fulfills this order itself (FBA) rather than the seller.
      *
      * An FBA order is picked, packed and shipped from an Amazon warehouse, so
