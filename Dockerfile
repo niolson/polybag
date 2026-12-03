@@ -146,5 +146,12 @@ ENTRYPOINT ["entrypoint.sh"]
 # Stage 4: Nginx with built assets
 FROM nginx:alpine@sha256:df221db836e1754089190208cee7eeda94f233197056426eda74a43ab1abeac2 AS nginx
 
+# Same daily cache-bust as the app stage. Without it this stage is the pinned
+# digest plus two COPYs, so Alpine security fixes published after the pin
+# never land until the digest moves. ARGs are scoped to their stage, so it is
+# declared again here.
+ARG APT_CACHE_BUST=1
+RUN apk upgrade --no-cache
+
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=app /var/www/html/public /var/www/html/public

@@ -64,6 +64,8 @@ services:
       context: .
       dockerfile: Dockerfile
       target: nginx
+      args:
+        APT_CACHE_BUST: ${APT_CACHE_BUST:-1}
     restart: unless-stopped
     volumes:
       - ${QZ_CERTIFICATE_PATH:-./public/qz-certificate.pem}:/var/www/html/public/qz-certificate.pem:ro
