@@ -76,17 +76,18 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     }
 
     /**
-     * How the rules combine, then a warning for each service the method
-     * excludes from rate shopping that no enabled Try first rule here buys.
-     * The warning is about a service, not a rule, so it has no row.
+     * How the rules combine, then a warning for each service the method buys
+     * only by rules that no enabled Try first rule here buys. The warning is
+     * about a service, not a rule, so it has no row; the Services tab offers
+     * to remove it.
      */
     private function description(): Htmlable
     {
         $text = e('Change these on the Shipping Rules page. Every matching Never use, Don\'t buy automatically and Hold for a person rule applies; of the matching Try first rules, only the first in their order counts.');
 
-        foreach (app(MethodSourceAllowance::class)->servicesNoPreferRuleBuys($this->method()) as $service) {
+        foreach (app(MethodSourceAllowance::class)->servicesNoRuleBuys($this->method()) as $service) {
             $text .= '<br><span class="text-warning-600 dark:text-warning-400">'
-                .e("Automation never buys {$service} on this method: it is excluded from rate shopping, and no enabled Try first rule here picks it.")
+                .e("Automation never buys {$service} on this method: it is bought only by rules, and no enabled Try first rule here picks it. Remove it on the Services tab if nothing should.")
                 .'</span>';
         }
 
@@ -120,11 +121,13 @@ class ApplicableShippingRulesRelationManager extends RelationManager
             return null;
         }
 
-        $unpermitted = app(MethodSourceAllowance::class)->unpermittedPreferTargets($rule, $this->method());
+        $unpermitted = app(MethodSourceAllowance::class)->unpermittedTryFirstTargets($rule, $this->method());
 
         return $unpermitted === []
             ? null
-            : implode(', ', $unpermitted).' does nothing here: this method doesn\'t let automation buy it.';
+            : collect($unpermitted)
+                ->map(fn (array $target): string => "{$target['target']} does nothing here: {$target['reason']}.")
+                ->implode(' ');
     }
 
     /**

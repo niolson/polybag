@@ -705,7 +705,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
         'Edit page' => [EditShippingMethod::class],
     ]);
 
-    it('lets only an Admin exclude a service from rate shopping', function (Role $role, bool $changes): void {
+    it('lets only an Admin set a service as bought only by rules', function (Role $role, bool $changes): void {
         $this->actingAs(User::factory()->admin()->create());
         $method = ShippingMethod::factory()->create();
         $service = CarrierService::factory()->create();
@@ -724,7 +724,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
         expect($relationManager->getTable()->getColumn('excluded_from_rate_shopping')?->isDisabled())->toBe(! $changes);
 
-        $tab->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $service->getKey(), true);
+        $tab->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $service->getKey(), '1');
 
         expect($method->serviceIdsExcludedFromRateShopping() === [$service->id])->toBe($changes);
     })->with([

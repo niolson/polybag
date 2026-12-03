@@ -69,6 +69,26 @@ enum ShippingRuleAction: string implements HasDescription, HasLabel
     }
 
     /**
+     * Whether it buys the services it names, so a method must list them for
+     * it to do anything (`shipping-rules/08`). Also compare joins Try first
+     * here in `shipping-rules/09` Part 2.
+     */
+    public function buysServices(): bool
+    {
+        return in_array($this, self::buying(), true);
+    }
+
+    /**
+     * The actions that buy the services they name.
+     *
+     * @return list<self>
+     */
+    public static function buying(): array
+    {
+        return [self::TryFirst];
+    }
+
+    /**
      * Whether it names services or a source. Hold for a person names nothing.
      */
     public function namesTargets(): bool

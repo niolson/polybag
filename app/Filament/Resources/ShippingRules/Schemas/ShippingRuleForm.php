@@ -8,8 +8,10 @@ use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Models\Carrier;
 use App\Models\CarrierService;
+use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingRule;
+use App\Services\PostageSources\MethodSourceAllowance;
 use App\Services\SettingsService;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Forms\Components\Builder;
@@ -17,10 +19,13 @@ use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\HtmlString;
 
 /**
  * One rule: where it applies, when, and what it does there (shipping-rules
@@ -116,6 +121,13 @@ class ShippingRuleForm
                             ->live()
                             ->helperText(fn (Get $get, ?ShippingRule $record): string => self::soldThroughHelp($get, $record))
                             ->visible(fn (Get $get): bool => self::soldThroughShown($get)),
+                        TextEntry::make('does_nothing')
+                            ->hiddenLabel()
+                            ->state(fn (Get $get, ?ShippingRule $record): ?HtmlString => self::doesNothingWarning(self::ruleFromState(self::stateFrom($get), $record)))
+                            // Worked out once per render, in state(): empty when
+                            // every target does something.
+                            ->visible(fn (Get $get): bool => self::actionFrom($get)?->buysServices() === true)
+                            ->columnSpanFull(),
                         TextInput::make('price_limit')
                             ->label('Only rates over')
                             ->prefix('$')
@@ -201,6 +213,83 @@ class ShippingRuleForm
     public static function hydrate(array $data, ShippingRule $record): array
     {
         return [...$data, 'conditions' => $record->conditionList() ?? []];
+    }
+
+    /**
+     * The rule as this form state describes it, unsaved, with its methods and
+     * targets set as relations, for what {@see MethodSourceAllowance} asks
+     * before a save. Null until an action is chosen.
+     *
+     * Sold through is what {@see dehydrate()} would save.
+     *
+     * @param  array<string, mixed>  $state  The form's raw state
+     */
+    public static function ruleFromState(array $state, ?ShippingRule $record = null): ?ShippingRule
+    {
+        $action = self::asAction($state['action'] ?? null);
+
+        if ($action === null) {
+            return null;
+        }
+
+        $methodIds = self::ids($state['shippingMethods'] ?? []);
+        $serviceIds = $action->namesTargets() ? self::ids($state['targetServices'] ?? []) : [];
+
+        $rule = new ShippingRule([
+            'action' => $action,
+            'sold_through' => self::soldThroughFromState($action, $methodIds, $state['sold_through'] ?? null, $record),
+        ]);
+        $rule->setRelation('shippingMethods', ShippingMethod::query()->whereKey($methodIds)->orderBy('name')->get());
+        $rule->setRelation('targetServices', CarrierService::query()->whereKey($serviceIds)->with('carrier')->orderBy('name')->get());
+        $rule->setRelation('targetCarriers', new Collection);
+
+        return $rule;
+    }
+
+    /**
+     * The editor's live warning (`shipping-rules/08` decision 6): per active
+     * method in the rule's scope, what a rule that buys names that does
+     * nothing there, and why. Past three methods it collapses to a count.
+     */
+    public static function doesNothingWarning(?ShippingRule $rule): ?HtmlString
+    {
+        if ($rule === null || ! $rule->action->buysServices()) {
+            return null;
+        }
+
+        $allowance = app(MethodSourceAllowance::class);
+        $named = $rule->shippingMethods->modelKeys();
+
+        $lines = ShippingMethod::query()
+            ->where('active', true)
+            ->when($named !== [], fn (EloquentBuilder $query) => $query->whereKey($named))
+            ->with('postageSources')
+            ->orderBy('name')
+            ->get()
+            ->map(function (ShippingMethod $method) use ($allowance, $rule): ?string {
+                $targets = $allowance->unpermittedTryFirstTargets($rule, $method);
+
+                if ($targets === []) {
+                    return null;
+                }
+
+                return "Does nothing on {$method->name}: ".collect($targets)
+                    ->map(fn (array $target): string => "{$target['target']}, because {$target['reason']}".($target['listable'] ? '; saving offers to add it' : ''))
+                    ->implode('. ').'.';
+            })
+            ->filter()
+            ->values();
+
+        if ($lines->isEmpty()) {
+            return null;
+        }
+
+        $items = $lines->map(fn (string $line): string => '<li>'.e($line).'</li>')->implode('');
+        $html = $lines->count() > 3
+            ? '<details><summary class="cursor-pointer">'.e("Does nothing on {$lines->count()} methods").'</summary><ul class="mt-1 list-disc ps-5">'.$items.'</ul></details>'
+            : '<ul class="list-disc ps-5">'.$items.'</ul>';
+
+        return new HtmlString('<div class="text-sm text-warning-600 dark:text-warning-400">'.$html.'</div>');
     }
 
     /**
@@ -303,11 +392,17 @@ class ShippingRuleForm
      */
     private static function soldThroughShown(Get $get): bool
     {
-        if (! self::targetsShown($get)) {
+        return self::soldThroughShownFor(self::actionFrom($get), self::ids($get('shippingMethods')));
+    }
+
+    /**
+     * @param  list<int>  $methodIds
+     */
+    private static function soldThroughShownFor(?ShippingRuleAction $action, array $methodIds): bool
+    {
+        if (! ($action?->namesTargets() ?? false)) {
             return false;
         }
-
-        $methodIds = array_filter((array) $get('shippingMethods'));
 
         return ShippingMethodPostageSource::query()
             ->whereIn('source_kind', [PostageSourceKind::Shopify, PostageSourceKind::Amazon])
@@ -331,12 +426,43 @@ class ShippingRuleForm
      */
     private static function soldThroughFrom(Get $get, ?ShippingRule $record): ShippingRuleSoldThrough
     {
-        if (! self::soldThroughShown($get)) {
+        return self::soldThroughFromState(self::actionFrom($get), self::ids($get('shippingMethods')), $get('sold_through'), $record);
+    }
+
+    /**
+     * @param  list<int>  $methodIds
+     */
+    private static function soldThroughFromState(?ShippingRuleAction $action, array $methodIds, mixed $soldThrough, ?ShippingRule $record): ShippingRuleSoldThrough
+    {
+        if (! self::soldThroughShownFor($action, $methodIds)) {
             return $record->sold_through ?? ShippingRuleSoldThrough::Any;
         }
 
-        $soldThrough = $get('sold_through');
-
         return $soldThrough instanceof ShippingRuleSoldThrough ? $soldThrough : (ShippingRuleSoldThrough::tryFrom((string) $soldThrough) ?? ShippingRuleSoldThrough::Any);
+    }
+
+    /**
+     * The fields {@see ruleFromState()} reads, from a live form.
+     *
+     * @return array<string, mixed>
+     */
+    private static function stateFrom(Get $get): array
+    {
+        return [
+            'action' => $get('action'),
+            'shippingMethods' => $get('shippingMethods'),
+            'targetServices' => $get('targetServices'),
+            'sold_through' => $get('sold_through'),
+        ];
+    }
+
+    /**
+     * A multi-select's state as IDs.
+     *
+     * @return list<int>
+     */
+    private static function ids(mixed $state): array
+    {
+        return array_values(array_map(intval(...), array_filter((array) $state, fn (mixed $id): bool => filled($id))));
     }
 }

@@ -81,7 +81,7 @@ class DemoProvision extends Command
 
     public const RULE_PRICE_LIMIT = 'Price limit';
 
-    /** The service the Hawaii and Alaska rule prefers, listed and excluded from rate shopping on the standard method. */
+    /** The service the Hawaii and Alaska rule tries first, listed as bought Only by rules on the standard method. */
     private const PRIORITY_MAIL_CODE = 'PRIORITY_MAIL';
 
     /** The customer's username when no `--customer-email` is given. */
