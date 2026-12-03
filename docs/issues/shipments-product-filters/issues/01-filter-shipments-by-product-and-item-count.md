@@ -1,6 +1,6 @@
 # Filter Shipments by product and item count
 
-Status: needs-triage
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -70,25 +70,10 @@ Each one needs a maintainer to confirm it:
   leaves (the Open tab's few thousand), never the size of the order history, and each
   lookup is answered from the index alone.
 
-## Follow-up worth deciding now: a Contents summary
+## Follow-up: a Contents summary
 
-The filters still leave the operator guessing which SKUs to try. A summary of the
-order make-ups among the Shipments the current filters match would remove the guessing:
-
-```
-1× Mug (BLU)    84 orders
-1× Mug (RED)    41 orders
-2× Mug (BLU)    12 orders
-1× Poster        9 orders
-Mixed           37 orders
-```
-
-Clicking a row applies *Only this product* and Units. For a seller with few SKUs, the
-daily routine becomes: work down the list with Batch Ship, then hand-pack *Mixed*. It is
-one grouped query over the matching Shipments' items. Where it lives (a header widget on
-the Shipments list, or a slide-over from a toolbar action) is open. It should be its own
-issue once the filters land, but its needs shape how the filters are named in the query
-string.
+Filed as [`02`](02-summarize-open-orders-by-contents.md): a summary of open orders by
+make-up (SKU × quantity), where clicking a make-up filters the list to exactly it.
 
 ## Acceptance criteria
 
@@ -159,3 +144,6 @@ fulfillment terms. It is exact: Products are unique by client and SKU, so distin
 products are distinct SKUs. "Line Items" was rejected because an order can list one
 SKU on two lines (a discounted and an undiscounted unit), which this filter counts as
 a single SKU.
+
+**2026-12-03, merged** in #679 (merge commit `4a26b9dc`), all CI checks green. The
+Contents summary follow-up is `02`.
