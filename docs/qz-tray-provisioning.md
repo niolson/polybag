@@ -11,32 +11,35 @@ PolyBag generates a self-signed **signing certificate** (`app:generate-qz-cert`)
 the browser signs each QZ request with the private key, and QZ Tray verifies the
 signature against the public certificate served at `<site>/qz-certificate.pem`.
 
-To trust that certificate silently we set **`authcert.override`** in QZ Tray's
-`qz-tray.properties`, which makes the certificate a trusted *signing anchor* —
-full (green-lock) trust, system-wide. The scripts:
+To trust that certificate silently, the scripts install it as QZ Tray's
+**`override.crt`**, which makes it a trusted *signing anchor*: full (green-lock)
+trust, system-wide. The scripts:
 
-1. Download the certificate to `<install dir>/polybag-qz.crt`, and
-2. Set `authcert.override=<path to that cert>` in `<install dir>/qz-tray.properties`,
-   then restart QZ Tray (the property is read at startup).
+1. Download the certificate to `<install dir>/override.crt`, then
+2. Restart QZ Tray (the file is read at startup).
+
+`override.crt` is the same file that installing a certificate through QZ Tray's
+Site Manager writes. QZ Tray upgrades copy the new version over the install
+directory without deleting it, so the trust survives upgrades.
+
+> **Why not `authcert.override`?** The `authcert.override` property in
+> `qz-tray.properties` does the same job, and earlier versions of these scripts
+> used it. But a QZ Tray upgrade rebuilds `qz-tray.properties` and keeps only a
+> short list of settings (`PERSIST_PROPS` in QZ Tray's `Constants.java`), which
+> does not include `authcert.override`, so the Allow/Block prompt came back after
+> every upgrade. It is still the way to trust a second site; see
+> [Trusting more than one PolyBag site](#trusting-more-than-one-polybag-site).
 
 > **Why not `allowed.dat`?** An `allowed.dat` entry (what the manual
 > "Allow → Remember" click, or a `provision.json` `cert` entry, writes) records an
 > *allowed decision* but **does not reliably suppress the prompt** on current QZ
 > versions — the certificate shows in the Site Manager's Allowed list, yet the
-> dialog still appears. `authcert.override` is the mechanism that actually works.
-
-On Windows the path is written with Java `.properties` escaping — backslashes
-doubled and the colon escaped, e.g.
-`authcert.override=C\:\\Program Files\\QZ Tray\\polybag-qz.crt` (the exact form
-`java.util.Properties` produces and QZ Tray's parser expects). The file is written
-**without a BOM** — PowerShell 5.1's `Set-Content -Encoding UTF8` adds one, which
-corrupts the first property line.
+> dialog still appears.
 
 ## Installing
 
 QZ Tray must already be installed (https://qz.io/download/). These scripts write the
-certificate + the `authcert.override` property into the QZ Tray install directory and
-restart the app. No recompiled installer and no code-signing required.
+certificate to `override.crt` in the QZ Tray install directory and restart the app. No recompiled installer and no code-signing required.
 
 ### Windows — double-click installer (recommended)
 
@@ -102,7 +105,7 @@ site (accept the self-signed warning, or trust the dev CA).
 
 ### Install directories
 
-The certificate and `qz-tray.properties` are written here:
+`override.crt` is written here:
 
 | OS | QZ Tray config directory |
 |---|---|
@@ -118,27 +121,60 @@ old untrusted state), then open the PolyBag packing or device-settings page and
 confirm **no** Allow/Block dialog appears and a test print/label dispatches.
 
 If the prompt still appears after a browser restart, **restart the workstation**
-(ensures QZ Tray fully reloads `qz-tray.properties`), then retry. If it still
+(ensures QZ Tray fully reloads its trusted certificates), then retry. If it still
 appears after that, see Troubleshooting.
 
 ## Scope and caveats
 
-- **System-wide trust.** `authcert.override` lives in the install directory's
-  `qz-tray.properties`, so the trust applies to every OS user on the workstation.
+- **System-wide trust.** `override.crt` lives in the install directory, so the
+  trust applies to every OS user on the workstation.
+- **One `override.crt` per workstation.** Running the script replaces any
+  certificate already in `override.crt`, including one installed through Site
+  Manager, and says so when it does. To trust more than one site, see below.
 - **Per-domain certificate.** PolyBag's signing cert is per-domain. For a
   multi-tenant deployment, generate one wildcard certificate and reuse it across
   tenants so a workstation trusts them all. For on-prem standalone, the
   per-install cert is the one to install.
 - **Cert rotation.** If the signing certificate is regenerated, re-run the script;
-  it overwrites `polybag-qz.crt` and the `authcert.override` line in place.
+  it overwrites `override.crt`.
+
+## Trusting more than one PolyBag site
+
+A workstation that uses two PolyBag sites with different signing certificates
+(for example, a production site and a test site) can trust one through
+`override.crt` and any others through `authcert.override`. QZ Tray reads both at
+startup.
+
+1. Download each extra site's certificate from `<site>/qz-certificate.pem` into
+   the QZ Tray install directory, under a name of your own, such as
+   `polybag-test.crt`. Don't use `override.crt`.
+2. As an administrator, add one `authcert.override` line to
+   `<install dir>/qz-tray.properties`, separating multiple paths with `;`:
+
+   ```properties
+   # Windows: double the backslashes and escape the colon
+   authcert.override=C\:\\Program Files\\QZ Tray\\polybag-test.crt
+   # macOS / Linux
+   authcert.override=/opt/qz-tray/polybag-test.crt;/opt/qz-tray/polybag-staging.crt
+   ```
+
+   Save the file without a byte-order mark. Notepad's "UTF-8" (not
+   "UTF-8 with BOM") is fine.
+3. Quit QZ Tray from its tray icon and start it again.
+
+A QZ Tray upgrade removes the `authcert.override` line, but not the certificate
+files. After upgrading, add the line again and restart QZ Tray. `override.crt` is
+not affected.
 
 ## Troubleshooting
 
-- **Allow/Block dialog still appears** — confirm `qz-tray.properties` has a single
-  `authcert.override=` line whose path resolves to the downloaded cert (on Windows,
-  Java-escaped: `C\:\\Program Files\\QZ Tray\\polybag-qz.crt`), that the cert there
+- **Allow/Block dialog still appears** — confirm `<install dir>/override.crt`
   matches `<site>/qz-certificate.pem`, and that QZ Tray was actually restarted
-  (the property is only read at launch).
+  (the file is only read at launch). On Windows QZ Tray runs as
+  `<install dir>\runtime\bin\javaw.exe` ("Liberica Platform binary" in Task
+  Manager).
+- **A second site stopped working after a QZ Tray upgrade** — the upgrade removed
+  its `authcert.override` line; see the section above.
 - **"Invalid Certificate" popup** — that indicates a SHA-1-signed cert, unrelated
   to this. PolyBag pins SHA-256; regenerate with `app:generate-qz-cert`.
 
