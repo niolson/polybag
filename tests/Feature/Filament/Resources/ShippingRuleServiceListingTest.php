@@ -233,6 +233,17 @@ it('offers a named method whose Amazon row allows any service unticked, with the
         ->toContain("Amazon offers for {$this->priorityName} on Ground currently compete in rate shopping; listing it as Only by rules stops that.");
 });
 
+it('does not offer an any-service Amazon row to a rule sold through Amazon Buy Shipping, which already buys there', function (): void {
+    ShippingMethodPostageSource::factory()->amazon()->any()->for($this->ground)->create();
+
+    saveTryFirstPriority($this->priority, [$this->ground], ['sold_through' => ShippingRuleSoldThrough::Amazon->value])
+        ->assertActionNotMounted('listRuleServices')
+        ->assertHasNoFormErrors();
+
+    expect(ShippingRule::count())->toBe(1)
+        ->and($this->ground->carrierServices()->count())->toBe(0);
+});
+
 it('saves as before when there is nothing to offer', function (): void {
     $this->ground->carrierServices()->attach($this->priority, ['excluded_from_rate_shopping' => true]);
 

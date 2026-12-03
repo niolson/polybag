@@ -54,6 +54,9 @@ points it out.
      those offers out. Such a method is offered **unticked even when the rule names it**,
      with a warning: "Amazon offers for USPS Priority Mail on Ground currently compete in
      rate shopping; listing it as *Only by rules* stops that."
+     *Amended 2026-12-03 after review:* a rule sold through Amazon Buy Shipping already buys
+     the service there unlisted, so listing gains it nothing; such a method is not offered.
+     Sold through Any, it is still offered, since direct accounts need the service listed.
    - **Already listed:** a service the method lists as *Rate shopping* is left alone.
    - **Re-enabling a rule asks nothing.** The table's toggle stays one click; the "does
      nothing" warning covers it, and saving the rule in the editor makes the offer.
@@ -207,3 +210,5 @@ Rejected:
 - Edit keeps the save's redirect and notification options through the offer. The editor
   warning is worked out once per render. Added tests: Edit cancel, "create another", and that
   a Manager never sees **Remove**.
+- Decision 3 amended (agreed with the user): a rule sold through Amazon Buy Shipping isn't
+  offered a method whose Amazon row allows any service, since it already buys there.

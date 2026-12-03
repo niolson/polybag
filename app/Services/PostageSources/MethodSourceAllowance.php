@@ -138,7 +138,9 @@ class MethodSourceAllowance
      * doesn't list, where listing the service as *Only by rules* would let
      * the rule buy it (`shipping-rules/08` decision 3). Ticked where the
      * rule names the method, unless listing would take the method's
-     * any-service Amazon offers for it out of rate shopping.
+     * any-service Amazon offers for it out of rate shopping. A rule sold
+     * through Amazon Buy Shipping that such a row already lets buy the
+     * service is not offered it.
      *
      * The rule need not be saved; its methods and targets are read from its
      * relations.
@@ -167,6 +169,15 @@ class MethodSourceAllowance
 
             foreach ($services as $service) {
                 if (in_array($service->id, $listed, true) || ! $this->listingWouldPermit($rule->sold_through, $service, $method)) {
+                    continue;
+                }
+
+                // Sold through one source that already sells it unlisted
+                // (an any-service Amazon row), listing gains the rule
+                // nothing and only takes those offers out of rate shopping.
+                // Sold through Any it still helps: direct accounts need it
+                // listed.
+                if ($rule->sold_through->kind() !== null && $this->permitsTarget($rule->sold_through, $service, $method)) {
                     continue;
                 }
 
