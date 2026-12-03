@@ -544,6 +544,41 @@ class Shipment extends Model
     }
 
     /**
+     * Shipments made up of exactly the given products in exactly the given
+     * quantities, a product's lines added together: 1× A + 1× B matches neither
+     * 2× A, 2× B nor 1× A + 1× B + 1× C. An empty make-up matches nothing.
+     * Correlated for the same reason as `scopeWithUnitCount()`.
+     *
+     * @param  Builder<Shipment>  $query
+     * @param  array<int, int>  $makeup  quantity by product ID
+     * @return Builder<Shipment>
+     */
+    public function scopeWithContents(Builder $query, array $makeup): Builder
+    {
+        if ($makeup === []) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $shipmentId = $query->qualifyColumn('id');
+        $productIds = array_keys($makeup);
+        $placeholders = implode(', ', array_fill(0, count($productIds), '?'));
+
+        $query->whereRaw(
+            "not exists (select 1 from shipment_items where shipment_items.shipment_id = {$shipmentId} and shipment_items.product_id not in ({$placeholders}))",
+            $productIds,
+        );
+
+        foreach ($makeup as $productId => $quantity) {
+            $query->whereRaw(
+                "(select sum(quantity) from shipment_items where shipment_items.shipment_id = {$shipmentId} and shipment_items.product_id = ?) = ?",
+                [$productId, $quantity],
+            );
+        }
+
+        return $query;
+    }
+
+    /**
      * Whether Amazon fulfills this order itself (FBA) rather than the seller.
      *
      * An FBA order is picked, packed and shipped from an Amazon warehouse, so

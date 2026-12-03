@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources;
 
+use App\DataTransferObjects\ShipmentContents\ContentsMakeup;
 use App\DataTransferObjects\Shipping\AddressData;
 use App\Enums\AmazonOrderProgram;
 use App\Enums\Deliverability;
@@ -29,6 +30,7 @@ use App\Services\AddressReferenceService;
 use App\Services\BatchLabelService;
 use App\Services\PickBatchService;
 use App\Services\SettingsService;
+use App\Services\ShipmentContentsSummary;
 use App\Support\ExportItn;
 use BackedEnum;
 use Closure;
@@ -178,8 +180,8 @@ class ShipmentResource extends Resource
     }
 
     /**
-     * The Product, Total Units and SKUs on Order filters are offered only while the list
-     * shows open Shipments; see `ListShipments::showsOnlyOpenShipments()`.
+     * The Product, Total Units, SKUs on Order and Contents filters are offered only
+     * while the list shows open Shipments; see `ListShipments::showsOnlyOpenShipments()`.
      */
     private static function offersContentsFilters(Component $livewire): bool
     {
@@ -663,6 +665,29 @@ class ShipmentResource extends Resource
                         'single' => $query->scopes(['withSingleProduct' => [true]]),
                         'multiple' => $query->scopes(['withSingleProduct' => [false]]),
                         default => $query,
+                    }),
+                // Set by clicking a make-up in the Contents summary, so it has no
+                // field in the filters form, only a chip (`shipments-product-filters/02`).
+                Tables\Filters\Filter::make('contents')
+                    ->schema([
+                        Forms\Components\Hidden::make('makeup'),
+                    ])
+                    ->visible(fn (Component $livewire): bool => self::offersContentsFilters($livewire))
+                    ->query(function (Builder $query, array $data): Builder {
+                        $makeup = ContentsMakeup::parse($data['makeup'] ?? null);
+
+                        return $makeup === [] ? $query : $query->scopes(['withContents' => [$makeup]]);
+                    })
+                    ->indicateUsing(function (array $data, HasTable $livewire): ?string {
+                        $makeup = ContentsMakeup::parse($data['makeup'] ?? null);
+
+                        if ($makeup === []) {
+                            return null;
+                        }
+
+                        $nameClients = $livewire instanceof Pages\ListShipments && $livewire->namesClientsInContents();
+
+                        return 'Contents: '.app(ShipmentContentsSummary::class)->label($makeup, $nameClients);
                     }),
                 Tables\Filters\Filter::make('needs_shipping_method')
                     ->label('Needs Shipping Method')

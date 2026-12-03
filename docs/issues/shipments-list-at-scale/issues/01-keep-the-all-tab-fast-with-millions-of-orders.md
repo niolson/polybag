@@ -43,8 +43,13 @@ Each one needs a maintainer to confirm it:
   in one run), time each filter and the search on the All and Shipped tabs, then add
   only the indexes that the numbers call for, for example `(status, created_at)` for
   the default sort within a tab.
-- **The Contents summary proposed in `shipments-product-filters/01`** must follow the
-  same rule as its filters: open Shipments only.
+- **The Contents summary, built in `shipments-product-filters/02`**, follows the same
+  rule as the contents filters: it is shown only while the list shows open Shipments.
+  Its scale check found one case for this issue: on the Open tab with the Client filter
+  set, the summary took about 350 ms against 62 ms without it. The likely cause is the
+  single-column `client_id` index (a third of the table) being merged with or preferred
+  over `status`; the plan was not captured. The list's own count and page share that
+  `WHERE`, so measure the Client filter on the Open tab too.
 
 ## Acceptance criteria
 
