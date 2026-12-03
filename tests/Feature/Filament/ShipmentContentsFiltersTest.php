@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\User;
+use App\Services\SettingsService;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -197,6 +198,14 @@ it('redraws the filters form in the same request that leaves or returns to open 
 });
 
 /**
+ * The Shipments list with the Contents panel opened, as an operator opens it.
+ */
+function listWithContentsOpen(): mixed
+{
+    return Livewire::test(ListShipments::class)->set('contentsSummaryOpen', true);
+}
+
+/**
  * The Contents summary's rows as label => order count, "Other" last when it has orders.
  *
  * @return array<string, int>
@@ -239,7 +248,7 @@ it('summarizes open orders by make-up, most orders first, by SKU within a make-u
     $shipped = shipmentHolding([[$this->b, 1]]);
     $shipped->update(['status' => ShipmentStatus::Shipped]);
 
-    expect(contentsSummaryRows(Livewire::test(ListShipments::class)))->toBe([
+    expect(contentsSummaryRows(listWithContentsOpen()))->toBe([
         '1× MUG-BLU' => 4,
         '1× COASTER + 1× MUG-BLU' => 3,
         '2× MUG-BLU' => 2,
@@ -253,7 +262,7 @@ it('lists the top 10 make-ups and adds the rest up under Other', function (): vo
         }
     }
 
-    $rows = contentsSummaryRows(Livewire::test(ListShipments::class));
+    $rows = contentsSummaryRows(listWithContentsOpen());
 
     expect($rows)->toHaveCount(11)
         ->and(array_key_first($rows))->toBe('1× MUG-BLU')
@@ -271,7 +280,7 @@ it('filters the list to exactly the clicked make-up, and its chip removes it', f
     $withC = shipmentHolding([[$this->a, 1], [$this->b, 1], [$this->c, 1]]);
     $onlyA = shipmentHolding([[$this->a, 1]]);
 
-    $component = Livewire::test(ListShipments::class);
+    $component = listWithContentsOpen();
 
     $component->call('filterByContents', contentsMakeupKey($component, '1× MUG-BLU + 1× MUG-RED'))
         ->assertCanSeeTableRecords([$aAndB, $bAndA])
@@ -287,7 +296,7 @@ it('filters a single-SKU make-up by its quantity', function (): void {
     $two = shipmentHolding([[$this->a, 2]]);
     $splitTwo = shipmentHolding([[$this->a, 1], [$this->a, 1]]);
 
-    $component = Livewire::test(ListShipments::class);
+    $component = listWithContentsOpen();
 
     $component->call('filterByContents', contentsMakeupKey($component, '2× MUG-BLU'))
         ->assertCanSeeTableRecords([$two, $splitTwo])
@@ -298,7 +307,7 @@ it('clears the other contents filters when a make-up is clicked, and ignores the
     shipmentHolding([[$this->a, 1]]);
     $onlyB = shipmentHolding([[$this->b, 1]]);
 
-    $component = Livewire::test(ListShipments::class)
+    $component = listWithContentsOpen()
         ->filterTable('product', ['products' => [$this->a->id], 'mode' => 'only']);
 
     expect(contentsSummaryRows($component))->toBe(['1× MUG-BLU' => 1, '1× MUG-RED' => 1]);
@@ -316,7 +325,7 @@ it('follows the list\'s other filters', function (): void {
     shipmentHolding([[$this->a, 1]])->update(['client_id' => $acme->id]);
     shipmentHolding([[$this->b, 1]])->update(['client_id' => $globex->id]);
 
-    $component = Livewire::test(ListShipments::class)->filterTable('client', $acme->id);
+    $component = listWithContentsOpen()->filterTable('client', $acme->id);
 
     expect(array_keys(contentsSummaryRows($component)))->toBe(['1× MUG-BLU']);
 });
@@ -335,7 +344,7 @@ it('keeps identical SKUs from two clients as separate make-ups in multi-client m
     $globexOrder = shipmentHolding([[$globexTee, 1]]);
     $globexOrder->update(['client_id' => $globex->id]);
 
-    $component = Livewire::test(ListShipments::class);
+    $component = listWithContentsOpen();
 
     expect(contentsSummaryRows($component))->toBe([
         '1× TEE-S (Acme)' => 2,
@@ -355,7 +364,7 @@ it('keeps identical SKUs from two clients as separate make-ups in multi-client m
 it('shows the Contents summary only while the list shows open Shipments', function (string $tab, ?string $statusFilter, bool $shown): void {
     shipmentHolding([[$this->a, 1]]);
 
-    $component = Livewire::test(ListShipments::class)->set('activeStatusTab', $tab);
+    $component = listWithContentsOpen()->set('activeStatusTab', $tab);
 
     if ($statusFilter !== null) {
         $component->filterTable('status', $statusFilter);
@@ -374,13 +383,34 @@ it('shows the Contents summary only while the list shows open Shipments', functi
     'Status filter set to Open' => ['all', 'open', true],
 ]);
 
-it('runs no summary query while the panel is collapsed', function (): void {
+it('starts with the panel collapsed, running no summary query until opened', function (): void {
     shipmentHolding([[$this->a, 1]]);
 
     $component = Livewire::test(ListShipments::class)
-        ->assertSee('1× MUG-BLU')
-        ->call('toggleContentsSummary')
+        ->assertSee('Contents')
         ->assertDontSee('1× MUG-BLU');
+
+    expect(contentsSummaryRows($component))->toBe([]);
+
+    $component->call('toggleContentsSummary')->assertSee('1× MUG-BLU');
+
+    expect(contentsSummaryRows($component))->toBe(['1× MUG-BLU' => 1]);
+
+    $component->call('toggleContentsSummary')->assertDontSee('1× MUG-BLU');
+});
+
+it('offers the Contents summary only with batch shipping on', function (): void {
+    $onlyA = shipmentHolding([[$this->a, 1]]);
+    $onlyB = shipmentHolding([[$this->b, 1]]);
+    $key = contentsMakeupKey(listWithContentsOpen(), '1× MUG-BLU');
+
+    app(SettingsService::class)->set('batch_shipping_enabled', false, 'boolean');
+
+    $component = listWithContentsOpen()
+        ->assertDontSee('The most common order make-ups')
+        ->assertTableFilterHidden('contents')
+        ->call('filterByContents', $key)
+        ->assertCanSeeTableRecords([$onlyA, $onlyB]);
 
     expect(contentsSummaryRows($component))->toBe([]);
 });
@@ -388,7 +418,7 @@ it('runs no summary query while the panel is collapsed', function (): void {
 it('ignores a make-up key that is not well formed', function (string $key): void {
     $onlyA = shipmentHolding([[$this->a, 1]]);
 
-    Livewire::test(ListShipments::class)
+    listWithContentsOpen()
         ->call('filterByContents', $key)
         ->assertCanSeeTableRecords([$onlyA])
         ->assertDontSee('Contents:');
@@ -398,7 +428,7 @@ it('clears the Contents filter with the other filters', function (): void {
     $onlyA = shipmentHolding([[$this->a, 1]]);
     $onlyB = shipmentHolding([[$this->b, 1]]);
 
-    $component = Livewire::test(ListShipments::class);
+    $component = listWithContentsOpen();
 
     $component->call('filterByContents', contentsMakeupKey($component, '1× MUG-BLU'))
         ->assertCanNotSeeTableRecords([$onlyB])

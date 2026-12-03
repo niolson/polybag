@@ -180,8 +180,9 @@ class ShipmentResource extends Resource
     }
 
     /**
-     * The Product, Total Units, SKUs on Order and Contents filters are offered only
-     * while the list shows open Shipments; see `ListShipments::showsOnlyOpenShipments()`.
+     * The Product, Total Units and SKUs on Order filters are offered only while the list
+     * shows open Shipments; see `ListShipments::showsOnlyOpenShipments()`. The Contents
+     * filter follows `ListShipments::offersContentsSummary()`.
      */
     private static function offersContentsFilters(Component $livewire): bool
     {
@@ -672,7 +673,7 @@ class ShipmentResource extends Resource
                     ->schema([
                         Forms\Components\Hidden::make('makeup'),
                     ])
-                    ->visible(fn (Component $livewire): bool => self::offersContentsFilters($livewire))
+                    ->visible(fn (Component $livewire): bool => $livewire instanceof Pages\ListShipments && $livewire->offersContentsSummary())
                     ->query(function (Builder $query, array $data): Builder {
                         $makeup = ContentsMakeup::parse($data['makeup'] ?? null);
 

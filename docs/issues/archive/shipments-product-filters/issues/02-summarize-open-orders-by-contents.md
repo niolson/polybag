@@ -85,8 +85,7 @@ Each one needs a maintainer to confirm it:
 
 **2026-12-03, decisions.** Every make-up, single-SKU included, applies the hidden
 Contents filter, so a click always means "exactly this make-up". The summary sits in a
-collapsible **Contents** panel above the table, open by default. Its open or closed
-state is kept in the session, and while it is closed the summary runs no query.
+collapsible **Contents** panel above the table.
 
 **2026-12-03, implemented.**
 
@@ -113,6 +112,18 @@ state is kept in the session, and while it is closed the summary runs no query.
   one is ignored.
 - Ties in order count rank by key (product IDs), so the cut at 10 is stable.
 - Tests are in `tests/Feature/Filament/ShipmentContentsFiltersTest.php`.
+
+**2026-12-03, after review.**
+
+- The panel starts collapsed. Its open or closed state is kept in the session, and while
+  it is closed the summary runs no query.
+- The panel and the Contents filter appear only with batch shipping on
+  (`ListShipments::offersContentsSummary()`). The summary is there to find orders to
+  Batch Ship together. Without Batch Ship it could still group hand-packing runs, but
+  not enough to justify the space.
+- The panel now has the table's border. The theme's `.fi-section` shadow rule replaces
+  the ring Filament draws as a box-shadow, so contained sections everywhere in the app
+  have no border. That is left as it is here; only this panel gets the ring back.
 
 **2026-12-03, scale check.** Measured on MySQL 8.4 against synthetic `zz_scale_*` tables
 built and dropped in one run (`.scratch/shipments-product-filters-02/scale-check.php`):

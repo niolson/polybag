@@ -42,9 +42,12 @@ class ListShipments extends ListRecords
      */
     private const CONTENTS_FILTERS = ['product', 'units', 'line_items', 'contents'];
 
-    /** Whether the Contents summary panel is open; collapsed, it runs no query. */
+    /**
+     * Whether the Contents summary panel is open; collapsed, the default, it runs
+     * no query.
+     */
     #[Session]
-    public bool $contentsSummaryOpen = true;
+    public bool $contentsSummaryOpen = false;
 
     protected function getHeaderActions(): array
     {
@@ -62,7 +65,7 @@ class ListShipments extends ListRecords
                         'groups' => $this->getTabGroups(),
                     ]),
                 View::make('filament.components.shipment-contents-summary')
-                    ->visible(fn (): bool => $this->showsOnlyOpenShipments()),
+                    ->visible(fn (): bool => $this->offersContentsSummary()),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_BEFORE),
                 EmbeddedTable::make(),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_AFTER),
@@ -92,14 +95,26 @@ class ListShipments extends ListRecords
     }
 
     /**
+     * Whether the list offers the Contents summary and its Contents filter: only
+     * while it shows open Shipments, and only with batch shipping on, since the
+     * summary is there to find orders that can be Batch Shipped together.
+     */
+    #[Unexposed]
+    public function offersContentsSummary(): bool
+    {
+        return $this->showsOnlyOpenShipments()
+            && (bool) app(SettingsService::class)->get('batch_shipping_enabled', true);
+    }
+
+    /**
      * The most common make-ups among the listed open Shipments, following every
      * filter but the contents filters (`shipments-product-filters/02`). Null while
-     * the panel is collapsed or the list shows more than open Shipments.
+     * the panel is collapsed or the list does not offer it.
      */
     #[Unexposed]
     public function contentsSummary(): ?ContentsSummary
     {
-        if (! $this->contentsSummaryOpen || ! $this->showsOnlyOpenShipments()) {
+        if (! $this->contentsSummaryOpen || ! $this->offersContentsSummary()) {
             return null;
         }
 
@@ -142,7 +157,7 @@ class ListShipments extends ListRecords
      */
     public function filterByContents(string $key): void
     {
-        if (! $this->showsOnlyOpenShipments() || ContentsMakeup::parse($key) === []) {
+        if (! $this->offersContentsSummary() || ContentsMakeup::parse($key) === []) {
             return;
         }
 
