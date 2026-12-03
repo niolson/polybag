@@ -176,6 +176,8 @@ describe('the ECB fetch', function (): void {
     });
 
     it('is scheduled', function (): void {
-        $this->artisan('schedule:list')->expectsOutputToContain('exchange-rates:fetch');
+        $this->artisan('schedule:list')
+            ->expectsOutputToContain('exchange-rates:fetch')
+            ->assertSuccessful();
     });
 });
