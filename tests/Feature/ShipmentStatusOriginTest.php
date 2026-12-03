@@ -257,17 +257,6 @@ describe('the Shipments list', function (): void {
         $this->actingAs(User::factory()->admin()->create());
     });
 
-    it('filters by who set the status', function (): void {
-        $bySource = Shipment::factory()->closedBySource('shipped')->create();
-        $byPolyBag = Shipment::factory()->shipped()->create();
-
-        Livewire::test(ListShipments::class)
-            ->set('activeStatusTab', 'all')
-            ->filterTable('status_origin', ShipmentStatusOrigin::Source->value)
-            ->assertCanSeeTableRecords([$bySource])
-            ->assertCanNotSeeTableRecords([$byPolyBag]);
-    });
-
     it('has a Cancelled tab', function (): void {
         $cancelled = Shipment::factory()->cancelled()->create();
         $open = Shipment::factory()->create();

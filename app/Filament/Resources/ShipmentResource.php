@@ -507,9 +507,6 @@ class ShipmentResource extends Resource
                     ->relationship('shippingMethod', 'name')
                     ->label('Shipping Method')
                     ->preload(),
-                Tables\Filters\SelectFilter::make('status_origin')
-                    ->label('Status Set By')
-                    ->options(ShipmentStatusOrigin::class),
                 Tables\Filters\SelectFilter::make('ship_by_due')
                     ->label('Ship By')
                     ->options([
@@ -561,7 +558,6 @@ class ShipmentResource extends Resource
                 $filters['channel'],
                 $filters['shipping_method'],
                 app(SettingsService::class)->packSlipsEnabled() ? $filters['pack_slip'] : null,
-                $filters['status_origin'],
                 $filters['needs_shipping_method'],
                 $filters['created_at'],
             ])))
