@@ -36,7 +36,7 @@
         if (typeof qz === 'undefined') return;
 
         qz.security.setCertificatePromise(function(resolve, reject) {
-            fetch('/qz-certificate.pem')
+            fetch('/qz-certificate.pem', { cache: 'no-cache' })
                 .then(response => response.ok ? response.text() : reject(response.statusText))
                 .then(resolve)
                 .catch(reject);
