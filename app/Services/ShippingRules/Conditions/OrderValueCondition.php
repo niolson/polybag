@@ -26,6 +26,11 @@ class OrderValueCondition extends NumericCondition
         return 'Value';
     }
 
+    protected function clauseSubject(): string
+    {
+        return 'the order value';
+    }
+
     protected function valueLabel(): string
     {
         return 'Value ($)';

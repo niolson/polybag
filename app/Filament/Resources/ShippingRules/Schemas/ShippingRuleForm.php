@@ -6,7 +6,6 @@ use App\Contracts\ShippingRuleCondition;
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
-use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\ShippingMethodPostageSource;
@@ -15,7 +14,6 @@ use App\Services\SettingsService;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Builder\Block;
-use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -62,69 +60,32 @@ class ShippingRuleForm
                 Section::make('What it does')
                     ->schema([
                         Select::make('action')
-                            ->options(ShippingRuleAction::class)
+                            ->options(fn (?ShippingRule $record): array => self::actionOptions($record))
                             ->required()
                             ->live()
                             ->helperText(fn (Get $get): ?string => self::actionFrom($get)?->getDescription())
                             ->rule(fn (Get $get, ?ShippingRule $record): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get, $record): void {
                                 $action = self::asAction($value);
+                                $price = self::priceLimitShown($get) ? $get('price_limit') : null;
 
-                                // A price rule names nothing else, so the
-                                // only thing wrong with one is its limit,
-                                // which that field reports.
-                                if ($action === null || self::priceLimitShown($get)) {
+                                // A price that isn't a positive amount is
+                                // reported by its own field.
+                                if ($action === null || (filled($price) && ! (is_numeric($price) && (float) $price > 0))) {
                                     return;
                                 }
 
                                 $problem = ShippingRule::incoherence(
                                     $action,
-                                    self::targetKindFrom($get),
                                     self::soldThroughFrom($get, $record),
                                     self::targetsShown($get) ? (array) $get('targetServices') : [],
                                     self::carriersShown($get) ? (array) $get('targetCarriers') : [],
+                                    filled($price) ? (float) $price : null,
                                 );
 
                                 if ($problem !== null) {
                                     $fail($problem);
                                 }
                             }),
-                        Radio::make('target_kind')
-                            ->label("Don't auto-buy")
-                            ->options(ShippingRuleTargetKind::class)
-                            ->default(ShippingRuleTargetKind::Services->value)
-                            ->live()
-                            ->required(fn (Get $get): bool => self::actionFrom($get) === ShippingRuleAction::DontAutoBuy)
-                            ->helperText('Everything holds every matching shipment for a person to ship. Rates over a price withholds every rate over the limit, and every Shopify Shipping purchase, which has no price until it is bought.')
-                            ->visible(fn (Get $get): bool => self::actionFrom($get) === ShippingRuleAction::DontAutoBuy),
-                        TextInput::make('price_limit')
-                            ->label('Price limit')
-                            ->prefix('$')
-                            ->suffix('USD')
-                            ->numeric()
-                            ->step(0.01)
-                            // The column is decimal(10,2): a larger value would
-                            // fail the save on MySQL, and a third decimal would
-                            // be rounded silently.
-                            ->maxValue(99999999.99)
-                            ->rule('decimal:0,2')
-                            ->validationMessages(['decimal' => 'Enter the limit in dollars and cents, with at most two decimal places.'])
-                            ->required(fn (Get $get): bool => self::priceLimitShown($get))
-                            ->helperText("Compared with each package's quoted total. A rate with no price counts as over it. Packers can still buy any of them.")
-                            ->rule(fn (): \Closure => function (string $attribute, mixed $value, \Closure $fail): void {
-                                $problem = ShippingRule::incoherence(
-                                    ShippingRuleAction::DontAutoBuy,
-                                    ShippingRuleTargetKind::Price,
-                                    ShippingRuleSoldThrough::Any,
-                                    [],
-                                    [],
-                                    is_numeric($value) ? (float) $value : null,
-                                );
-
-                                if ($problem !== null) {
-                                    $fail($problem);
-                                }
-                            })
-                            ->visible(fn (Get $get): bool => self::priceLimitShown($get)),
                         Select::make('targetServices')
                             ->label('Services')
                             ->relationship('targetServices', 'name', fn (EloquentBuilder $query) => $query->with('carrier')->orderBy('carrier_id')->orderBy('name'))
@@ -133,8 +94,8 @@ class ShippingRuleForm
                             ->searchable()
                             ->preload()
                             ->live()
-                            ->helperText(fn (Get $get): string => self::actionFrom($get) === ShippingRuleAction::Prefer
-                                ? 'Automation buys the cheapest on-time offer among these. To prefer every service of a carrier, list them.'
+                            ->helperText(fn (Get $get): string => self::actionFrom($get) === ShippingRuleAction::TryFirst
+                                ? 'Automation buys the cheapest on-time offer among these. To try every service of a carrier first, list them.'
                                 : 'Matches an offer for any of these services.')
                             ->visible(fn (Get $get): bool => self::targetsShown($get)),
                         Select::make('targetCarriers')
@@ -153,10 +114,40 @@ class ShippingRuleForm
                             ->default(ShippingRuleSoldThrough::Any->value)
                             ->selectablePlaceholder(false)
                             ->live()
-                            ->helperText(fn (Get $get): string => self::actionFrom($get) === ShippingRuleAction::Prefer
-                                ? "Any compares priced offers only, so never a Shopify blind purchase. Shopify with no service is Shopify's own choice; Amazon Buy Shipping with no service is any Amazon offer."
-                                : 'An offer must also be sold through this. With no services or carriers, this alone is the match.')
+                            ->helperText(fn (Get $get, ?ShippingRule $record): string => self::soldThroughHelp($get, $record))
                             ->visible(fn (Get $get): bool => self::soldThroughShown($get)),
+                        TextInput::make('price_limit')
+                            ->label('Only rates over')
+                            ->prefix('$')
+                            ->suffix('USD')
+                            ->numeric()
+                            ->step(0.01)
+                            // The column is decimal(10,2): a larger value would
+                            // fail the save on MySQL, and a third decimal would
+                            // be rounded silently.
+                            ->maxValue(99999999.99)
+                            ->nullable()
+                            ->rule('decimal:0,2')
+                            ->validationMessages(['decimal' => 'Enter the limit in dollars and cents, with at most two decimal places.'])
+                            ->helperText("Optional. Compared with each package's quoted total, among what the services, carriers and source above match, or every rate when they name nothing. A rate with no price counts as over it, and so does Shopify's own choice, which has no price until it is bought. Packers can still buy any of them.")
+                            ->rule(fn (): \Closure => function (string $attribute, mixed $value, \Closure $fail): void {
+                                if (blank($value)) {
+                                    return;
+                                }
+
+                                $problem = ShippingRule::incoherence(
+                                    ShippingRuleAction::DontBuyAutomatically,
+                                    ShippingRuleSoldThrough::Any,
+                                    [],
+                                    [],
+                                    is_numeric($value) ? (float) $value : (string) $value,
+                                );
+
+                                if ($problem !== null) {
+                                    $fail($problem);
+                                }
+                            })
+                            ->visible(fn (Get $get): bool => self::priceLimitShown($get)),
                     ])
                     ->columnSpanFull(),
                 Builder::make('conditions')
@@ -182,8 +173,9 @@ class ShippingRuleForm
      *
      * Where the form hid Sold through, a new rule is sold through Any and an
      * existing one keeps what it had. Resetting it would widen the rule:
-     * "Don't offer UPS sold through Amazon" would become "Don't offer UPS",
-     * from every source, on an edit that only renamed it.
+     * "Never use UPS sold through Amazon" would become "Never use UPS",
+     * from every source, on an edit that only renamed it. A blank price is
+     * no price.
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -192,7 +184,10 @@ class ShippingRuleForm
     {
         $data['conditions'] = ShippingRule::allOf(is_array($data['conditions'] ?? null) ? $data['conditions'] : []);
         $data['sold_through'] ??= ($record->sold_through ?? ShippingRuleSoldThrough::Any)->value;
-        $data['target_kind'] ??= ShippingRuleTargetKind::Services->value;
+
+        if (array_key_exists('price_limit', $data) && blank($data['price_limit'])) {
+            $data['price_limit'] = null;
+        }
 
         return $data;
     }
@@ -239,27 +234,66 @@ class ShippingRuleForm
         return $record !== null && $record->conditionList() === null;
     }
 
-    private static function targetsShown(Get $get): bool
+    /**
+     * The actions a person can choose, and the rule's own if it is one not
+     * yet offered, so an edit doesn't lose it.
+     *
+     * @return array<string, string>
+     */
+    private static function actionOptions(?ShippingRule $record): array
     {
-        return self::actionFrom($get) !== null
-            && ! in_array(self::targetKindFrom($get), [ShippingRuleTargetKind::Everything, ShippingRuleTargetKind::Price], true);
+        $actions = ShippingRuleAction::offered();
+
+        if ($record?->action !== null && ! in_array($record->action, $actions, true)) {
+            $actions[] = $record->action;
+        }
+
+        return collect($actions)
+            ->mapWithKeys(fn (ShippingRuleAction $action): array => [$action->value => $action->getLabel()])
+            ->all();
     }
 
     /**
-     * Don't auto-buy *rates over a price* sets a limit and names nothing
-     * else (shipping-rules PRD decision 4).
+     * Every action but Hold for a person names targets.
+     */
+    private static function targetsShown(Get $get): bool
+    {
+        return self::actionFrom($get)?->namesTargets() ?? false;
+    }
+
+    /**
+     * Only Don't buy automatically sets a price, within its targets
+     * (`shipping-rules/09` decision 1).
      */
     private static function priceLimitShown(Get $get): bool
     {
-        return self::targetKindFrom($get) === ShippingRuleTargetKind::Price;
+        return self::actionFrom($get) === ShippingRuleAction::DontBuyAutomatically;
     }
 
     /**
-     * Prefer targets are services only (shipping-rules PRD decision 7).
+     * Try first targets are services only (shipping-rules PRD decision 7).
      */
     private static function carriersShown(Get $get): bool
     {
-        return self::targetsShown($get) && self::actionFrom($get) !== ShippingRuleAction::Prefer;
+        return self::actionFrom($get)?->namesCarriers() ?? false;
+    }
+
+    /**
+     * Try first through Shopify buys a blind purchase, which has no price or
+     * delivery date to be cheapest or on time by (`shipping-rules/09`
+     * decision 5).
+     */
+    private static function soldThroughHelp(Get $get, ?ShippingRule $record): string
+    {
+        if (self::actionFrom($get) !== ShippingRuleAction::TryFirst) {
+            return 'An offer must also be sold through this. With no services or carriers, this alone is the match.';
+        }
+
+        if (self::soldThroughFrom($get, $record) === ShippingRuleSoldThrough::Shopify) {
+            return "Shopify Shipping quotes no price or delivery date, so automation buys this blind purchase whatever the due-by date: cheapest on-time doesn't apply. With no service, it buys Shopify's own choice.";
+        }
+
+        return "Any compares priced offers only, so never a Shopify blind purchase. Shopify with no service is Shopify's own choice; Amazon Buy Shipping with no service is any Amazon offer.";
     }
 
     /**
@@ -289,17 +323,6 @@ class ShippingRuleForm
     private static function asAction(mixed $action): ?ShippingRuleAction
     {
         return $action instanceof ShippingRuleAction ? $action : ShippingRuleAction::tryFrom((string) $action);
-    }
-
-    private static function targetKindFrom(Get $get): ShippingRuleTargetKind
-    {
-        if (self::actionFrom($get) !== ShippingRuleAction::DontAutoBuy) {
-            return ShippingRuleTargetKind::Services;
-        }
-
-        $kind = $get('target_kind');
-
-        return $kind instanceof ShippingRuleTargetKind ? $kind : (ShippingRuleTargetKind::tryFrom((string) $kind) ?? ShippingRuleTargetKind::Services);
     }
 
     /**

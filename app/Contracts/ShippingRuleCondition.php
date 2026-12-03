@@ -45,6 +45,16 @@ interface ShippingRuleCondition
     public function summarize(array $data): ?string;
 
     /**
+     * How the condition reads in a rule's sentence, after "When": "the
+     * weight is at least 16 lbs". Null when the data can't be read, so the
+     * sentence says it has an unreadable condition
+     * (`shipping-rules/09` decision 3).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function clause(array $data): ?string;
+
+    /**
      * Matched, not matched, or unreadable: data the condition needs and does
      * not have, or a fact the context lacks. Never guess either way.
      *

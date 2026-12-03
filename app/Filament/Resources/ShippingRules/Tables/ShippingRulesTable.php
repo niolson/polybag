@@ -2,9 +2,7 @@
 
 namespace App\Filament\Resources\ShippingRules\Tables;
 
-use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Models\ShippingRule;
-use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
@@ -13,23 +11,32 @@ use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Every rule in one priority order (shipping-rules PRD decision 6). Priority
- * orders Prefer rules only; every matching exclusion applies.
+ * Every rule, each as one sentence (`shipping-rules/09` decision 3), sorted by
+ * action in the order they apply, then by name. Priority orders Try first
+ * rules only, so only they are reordered, on their own tab (decision 4).
  */
 class ShippingRulesTable
 {
     public const UNREADABLE_CONDITIONS = "Can't be checked — delete or rebuild";
 
+    /** The list page's tab where Try first rules are put in order. */
+    public const TRY_FIRST_TAB = 'try_first';
+
     public static function configure(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn ($query) => $query->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers']))
-            ->reorderable('priority')
-            ->defaultSort('priority')
-            ->description('Every matching Don\'t offer and Don\'t auto-buy rule applies. Of the matching Prefer rules, only the highest in this list counts.')
+            ->modifyQueryUsing(fn (Builder $query) => $query
+                ->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers'])
+                ->scopes(['inListOrder']))
+            ->reorderable('priority', fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB)
+            ->description(fn (HasTable $livewire): string => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB
+                ? 'Of the matching Try first rules, only the highest in this order counts. Drag them to change it.'
+                : 'Every matching Never use, Don\'t buy automatically and Hold for a person rule applies. Of the matching Try first rules, only the first in their order counts: set it on the Try first tab.')
             ->columns(self::columns(withEnabledToggle: true))
             ->recordActions([
                 ViewAction::make(),
@@ -44,37 +51,21 @@ class ShippingRulesTable
     }
 
     /**
-     * The rule columns, shared with a method's "Rules that apply here" list.
+     * The rule columns, shared with a method's "Rules that apply here" list,
+     * which leaves the scope out of each sentence.
      *
      * @return array<int, Column>
      */
-    public static function columns(bool $withEnabledToggle): array
+    public static function columns(bool $withEnabledToggle, bool $withScope = true): array
     {
         return array_filter([
             TextColumn::make('name')
                 ->searchable(),
-            TextColumn::make('shippingMethods.name')
-                ->label('Methods')
-                ->badge()
-                ->placeholder('All methods'),
-            TextColumn::make('clients.name')
-                ->label('Clients')
-                ->badge()
-                ->placeholder('All clients')
-                ->visible(fn (): bool => ShippingRuleForm::multiClientEnabled()),
-            TextColumn::make('action')
-                ->badge(),
-            TextColumn::make('targets')
-                ->label('Targets')
-                ->state(fn (ShippingRule $record): string => $record->describeTargets())
-                ->wrap(),
-            TextColumn::make('conditions_summary')
-                ->label('Conditions')
-                ->state(fn (ShippingRule $record): ?string => $record->conditionList() === null
-                    ? self::UNREADABLE_CONDITIONS
-                    : app(ShippingRuleConditions::class)->summarize($record->conditionList()))
+            TextColumn::make('sentence')
+                ->label('Rule')
+                ->state(fn (ShippingRule $record): string => $record->sentence($withScope))
+                ->description(fn (ShippingRule $record): ?string => $record->conditionList() === null ? self::UNREADABLE_CONDITIONS : null)
                 ->color(fn (ShippingRule $record): ?string => $record->conditionList() === null ? 'danger' : null)
-                ->placeholder('Always')
                 ->wrap(),
             // An editable column never asks the policy, so it asks here.
             $withEnabledToggle

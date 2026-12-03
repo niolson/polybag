@@ -113,7 +113,7 @@ class ShippingMethod extends Model
     /**
      * The services the method lists. `excluded_from_rate_shopping` reserves
      * one for shipping rules: rate shopping skips it, whichever source sells
-     * it, while a Prefer rule can still buy it and a packer can still choose
+     * it, while a Try first rule can still buy it and a packer can still choose
      * it (shipping-rules PRD decision 1).
      *
      * @return BelongsToMany<CarrierService, $this>

@@ -61,6 +61,19 @@ class ChannelCondition implements ShippingRuleCondition
      * A channel deleted since the rule was written is unreadable: "is" would
      * never match again, and "is not" would match everything.
      */
+    public function clause(array $data): ?string
+    {
+        $channelId = $data['channel_id'] ?? null;
+        $operator = $data['operator'] ?? 'is';
+        $channel = is_numeric($channelId) ? Channel::find((int) $channelId)?->name : null;
+
+        if ($channel === null || ! in_array($operator, ['is', 'is_not'], true)) {
+            return null;
+        }
+
+        return $operator === 'is_not' ? "the channel is not {$channel}" : "the channel is {$channel}";
+    }
+
     public function evaluate(RuleContext $context, array $data): RuleConditionOutcome
     {
         $operator = $data['operator'] ?? 'is';

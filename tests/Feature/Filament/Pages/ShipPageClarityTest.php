@@ -346,8 +346,8 @@ it('shows what each shipping rule did in a read-only panel, linked to the rules 
         allRatesLate: false,
         selectedRateIndex: 0,
         ruleTrace: [
-            ['ruleId' => 1, 'ruleName' => 'Hawaii Priority', 'action' => 'Prefer', 'outcome' => 'not_matched', 'conditionLabel' => 'Destination', 'summary' => "didn't match (Destination)"],
-            ['ruleId' => 2, 'ruleName' => 'Over $40', 'action' => "Don't auto-buy", 'outcome' => 'matched', 'conditionLabel' => null, 'summary' => 'withheld 0 offers over $40.00 from automation'],
+            ['ruleId' => 1, 'ruleName' => 'Hawaii Priority', 'action' => 'Try first', 'outcome' => 'not_matched', 'conditionLabel' => 'Destination', 'summary' => "didn't match (Destination)", 'sentence' => 'When the destination is in US (AK, HI), try USPS Priority Mail first.'],
+            ['ruleId' => 2, 'ruleName' => 'Over $40', 'action' => "Don't buy automatically", 'outcome' => 'matched', 'conditionLabel' => null, 'summary' => 'kept 0 offers over $40.00 from automatic purchase', 'sentence' => "For every shipment, don't buy any rate over \$40.00 automatically."],
         ],
     )));
 
@@ -355,7 +355,8 @@ it('shows what each shipping rule did in a read-only panel, linked to the rules 
         ->assertSeeHtml('data-testid="shipping-rules-panel"')
         ->assertSee('Hawaii Priority')
         ->assertSee("Didn't match (Destination).")
-        ->assertSee('Withheld 0 offers over $40.00 from automation.')
+        ->assertSee('When the destination is in US (AK, HI), try USPS Priority Mail first.')
+        ->assertSee('Kept 0 offers over $40.00 from automatic purchase.')
         ->assertDontSeeHtml('data-testid="automation-decline"')
         ->assertSet('selectedRateIndex', 0);
 

@@ -14,7 +14,7 @@ use App\Services\RateSelector;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * What a shipping method allows a Prefer rule to pick from — ADR-0006
+ * What a shipping method allows a Try first rule to pick from — ADR-0006
  * decision 12, shipping-rules PRD decision 7.
  *
  * A rule picks within this and grants nothing. The sources are the method's
@@ -28,7 +28,7 @@ use Illuminate\Database\Eloquent\Builder;
  *
  * Quoted offers are held to the allowance where automation selects them
  * ({@see RateSelector::selectForAutomation()}). This answers the
- * same question ahead of any quote: for the blind purchase a Prefer rule
+ * same question ahead of any quote: for the blind purchase a Try first rule
  * names, and for the method page's "does nothing here" warning.
  */
 class MethodSourceAllowance
@@ -49,7 +49,7 @@ class MethodSourceAllowance
     }
 
     /**
-     * The priced kinds a Prefer rule sold through Any ranks across for this
+     * The priced kinds a Try first rule sold through Any ranks across for this
      * method. A blind purchase never enters it.
      *
      * @return list<PostageSourceKind>
@@ -74,7 +74,7 @@ class MethodSourceAllowance
     }
 
     /**
-     * Whether the blind purchase a Prefer rule sold through Shopify names is
+     * Whether the blind purchase a Try first rule sold through Shopify names is
      * one this method lets automation buy.
      */
     public function permitsPreference(RulePreference $preference, ShippingMethod $method): bool
@@ -94,7 +94,7 @@ class MethodSourceAllowance
     }
 
     /**
-     * What a Prefer rule names that this method's allowance doesn't permit:
+     * What a Try first rule names that this method's allowance doesn't permit:
      * services by name, or the source itself when the rule names no service.
      * Empty for any other action, which grants nothing to permit.
      *
@@ -102,7 +102,7 @@ class MethodSourceAllowance
      */
     public function unpermittedPreferTargets(ShippingRule $rule, ShippingMethod $method): array
     {
-        if ($rule->action !== ShippingRuleAction::Prefer) {
+        if ($rule->action !== ShippingRuleAction::TryFirst) {
             return [];
         }
 
@@ -123,10 +123,10 @@ class MethodSourceAllowance
 
     /**
      * The services this method excludes from rate shopping that no enabled
-     * Prefer rule in scope here could buy, by name. Automation never buys
+     * Try first rule in scope here could buy, by name. Automation never buys
      * them on this method (shipping-rules PRD decision 1).
      *
-     * A Prefer rule covers a service when it names it, or names no service
+     * A Try first rule covers a service when it names it, or names no service
      * through a priced source, and its Sold through could sell it here. A rule for every method counts, and so does one
      * scoped to particular clients: it buys the service for some shipments.
      *
@@ -140,13 +140,13 @@ class MethodSourceAllowance
             return [];
         }
 
-        // A Prefer rule naming no service prefers anything its source sells,
+        // A Try first rule naming no service prefers anything its source sells,
         // so it can buy a flagged service too, except through Shopify, where
         // naming none means Shopify's own choice.
         $preferRules = ShippingRule::query()
             ->active()
             ->forMethod($method->id)
-            ->where('action', ShippingRuleAction::Prefer)
+            ->where('action', ShippingRuleAction::TryFirst)
             ->where(fn (Builder $query) => $query
                 ->whereHas('targetServices', fn (Builder $query) => $query->whereKey($excluded))
                 ->orWhere(fn (Builder $query) => $query

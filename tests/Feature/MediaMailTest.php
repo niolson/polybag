@@ -197,7 +197,7 @@ it('does not let a Use rule naming Media Mail buy it for a package that does not
     $this->actingAs($user = User::factory()->create());
     $package = mediaMailPackage([Product::factory()->media()->create(), Product::factory()->create()]);
 
-    ShippingRule::factory()->prefer($this->mediaMail)->forMethods($this->method)->create();
+    ShippingRule::factory()->tryFirst($this->mediaMail)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -215,7 +215,7 @@ it('lets a Use rule naming Media Mail buy it for a package that qualifies', func
     $this->actingAs($user = User::factory()->create());
     $package = qualifyingMediaMailPackage();
 
-    ShippingRule::factory()->prefer($this->mediaMail)->forMethods($this->method)->create();
+    ShippingRule::factory()->tryFirst($this->mediaMail)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -450,7 +450,7 @@ it('does not let a rule pre-selecting Shopify Media Mail buy it for a package th
     // Media Mail alone, so nothing else could be bought in its place.
     $method->postageSources()->update(['unlisted_services' => 'none']);
 
-    ShippingRule::factory()->prefer($mediaMail)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($mediaMail)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
 
     $adapter = Mockery::mock(ShopifyAdapter::class);
     $adapter->makePartial();

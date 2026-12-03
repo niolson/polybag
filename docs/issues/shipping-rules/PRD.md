@@ -84,35 +84,44 @@ This amends ADR-0006 decision 7.
 
 ### 2. Three actions, applied in a fixed order
 
-> *Revisited 2026-12-02 in [`09`](issues/09-plain-action-names-and-also-compare.md) (`needs-triage`): five actions named by their effect, including a new Also compare.*
+> *Revisited 2026-12-02 in [`09`](issues/09-plain-action-names-and-also-compare.md), whose
+> Part 1 was built 2026-12-03: the actions are named for their effect. Don't offer is Never
+> use, Prefer is Try first, and Don't auto-buy is Don't buy automatically (with an optional
+> price within its targets) or Hold for a person. The target kind is gone. Also compare
+> comes in Part 2.*
 
-1. **Don't offer** (every match applies): removes offers from packers and automation, at
+1. **Never use** (every match applies): removes offers from packers and automation, at
    display **and at purchase**.
-2. **Don't auto-buy** (every match applies): removes offers from automation only. It has
-   three target kinds:
-   - **services / carriers**;
-   - **rates over a price** (decision 4);
-   - **everything**, which is how "hold for a person" is written.
-3. **Prefer** (the highest-priority match wins): buys the cheapest **on-time** offer among
-   its targets that survived steps 1–2, with on-time judged as rate shopping judges it.
-   When none of its targets is on time (or quoted at all, or allowed), it falls back to
-   rate shopping, which applies the method's late-rate policy. A Prefer rule never buys a
-   late target over an on-time alternative.
-4. **Rate shopping**, skipping flagged services.
+2. **Don't buy automatically** (every match applies): removes offers from automation only.
+   It names services, carriers or a *Sold through*, and may set a price (decision 4), which
+   applies within those targets ("UPS over $30"), or to every rate when it names none.
+3. **Hold for a person** (every match applies): automation buys nothing for the shipment.
+   It names nothing.
+4. **Try first** (the highest-priority match wins): buys the cheapest **on-time** offer
+   among its targets that survived steps 1–3, with on-time judged as rate shopping judges
+   it. When none of its targets is on time (or quoted at all, or allowed), it falls back to
+   rate shopping, which applies the method's late-rate policy. A Try first rule never buys
+   a late target over an on-time alternative.
+5. **Rate shopping**, skipping flagged services.
 
-- Priority orders Prefer rules only. A low-ranked exclusion still applies.
-- Prefer rules never merge. Two matching Prefer rules don't combine targets.
-- An exclusion beats a Prefer rule. "Never FedEx, except client X" is a negated client
+- Priority orders Try first rules only, and only they can be reordered. The other rules
+  sort by action, then name. A rule that becomes Try first goes to the bottom of their
+  order. A low-ranked exclusion still applies.
+- Try first rules never merge. Two matching Try first rules don't combine targets.
+- An exclusion beats a Try first rule. "Never FedEx, except client X" is a negated client
   condition on the exclusion.
-- **"X or nothing"** is a Prefer rule plus a Don't auto-buy rule with the same conditions.
-  For Amazon orders, the method's Amazon row on-time protection setting already refuses
-  every unprotected (direct) offer, so a rule is rarely needed.
-- A decline caused by Don't auto-buy reports that a packer can still buy, so batch ship
-  doesn't say "No shipping rates available".
+- **"X or nothing"** is a Try first rule plus a Don't buy automatically rule with the same
+  conditions. For Amazon orders, the method's Amazon row on-time protection setting
+  already refuses every unprotected (direct) offer, so a rule is rarely needed.
+- A decline caused by Don't buy automatically or Hold for a person reports that a packer can
+  still buy, so batch ship doesn't say "No shipping rates available". A hold says "held for
+  a person by" the rule.
+- Every rule reads as one sentence: "When the order value is at least $500, hold for a
+  person."
 
-Rejected: a separate Hold action (Don't auto-buy *everything* does the same job), and a
-Prefer "If none of these can be bought" setting (two rules or the protection setting cover
-it).
+Rejected: a Prefer "If none of these can be bought" setting (two rules or the protection
+setting cover it). A separate Hold action, first rejected here, was adopted in `09`: an
+empty Don't buy automatically should never mean "everything".
 
 ### 3. A decline is not an approval workflow
 
@@ -124,7 +133,8 @@ sign-off, which would need a saved hold, a queue and a role check.
 
 ### 4. Price limits
 
-*When [conditions] → Don't auto-buy rates over $X.* The limit compares against the quoted
+*When [conditions] → Don't buy automatically [targets] over $X.* With no targets, every
+rate over $X (`09`). Shopify's own choice is always within a price rule's targets. The limit compares against the quoted
 total, `RateResponse::$price`. Rates carry no currency, and every quote is USD, so the
 limit is USD. A rate with `priceUnknown` counts as over the limit.
 
@@ -166,20 +176,21 @@ A percentage of order value is a later option.
 
 > *Revisited 2026-12-02 in [`08`](issues/08-set-up-rule-services-from-the-rule.md) (`needs-triage`): the flag becomes *Bought by*, and saving a rule offers to list its services, and the method page offers to remove one no rule buys.*
 
-- **Don't offer** and **Don't auto-buy (services / carriers):** **Services** and
+- **Never use** and **Don't buy automatically:** **Services** and
   **Carriers** multi-selects. An offer matches when its service is listed or its carrier
   is listed. A carrier matches every offer it carries, including unmapped Amazon services.
-- **Prefer:** **Services** only. Carriers would make "the cheapest UPS" a preference,
+- **Try first:** **Services** only. Carriers would make "the cheapest UPS" a preference,
   which rate shopping within an exclusion already expresses.
 - **Sold through:** Any (the default) / Direct / Shopify / Amazon Buy Shipping. Shown only
-  when a rule's methods allow Shopify or Amazon postage. A Prefer rule sold through Shopify
+  when a rule's methods allow Shopify or Amazon postage. A Try first rule sold through Shopify
   or Amazon with **no services** means Shopify's own choice, or any Amazon offer.
-- A Prefer rule with *Sold through: Any* never selects a blind purchase: *Any* ranks priced
-  offers. "Ship Media Mail via Shopify" is Prefer USPS Media Mail, *Sold through: Shopify*.
+- A Try first rule with *Sold through: Any* never selects a blind purchase: *Any* ranks
+  priced offers. "Ship Media Mail via Shopify" is Try first USPS Media Mail, *Sold through:
+  Shopify*.
 - **A rule must name something:** at least one service or carrier, or a Sold through
-  narrower than Any. Don't auto-buy *everything* and *rates over a price* are explicit
-  kinds. This replaces `ShippingRule::assertCoherent()`.
-- A Prefer target **does nothing on a method** when the method's allowance doesn't permit
+  narrower than Any, or for Don't buy automatically a price. Hold for a person names
+  nothing (`09`). This replaces `ShippingRule::assertCoherent()`.
+- A Try first target **does nothing on a method** when the method's allowance doesn't permit
   it. That is decided by `MethodSourceAllowance` (listed services, plus source rows that
   allow unlisted services), not by the services list alone.
 
@@ -232,12 +243,12 @@ No audit-log entries are added.
 
 ## Example rules
 
-- Destination International, on Economy → Don't auto-buy everything
-- No conditions → Don't auto-buy rates over $40
-- Destination US / AK, HI and PR → Prefer USPS Priority Mail (listed, flagged)
-- Client X → Don't offer OnTrac
-- Residential, under 1 lb → Prefer USPS Ground Advantage
-- Order value over $500 → Don't auto-buy everything
+- Destination International, on Economy → Hold for a person
+- No conditions → Don't buy automatically any rate over $40
+- Destination US / AK, HI and PR → Try first USPS Priority Mail (listed, flagged)
+- Client X → Never use OnTrac
+- Residential, under 1 lb → Try first USPS Ground Advantage
+- Order value over $500 → Hold for a person
 
 ## Deferred
 

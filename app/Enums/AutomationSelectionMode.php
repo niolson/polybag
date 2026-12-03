@@ -7,7 +7,7 @@ namespace App\Enums;
  * decision 2).
  *
  * Rate shopping is the method's own choice, which skips a service the method
- * excludes from rate shopping. A Prefer rule's choice among its targets is
+ * excludes from rate shopping. A Try first rule's choice among its targets is
  * what that flag reserves such a service for, so it may buy one.
  */
 enum AutomationSelectionMode: string

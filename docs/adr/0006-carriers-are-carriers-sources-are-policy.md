@@ -52,6 +52,13 @@ while one matches, automation buys no blind purchase, whether a rule named it or
 method's sole choice. A blind purchase has no price to compare (decision 8). See the
 [shipping rules PRD](../issues/shipping-rules/PRD.md), decision 4.
 
+Amended 2026-12-03 (`shipping-rules/09` Part 1): the actions are named for their effect.
+Don't offer is *Never use*, Prefer is *Try first*, and Don't auto-buy splits in two: *Don't
+buy automatically*, whose optional price applies within its targets ("UPS over $30"), and
+*Hold for a person*, which names nothing. The target kind is gone. Shopify's own choice is
+always within a price rule's targets (decisions 7 and 8). *Also compare* is stored but not
+yet offered or applied (Part 2).
+
 Supersedes in part:
 
 - **ADR-0002.** The 2026-09-22 amendment's choice of the `Amazon` postage-source row as the
@@ -296,22 +303,26 @@ Shipping account can only be scoped to that client (ADR-0002).
 - **Rules never add a service.** The method's services and postage-source rows still
   answer "what does this method buy?". A listed service can instead be **reserved for
   rules**: its *Exclude from rate shopping* flag, on the method's service row, has rate
-  shopping skip it while a Prefer rule can still buy it and a packer can still choose
+  shopping skip it while a Try first rule can still buy it and a packer can still choose
   it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
   a mapped Amazon offer, a Shopify sole-choice blind purchase requesting it. An unmapped
   Amazon service and Shopify's own choice name no catalog service, so no flag reaches
-  them. "Ship Hawaii by USPS Priority" is Priority listed and flagged, plus one Prefer rule.
-- **Two exclusion strengths.** *Don't offer* removes an offer from packers and automation
-  alike. *Don't auto-buy* removes it from automation only, and a decline it causes names
-  the rule and says a packer can still buy. A carrier target matches every offer the
+  them. "Ship Hawaii by USPS Priority" is Priority listed and flagged, plus one Try first
+  rule.
+- **Two exclusion strengths.** *Never use* removes an offer from packers and automation
+  alike. *Don't buy automatically* removes it from automation only, optionally only above
+  a price, and a decline it causes names the rule and says a packer can still buy. *Hold
+  for a person* stops automation for the shipments it matches, and its decline says "held
+  for a person by" the rule. Every matching one applies, in that order. A carrier target matches every offer the
   carrier carries, mapped or not, so excluding OnTrac excludes every OnTrac service
   Amazon offers, including ones first offered later.
-- **Don't offer applies at purchase as well as display.** A packer's purchase of an offer
-  a Don't offer rule removes is refused, so a stale or forged selection can't buy it.
-- **Prefer buys only an on-time target.** The highest-priority matching Prefer rule buys
+- **Never use applies at purchase as well as display.** A packer's purchase of an offer
+  a Never use rule removes is refused, so a stale or forged selection can't buy it.
+- **Try first buys only an on-time target.** The highest-priority matching Try first rule buys
   the cheapest of its targets that survived the exclusions and is on time, judged as rate
   shopping judges it. With none on time, quoted or allowed, rate shopping decides under
-  the method's own late-rate policy. Prefer rules never merge, and an exclusion beats one.
+  the method's own late-rate policy. Try first rules never merge, and an exclusion beats
+  one. Priority orders only Try first rules.
 - A shipment with no method allows nothing, so no rule picks for it (decision 12).
 
 **8. Automation approval is removed.** *Amended 2026-12-01 (`shipping-rules/05`).* The
@@ -328,9 +339,10 @@ Shipping account can only be scoped to that client (ADR-0002).
   either.
 - Blind purchase keeps ADR-0003's explicit-choice rule, generalized: automation buys one
   only when a rule names it, or when Shopify is the method's only eligible source for the
-  package and yields exactly one offer, **and no Don't auto-buy price-limit rule matches
-  the package**. A price limit compares a quoted total, and a blind purchase has none, so
-  a matching limit blocks it either way. A packer can still buy it.
+  package and yields exactly one offer, **and no Don't buy automatically price rule matches
+  it**. A price compares a quoted total, and a blind purchase has none, so a matching
+  price rule blocks one within its targets either way, and Shopify's own choice, which
+  names no service until bought, always. A packer can still buy it.
 
 **9. A ship date follows the carrier expected to carry the parcel.** That carrier's cutoff
 and pickup days date the purchase:
@@ -427,7 +439,7 @@ alias.
   The likely shape is a default the seller can override.
 - **Per-client allowances.** Shipping methods are shared by every client, and approvals
   were per client. The connection's postage setting still gives per-client default-deny,
-  and a client-scoped Don't offer or Don't auto-buy rule can narrow. But two clients who want different
+  and a client-scoped Never use or Don't buy automatically rule can narrow. But two clients who want different
   allowances on the same method need a method each. The likely shape is a nullable
   client on the source-policy table, where a client's row overrides the method's row for
   that kind.

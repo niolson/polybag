@@ -26,6 +26,11 @@ abstract class NumericCondition implements ShippingRuleCondition
      */
     abstract protected function summaryLabel(): string;
 
+    /**
+     * What the clause is about: "the weight".
+     */
+    abstract protected function clauseSubject(): string;
+
     abstract protected function valueLabel(): string;
 
     abstract protected function maxValueLabel(): string;
@@ -89,6 +94,30 @@ abstract class NumericCondition implements ShippingRuleCondition
         return $this->unitIsPrefix()
             ? "{$label} {$operator} {$unit}{$value}"
             : "{$label} {$operator} {$value}{$unit}";
+    }
+
+    public function clause(array $data): ?string
+    {
+        $operator = $data['operator'] ?? '>=';
+        $value = $data['value'] ?? null;
+        $max = $data['max_value'] ?? $value;
+
+        if (! is_numeric($value) || ($operator === 'between' && ! is_numeric($max))) {
+            return null;
+        }
+
+        $amount = fn (mixed $number): string => $this->unitIsPrefix()
+            ? $this->unit().$number
+            : trim("{$number} {$this->unit()}");
+
+        $comparison = match ($operator) {
+            '>=' => 'is at least '.$amount($value),
+            '<=' => 'is at most '.$amount($value),
+            'between' => "is between {$amount($value)} and {$amount($max)}",
+            default => null,
+        };
+
+        return $comparison === null ? null : "{$this->clauseSubject()} {$comparison}";
     }
 
     public function evaluate(RuleContext $context, array $data): RuleConditionOutcome

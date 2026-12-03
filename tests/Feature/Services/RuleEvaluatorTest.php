@@ -37,14 +37,14 @@ it('returns empty result when no rules exist', function (): void {
         ->and($result->exclusions)->toBe([]);
 });
 
-it('scopes a Prefer rule to the quoted rates of its services, sold through any priced source', function (): void {
+it('scopes a Try first rule to the quoted rates of its services, sold through any priced source', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'USPS']);
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -55,13 +55,13 @@ it('scopes a Prefer rule to the quoted rates of its services, sold through any p
         ->and($result->preference->carrierServiceIds)->toBe([$service->id]);
 });
 
-it('scopes a Prefer rule naming a service sold on a connection to its quoted rates', function (): void {
+it('scopes a Try first rule naming a service sold on a connection to its quoted rates', function (): void {
     $service = amazonShippingGround();
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
     $direct = new RateResponse(carrier: Carrier::AMAZON_SHIPPING, serviceCode: 'std-us-swa-mfn', serviceName: 'Amazon Shipping Ground', price: 7.9, carrierServiceId: $service->id);
@@ -71,13 +71,13 @@ it('scopes a Prefer rule naming a service sold on a connection to its quoted rat
         ->and($result->preference?->matchesRate($direct))->toBeTrue();
 });
 
-it('excludes the services a Don\'t offer rule names', function (): void {
+it('excludes the services a Never use rule names', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'FedEx']);
     $service = CarrierService::factory()->fedexGround()->create(['carrier_id' => $carrier->id]);
     $method = ShippingMethod::factory()->create();
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->dontOffer()->forMethods($method)->targetingServices($service)->create();
+    ShippingRule::factory()->neverUse()->forMethods($method)->targetingServices($service)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -93,18 +93,18 @@ it('evaluates rules in priority order', function (): void {
     $shipment = ruleShipment()->create();
 
     // Ranked first
-    ShippingRule::factory()->prefer($groundService)->create([
+    ShippingRule::factory()->tryFirst($groundService)->create([
         'priority' => 0,
     ]);
 
     // Ranked second
-    ShippingRule::factory()->prefer($nextDayService)->create([
+    ShippingRule::factory()->tryFirst($nextDayService)->create([
         'priority' => 10,
     ]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
-    // The highest-ranked Prefer rule wins
+    // The highest-ranked Try first rule wins
     expect($result->preference->carrierServiceIds)->toBe([$groundService->id]);
 });
 
@@ -113,7 +113,7 @@ it('skips disabled rules', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($service)->disabled()->create();
+    ShippingRule::factory()->tryFirst($service)->disabled()->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -128,7 +128,7 @@ it('scopes rules to specific shipping method', function (): void {
     $shipment = Shipment::factory()->create(['shipping_method_id' => $methodA->id]);
 
     // Rule only applies to method B
-    ShippingRule::factory()->prefer($service)->forMethods($methodB)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($methodB)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -140,7 +140,7 @@ it('applies a rule listing no methods to every method', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($service)->create();
+    ShippingRule::factory()->tryFirst($service)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -148,17 +148,17 @@ it('applies a rule listing no methods to every method', function (): void {
         ->and($result->preference->carrierServiceIds)->toBe([$service->id]);
 });
 
-it('collects a Don\'t offer rule ranked above the Prefer rule that wins', function (): void {
+it('collects a Never use rule ranked above the Try first rule that wins', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'FedEx']);
     $excludeService = CarrierService::factory()->fedexGround()->create(['carrier_id' => $carrier->id]);
     $useService = CarrierService::factory()->fedexExpress()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->dontOffer()->targetingServices($excludeService)->create([
+    ShippingRule::factory()->neverUse()->targetingServices($excludeService)->create([
         'priority' => 0,
     ]);
 
-    ShippingRule::factory()->prefer($useService)->create([
+    ShippingRule::factory()->tryFirst($useService)->create([
         'priority' => 10,
     ]);
 
@@ -177,7 +177,7 @@ it('matches rule with weight condition when package weight satisfies operator', 
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
     ])->create();
 
@@ -192,7 +192,7 @@ it('skips rule with weight condition when weight does not match', function (): v
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 10]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
     ])->create();
 
@@ -207,7 +207,7 @@ it('matches weight between condition', function (): void {
     $shipment = ruleShipment()->create();
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 12]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => 'between', 'value' => 8, 'max_value' => 16]],
     ])->create();
 
@@ -224,7 +224,7 @@ it('matches a destination in one of its regions', function (): void {
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
@@ -241,7 +241,7 @@ it('skips a destination outside the regions the condition names', function (): v
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
@@ -258,7 +258,7 @@ it('matches Alaska by its region', function (): void {
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']]],
     ])->create();
 
@@ -272,7 +272,7 @@ it('matches a destination not in the US', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->international()->create();
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'not_in', 'countries' => ['US']]],
     ])->create();
 
@@ -291,7 +291,7 @@ it('matches a postal code prefix', function (): void {
         'validated_postal_code' => null,
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'postal_code', 'data' => ['operator' => 'starts_with', 'codes' => ['90', '10']]],
     ])->create();
 
@@ -308,7 +308,7 @@ it('skips a destination in a region the condition excludes', function (): void {
         'country' => 'US',
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'not_in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY']]],
     ])->create();
 
@@ -322,7 +322,7 @@ it('matches order_value condition', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['value' => 150.00]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
     ])->create();
 
@@ -340,7 +340,7 @@ it('matches item_count condition', function (): void {
         'quantity' => 2,
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'item_count', 'data' => ['operator' => '>=', 'value' => 5]],
     ])->create();
 
@@ -356,7 +356,7 @@ it('matches channel condition', function (): void {
     $channel = Channel::factory()->create();
     $shipment = ruleShipment()->create(['channel_id' => $channel->id]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'channel', 'data' => ['operator' => 'is', 'channel_id' => $channel->id]],
     ])->create();
 
@@ -371,7 +371,7 @@ it('skips channel is_not condition when channel matches', function (): void {
     $channel = Channel::factory()->create();
     $shipment = ruleShipment()->create(['channel_id' => $channel->id]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'channel', 'data' => ['operator' => 'is_not', 'channel_id' => $channel->id]],
     ])->create();
 
@@ -385,7 +385,7 @@ it('matches residential condition', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->residential()->create();
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'address_type', 'data' => ['type' => 'residential']],
     ])->create();
 
@@ -402,7 +402,7 @@ it('uses the conservative residential fallback when classification is unknown', 
         'validated_residential' => null,
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'address_type', 'data' => ['type' => 'residential']],
     ])->create();
 
@@ -416,7 +416,7 @@ it('skips residential condition when shipment is commercial', function (): void 
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->commercial()->create();
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'address_type', 'data' => ['type' => 'residential']],
     ])->create();
 
@@ -435,7 +435,7 @@ it('requires all conditions to match (AND logic)', function (): void {
     ]);
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
         ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
@@ -456,7 +456,7 @@ it('skips rule when one of multiple conditions fails', function (): void {
     ]);
     $package = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 20]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]], // Fails
         ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 100]],
@@ -472,7 +472,7 @@ it('matches rule with null conditions', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($service)->create([
+    ShippingRule::factory()->tryFirst($service)->create([
         'conditions' => null,
     ]);
 
@@ -486,7 +486,7 @@ it('matches rule with all of no conditions', function (): void {
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($service)->withConditions([])->create();
+    ShippingRule::factory()->tryFirst($service)->withConditions([])->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -506,7 +506,7 @@ it('uses calculated weight from items when no package provided', function (): vo
     ]);
 
     // Total calculated weight = 4 * 5 = 20 lbs
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
     ])->create();
 
@@ -524,7 +524,7 @@ it('uses validated address fields when available for destination conditions', fu
         'validated_state_or_province' => 'NY', // Corrected by validation
     ]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-CA', 'US-NY', 'US-TX']]],
     ])->create();
 
@@ -538,10 +538,10 @@ it('applies nothing for a rule with a condition it cannot read, and names the ru
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    $use = ShippingRule::factory()->prefer($service)->withConditions([$condition])->create([
+    $use = ShippingRule::factory()->tryFirst($service)->withConditions([$condition])->create([
         'name' => 'Unreadable use',
     ]);
-    $exclude = ShippingRule::factory()->dontOffer()->withConditions([$condition])->targetingServices($service)->create([
+    $exclude = ShippingRule::factory()->neverUse()->withConditions([$condition])->targetingServices($service)->create([
         'name' => 'Unreadable exclude',
     ]);
 
@@ -576,7 +576,7 @@ it('treats a rule as not matching when another condition definitely does not mat
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['state_or_province' => 'CA', 'validated_state_or_province' => 'CA']);
 
-    ShippingRule::factory()->dontOffer()->withConditions([
+    ShippingRule::factory()->neverUse()->withConditions([
         ['type' => 'destination', 'data' => ['operator' => 'in', 'countries' => ['US'], 'regions' => ['US-NY']]],
         ['type' => 'future_condition_type', 'data' => []],
     ])->targetingServices($service)->create();
@@ -588,16 +588,16 @@ it('treats a rule as not matching when another condition definitely does not mat
         ->and($result->excludes(ruleDirectRate($service)))->toBeFalse();
 });
 
-it('applies a Don\'t offer rule ranked below the Prefer rule that wins', function (): void {
+it('applies a Never use rule ranked below the Try first rule that wins', function (): void {
     $carrier = Carrier::factory()->create(['name' => 'FedEx']);
     $useService = CarrierService::factory()->fedexExpress()->create(['carrier_id' => $carrier->id]);
     $excludeService = CarrierService::factory()->fedexGround()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($useService)->create([
+    ShippingRule::factory()->tryFirst($useService)->create([
         'priority' => 0,
     ]);
-    ShippingRule::factory()->dontOffer()->targetingServices($excludeService)->create([
+    ShippingRule::factory()->neverUse()->targetingServices($excludeService)->create([
         'priority' => 10,
     ]);
 
@@ -618,7 +618,7 @@ it('does not apply a client-specific rule to a shipment belonging to a different
 
     $shipment = ruleShipment()->create(['client_id' => $clientB->id]);
 
-    ShippingRule::factory()->prefer($service)->forClients($clientA)->create();
+    ShippingRule::factory()->tryFirst($service)->forClients($clientA)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -632,7 +632,7 @@ it('applies a rule listing no clients to shipments from any client', function ()
     $client = Client::factory()->create();
     $shipment = ruleShipment()->create(['client_id' => $client->id]);
 
-    ShippingRule::factory()->prefer($service)->create();
+    ShippingRule::factory()->tryFirst($service)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -646,7 +646,7 @@ it('applies a client-specific rule only to shipments for that client', function 
     $client = Client::factory()->create();
     $shipment = ruleShipment()->create(['client_id' => $client->id]);
 
-    ShippingRule::factory()->prefer($service)->forClients($client)->create();
+    ShippingRule::factory()->tryFirst($service)->forClients($client)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -658,7 +658,7 @@ it('matches an Amazon program condition only on an order enrolled in that progra
     $service = CarrierService::factory()->uspsPriority()->create(['carrier_id' => $carrier->id]);
     $shipment = ruleShipment()->create(['metadata' => $metadata]);
 
-    ShippingRule::factory()->prefer($service)->withConditions([
+    ShippingRule::factory()->tryFirst($service)->withConditions([
         ['type' => 'amazon_program', 'data' => ['program' => $program]],
     ])->create();
 
@@ -681,7 +681,7 @@ it('matches an Amazon program condition only on an order enrolled in that progra
 
 /**
  * A shipment whose method lists every catalog service that exists when it is
- * created, so a Prefer rule for every method naming one of them may pick it. A shipment
+ * created, so a Try first rule for every method naming one of them may pick it. A shipment
  * with no method allows nothing (`carrier-catalog-reset/16`).
  */
 function ruleShipment(): ShipmentFactory
@@ -787,12 +787,12 @@ function ruleMethodAskingAmazon(array $services): ShippingMethod
     return $method;
 }
 
-it('prefers only the direct rate for a Prefer rule sold through Direct, never Amazon\'s', function (): void {
+it('prefers only the direct rate for a Try first rule sold through Direct, never Amazon\'s', function (): void {
     $ground = ruleUpsGround();
     $method = ruleMethodAskingAmazon([$ground]);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($ground)->soldThrough(ShippingRuleSoldThrough::Direct)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -801,12 +801,12 @@ it('prefers only the direct rate for a Prefer rule sold through Direct, never Am
         ->and($result->preference?->matchesRate(ruleAmazonOffer($ground)))->toBeFalse();
 });
 
-it('ranks one service across direct and Amazon for a Prefer rule sold through Any', function (): void {
+it('ranks one service across direct and Amazon for a Try first rule sold through Any', function (): void {
     $ground = ruleUpsGround();
     $method = ruleMethodAskingAmazon([$ground]);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($ground)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($ground)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -817,11 +817,11 @@ it('ranks one service across direct and Amazon for a Prefer rule sold through An
         ->and($result->preference?->matchesRate(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
 
-it('prefers any Amazon offer for a Prefer rule sold through Amazon with no services', function (): void {
+it('prefers any Amazon offer for a Try first rule sold through Amazon with no services', function (): void {
     $method = ruleMethodAskingAmazon([]);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -829,12 +829,12 @@ it('prefers any Amazon offer for a Prefer rule sold through Amazon with no servi
         ->and($result->preference?->matchesRate(ruleDirectRate(ruleUpsGround())))->toBeFalse();
 });
 
-it('names the Shopify blind purchase a Prefer rule sold through Shopify names, by the service\'s mapped code', function (): void {
+it('names the Shopify blind purchase a Try first rule sold through Shopify names, by the service\'s mapped code', function (): void {
     $row = ruleShopifyRow();
     $method = ruleAllowShopify(ruleMethodListing([$row]));
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($row)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($row)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -844,11 +844,11 @@ it('names the Shopify blind purchase a Prefer rule sold through Shopify names, b
         ->and($result->preference?->matchesRate(ruleDirectRate($row)))->toBeFalse();
 });
 
-it('names Shopify\'s own choice for a Prefer rule sold through Shopify with no services', function (): void {
+it('names Shopify\'s own choice for a Try first rule sold through Shopify with no services', function (): void {
     $method = ruleAllowShopify(ruleMethodListing([ruleUpsGround()]), auto: true);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
 
     expect(app(RuleEvaluator::class)->evaluate($shipment)->preference->blindPurchaseId())->toBe('Shopify:auto');
 });
@@ -858,21 +858,21 @@ it('names no blind purchase for a service Shopify has no mapping for', function 
     $method = ruleAllowShopify(ruleMethodListing([$ground]));
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->prefer($ground)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($ground)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
 
     expect(app(RuleEvaluator::class)->evaluate($shipment)->preference->blindPurchaseId())->toBeNull();
 });
 
-it('never merges Prefer rules: only the highest-ranked one counts, permitted here or not', function (): void {
+it('never merges Try first rules: only the highest-ranked one counts, permitted here or not', function (): void {
     $ground = ruleUpsGround();
     $unlisted = CarrierService::factory()->upsNextDay()->create(['carrier_id' => $ground->carrier_id]);
     $method = ruleMethodListing([$ground]);
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
     // The method doesn't list it, so automation rate shops rather than fall
-    // to the next Prefer rule (shipping-rules PRD decision 2).
-    ShippingRule::factory()->prefer($unlisted)->create(['priority' => 0]);
-    ShippingRule::factory()->prefer($ground)->create(['priority' => 10]);
+    // to the next Try first rule (shipping-rules PRD decision 2).
+    ShippingRule::factory()->tryFirst($unlisted)->create(['priority' => 0]);
+    ShippingRule::factory()->tryFirst($ground)->create(['priority' => 10]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -880,29 +880,29 @@ it('never merges Prefer rules: only the highest-ranked one counts, permitted her
         ->and($result->preference?->matchesRate(ruleDirectRate($ground)))->toBeFalse();
 });
 
-it('applies every exclusion whatever its rank, and keeps Don\'t auto-buy apart from Don\'t offer', function (): void {
+it('applies every exclusion whatever its rank, and keeps Don\'t buy automatically apart from Never use', function (): void {
     $ground = ruleUpsGround();
     $fedex = CarrierService::factory()->fedexGround()->create();
     $usps = CarrierService::factory()->uspsPriority()->create();
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->prefer($ground)->create(['priority' => 0]);
-    ShippingRule::factory()->dontOffer()->targetingServices($fedex)->create(['priority' => 10]);
-    ShippingRule::factory()->dontAutoBuy()->targetingServices($usps)->create(['name' => 'Review USPS', 'priority' => 20]);
+    ShippingRule::factory()->tryFirst($ground)->create(['priority' => 0]);
+    ShippingRule::factory()->neverUse()->targetingServices($fedex)->create(['priority' => 10]);
+    ShippingRule::factory()->dontBuyAutomatically()->targetingServices($usps)->create(['name' => 'Review USPS', 'priority' => 20]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
     expect($result->preference->carrierServiceIds)->toBe([$ground->id])
         ->and($result->excludes(ruleDirectRate($fedex)))->toBeTrue()
-        // Don't auto-buy binds automation only: packers still see it.
+        // Don't buy automatically binds automation only: packers still see it.
         ->and($result->excludes(ruleDirectRate($usps)))->toBeFalse()
         ->and($result->withholdingRuleFor(ruleDirectRate($usps))?->ruleName)->toBe('Review USPS')
         ->and($result->withholdingRuleFor(ruleDirectRate($ground)))->toBeNull();
 });
 
-it('withholds every offer for Don\'t auto-buy everything', function (): void {
+it('withholds every offer for Hold for a person', function (): void {
     $shipment = ruleShipment()->create();
-    ShippingRule::factory()->dontAutoBuyEverything()->create(['name' => 'International review']);
+    ShippingRule::factory()->holdForPerson()->create(['name' => 'International review']);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
     $auto = new BlindPurchaseOffer(ShopifyAdapter::CARRIER_NAME, ShopifyAdapter::SOURCE_LABEL, ShopifyAdapter::AUTO_SERVICE_CODE, ShopifyAdapter::AUTO_SELECTION_LABEL);
@@ -921,7 +921,7 @@ it('applies a rule only on its methods and for its clients', function (bool $onL
     $client = Client::factory()->create();
     $fedex = CarrierService::factory()->fedexGround()->create();
 
-    ShippingRule::factory()->dontOffer()->targetingServices($fedex)->forMethods($economy, $standard)->forClients($client)->create();
+    ShippingRule::factory()->neverUse()->targetingServices($fedex)->forMethods($economy, $standard)->forClients($client)->create();
 
     foreach ([$economy, $standard] as $method) {
         $shipment = Shipment::factory()->create([
@@ -941,8 +941,8 @@ it('picks nothing for a shipment with no method, and keeps its exclusions', func
     $excluded = CarrierService::factory()->fedexGround()->create();
     $shipment = Shipment::factory()->withoutShippingMethod()->create();
 
-    ShippingRule::factory()->dontOffer()->targetingServices($excluded)->create(['priority' => 0]);
-    ShippingRule::factory()->prefer(ruleUpsGround())->create(['priority' => 1]);
+    ShippingRule::factory()->neverUse()->targetingServices($excluded)->create(['priority' => 0]);
+    ShippingRule::factory()->tryFirst(ruleUpsGround())->create(['priority' => 1]);
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -950,11 +950,11 @@ it('picks nothing for a shipment with no method, and keeps its exclusions', func
         ->and($result->excludes(ruleDirectRate($excluded)))->toBeTrue();
 });
 
-it('excludes a service from every source for Don\'t offer sold through Any', function (): void {
+it('excludes a service from every source for Never use sold through Any', function (): void {
     $ground = ruleUpsGround();
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->dontOffer()->targetingServices($ground)->create();
+    ShippingRule::factory()->neverUse()->targetingServices($ground)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -968,7 +968,7 @@ it('narrows a carrier target by Sold through: UPS sold through Amazon leaves dir
     $ups = $ground->carrier;
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->dontOffer()->targetingCarriers($ups)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+    ShippingRule::factory()->neverUse()->targetingCarriers($ups)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -986,7 +986,7 @@ it('matches an offer whose service is listed or whose carrier is listed, across 
     $shipment = ruleShipment()->create();
 
     // A carrier plus another carrier's service is a valid exclusion.
-    ShippingRule::factory()->dontOffer()->targetingCarriers($onTrac)->targetingServices($fedexGround)->create();
+    ShippingRule::factory()->neverUse()->targetingCarriers($onTrac)->targetingServices($fedexGround)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -998,7 +998,7 @@ it('matches an offer whose service is listed or whose carrier is listed, across 
 it('matches every offer a source sells for a rule with no targets', function (): void {
     $shipment = ruleShipment()->create();
 
-    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
 
     $result = app(RuleEvaluator::class)->evaluate($shipment);
 
@@ -1026,15 +1026,15 @@ it('excludes Shopify blind purchases by source, by carrier or by the service a r
         selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
     );
 
-    ShippingRule::factory()->dontOffer()->targetingServices($row)->create();
+    ShippingRule::factory()->neverUse()->targetingServices($row)->create();
     $byService = app(RuleEvaluator::class)->evaluate($shipment);
 
     ShippingRule::query()->delete();
-    ShippingRule::factory()->dontOffer()->targetingCarriers($other->carrier)->create();
+    ShippingRule::factory()->neverUse()->targetingCarriers($other->carrier)->create();
     $byCarrier = app(RuleEvaluator::class)->evaluate($shipment);
 
     ShippingRule::query()->delete();
-    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
+    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
     $bySource = app(RuleEvaluator::class)->evaluate($shipment);
 
     expect($byService->excludesBlindOffer($offer($row)))->toBeTrue()
@@ -1052,7 +1052,7 @@ it('excludes Shopify blind purchases by source, by carrier or by the service a r
 it('reads conditions stored in any shape but match-all as unreadable, not as no conditions', function (string $stored): void {
     $service = ruleUpsGround();
     $shipment = ruleShipment()->create();
-    $rule = ShippingRule::factory()->dontOffer()->targetingServices($service)->create();
+    $rule = ShippingRule::factory()->neverUse()->targetingServices($service)->create();
 
     // Written past the model's cast, as a hand-edited or future row would be.
     DB::table('shipping_rules')->where('id', $rule->id)->update(['conditions' => $stored]);
@@ -1078,7 +1078,7 @@ it('reads conditions stored in any shape but match-all as unreadable, not as no 
 it('reads all of no conditions, or null, as no conditions', function (?string $stored): void {
     $service = ruleUpsGround();
     $shipment = ruleShipment()->create();
-    $rule = ShippingRule::factory()->dontOffer()->targetingServices($service)->create();
+    $rule = ShippingRule::factory()->neverUse()->targetingServices($service)->create();
 
     DB::table('shipping_rules')->where('id', $rule->id)->update(['conditions' => $stored]);
 
@@ -1095,7 +1095,7 @@ it('names an unreadable rule, whatever its scope', function (): void {
     $method = ShippingMethod::factory()->create(['name' => 'Economy']);
     $shipment = ruleShipment()->create(['shipping_method_id' => $method->id]);
 
-    ShippingRule::factory()->dontAutoBuyEverything()->forMethods($method)->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
+    ShippingRule::factory()->holdForPerson()->forMethods($method)->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
         'name' => 'Hold oversize',
     ]);
 
@@ -1109,7 +1109,7 @@ it('ignores an unreadable rule outside the shipment\'s scope', function (string 
     $client = Client::factory()->create();
     $shipment = ruleShipment()->create(['shipping_method_id' => $method->id, 'client_id' => $client->id]);
 
-    $factory = ShippingRule::factory()->dontAutoBuyEverything()->withConditions([['type' => 'future_condition_type', 'data' => []]]);
+    $factory = ShippingRule::factory()->holdForPerson()->withConditions([['type' => 'future_condition_type', 'data' => []]]);
 
     ($scope === 'method'
         ? $factory->forMethods(ShippingMethod::factory()->create())
@@ -1139,7 +1139,7 @@ it('matches an Offer at redemption by the kind of source that sold it', function
     };
     $offer->update(['carrier_service_id' => $service->id, 'carrier_id' => $service->carrier_id]);
 
-    ShippingRule::factory()->dontOffer()->targetingServices($service)->soldThrough($soldThrough)->create();
+    ShippingRule::factory()->neverUse()->targetingServices($service)->soldThrough($soldThrough)->create();
 
     expect(app(RuleEvaluator::class)->evaluate($shipment)->excludesOffer($offer->fresh()))->toBe($excluded);
 })->with([

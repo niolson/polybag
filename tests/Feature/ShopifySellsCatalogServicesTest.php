@@ -250,7 +250,7 @@ describe('unattended', function (): void {
             ->and($unruled->requiresAttendedSelection)->toBeTrue()
             ->and($bought)->toHaveCount(0);
 
-        ShippingRule::factory()->prefer($this->groundAdvantage)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+        ShippingRule::factory()->tryFirst($this->groundAdvantage)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
         $ruled = app(PackageShippingWorkflow::class)->autoShip(
             $package->fresh(),
@@ -365,7 +365,7 @@ describe('the source policy', function (): void {
 
         $form = Livewire::test(CreateShippingRule::class)
             ->fillForm([
-                'action' => ShippingRuleAction::Prefer->value,
+                'action' => ShippingRuleAction::TryFirst->value,
                 'shippingMethods' => [$method->id],
             ]);
 

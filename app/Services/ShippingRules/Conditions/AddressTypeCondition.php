@@ -57,6 +57,13 @@ class AddressTypeCondition implements ShippingRuleCondition
         return self::TYPES[$data['type'] ?? ''] ?? null;
     }
 
+    public function clause(array $data): ?string
+    {
+        $type = self::TYPES[$data['type'] ?? ''] ?? null;
+
+        return $type === null ? null : 'the address is '.strtolower($type);
+    }
+
     public function evaluate(RuleContext $context, array $data): RuleConditionOutcome
     {
         $type = $data['type'] ?? null;

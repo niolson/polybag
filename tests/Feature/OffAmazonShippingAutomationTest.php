@@ -104,11 +104,11 @@ function cheaperDirectRate(Package $package): void
     app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
 }
 
-function ruleNamingAmazonShippingGround(Package $package, ShippingRuleAction $action = ShippingRuleAction::Prefer): void
+function ruleNamingAmazonShippingGround(Package $package, ShippingRuleAction $action = ShippingRuleAction::TryFirst): void
 {
     ShippingRule::factory()
         ->state(['action' => $action])
-        ->soldThrough($action === ShippingRuleAction::Prefer ? ShippingRuleSoldThrough::Direct : ShippingRuleSoldThrough::Any)
+        ->soldThrough($action === ShippingRuleAction::TryFirst ? ShippingRuleSoldThrough::Direct : ShippingRuleSoldThrough::Any)
         ->forMethods($package->shipment->shippingMethod)
         ->targetingServices(amazonShippingGround())
         ->create();
@@ -154,7 +154,7 @@ it('pre-selects Amazon Shipping Ground on the Ship page under a Direct rule nami
 });
 
 it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
-    ruleNamingAmazonShippingGround($this->package, ShippingRuleAction::DontOffer);
+    ruleNamingAmazonShippingGround($this->package, ShippingRuleAction::NeverUse);
 
     expect(app(PackageShippingWorkflow::class)->prepareRates($this->package)->rateOptions)->toBe([]);
 
@@ -163,13 +163,13 @@ it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
     expect($item->status)->toBe(LabelBatchItemStatus::Failed)
         ->and($item->error_message)->toStartWith('No shipping rates available for this package.')
         // The trace's short form names the rule that removed it.
-        ->and($item->error_message)->toContain('removed 1 offer');
+        ->and($item->error_message)->toContain('hid 1 offer from packers and automation');
 
     Saloon::assertNotSent(PurchaseShipment::class);
 });
 
 it('is not dropped by a rule excluding Amazon Buy Shipping', function (): void {
-    ShippingRule::factory()->dontOffer()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($this->package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($this->package->shipment->shippingMethod)->create();
 
     expect(batchShip($this->package)->status)->toBe(LabelBatchItemStatus::Success);
     Saloon::assertSent(PurchaseShipment::class);

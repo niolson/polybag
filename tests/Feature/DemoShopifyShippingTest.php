@@ -240,7 +240,7 @@ it('keeps a rule that selects Shopify Shipping from buying it on a live store in
     $package = liveStoreDemoPackage();
     $source = registerLiveStoreDemoBlindSource();
 
-    ShippingRule::factory()->prefer()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,

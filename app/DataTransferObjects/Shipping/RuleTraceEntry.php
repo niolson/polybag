@@ -70,8 +70,9 @@ readonly class RuleTraceEntry
     }
 
     /**
-     * What happened, as it follows the rule's name: "removed 2 offers",
-     * "fell back to rate shopping: none of its targets was offered".
+     * What happened, as it follows the rule's name: "hid 2 offers from
+     * packers and automation", "held the shipment for a person", "fell back
+     * to rate shopping: none of its targets was offered".
      */
     public function summary(): string
     {
@@ -89,14 +90,16 @@ readonly class RuleTraceEntry
 
         return match ($this->effect) {
             null => 'matched',
-            RuleTraceEffect::RemovedOffers => 'removed '.$this->offers(),
-            RuleTraceEffect::WithheldOffers => $this->priceLimit === null
-                ? 'withheld '.$this->offers().' from automation'
-                : 'withheld '.$this->offers().' over $'.number_format($this->priceLimit, 2).' from automation',
+            RuleTraceEffect::RemovedOffers => 'hid '.$this->offers().' from packers and automation',
+            RuleTraceEffect::WithheldOffers => match (true) {
+                $this->action === ShippingRuleAction::HoldForPerson => 'held the shipment for a person',
+                $this->priceLimit === null => 'kept '.$this->offers().' from automatic purchase',
+                default => 'kept '.$this->offers().' over $'.number_format($this->priceLimit, 2).' from automatic purchase',
+            },
             RuleTraceEffect::Preferred => 'picked its target',
             RuleTraceEffect::FellBack => 'fell back to rate shopping: '.($this->fallback?->reason() ?? 'nothing it names could be bought'),
             RuleTraceEffect::DoesNothingOnMethod => 'does nothing on this method',
-            RuleTraceEffect::Outranked => 'outranked by a higher-priority Prefer rule',
+            RuleTraceEffect::Outranked => 'outranked by a Try first rule earlier in the order',
         };
     }
 

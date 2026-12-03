@@ -39,11 +39,12 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersHeldForSourceTerms  Blind offers a rule or the sole-choice rule would have bought, refused for the same reason
      * @param  string|null  $sourceTermsDestination  The destination country that held them
      * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition that can't be checked. Automation declines while there is one
-     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't auto-buy rule withheld from automation. A packer can still buy them
-     * @param  list<string>  $withholdingRuleNames  The Don't auto-buy rules that withheld a rate or blind purchase, as a decline reason names them
-     * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Prefer rule buys them; a packer can still choose them
+     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't buy automatically or Hold for a person rule withheld from automation. A packer can still buy them
+     * @param  list<string>  $withholdingRuleNames  The Don't buy automatically rules that withheld a rate or blind purchase, as a decline reason names them
+     * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Try first rule buys them; a packer can still choose them
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersReservedForRules  Blind offers requesting such a service, left out of the sole-choice count for the same reason
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Each source whose blind purchase automation would have bought but a price-limit rule withheld, as a packer reads it, with that rule's name
+     * @param  list<string>  $holdingRuleNames  The Hold for a person rules that held the shipment, as a decline reason names them
      * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log (shipping-rules PRD decision 10)
      */
     public function __construct(
@@ -67,6 +68,7 @@ readonly class UnattendedRateSelection
         public ?Collection $reservedForRules = null,
         public ?Collection $blindOffersReservedForRules = null,
         public array $blindOffersStoppedByPriceLimits = [],
+        public array $holdingRuleNames = [],
         public RuleTrace $trace = new RuleTrace,
     ) {
         if ($rate !== null && $blindOffer !== null) {
@@ -190,21 +192,24 @@ readonly class UnattendedRateSelection
     }
 
     /**
-     * The same selection, naming the Don't auto-buy rules that withheld
-     * something a packer can still buy, which makes a person the buyer.
+     * The same selection, naming the Don't buy automatically and Hold for a
+     * person rules that withheld something a packer can still buy, which
+     * makes a person the buyer.
      *
-     * @param  list<string>  $ruleNames
+     * @param  list<string>  $ruleNames  Don't buy automatically
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Source label => the price-limit rule that withheld its blind purchase
+     * @param  list<string>  $holdingRuleNames  Hold for a person
      */
-    public function withholdingRules(array $ruleNames, array $blindOffersStoppedByPriceLimits = []): self
+    public function withholdingRules(array $ruleNames, array $blindOffersStoppedByPriceLimits = [], array $holdingRuleNames = []): self
     {
-        if ($ruleNames === []) {
+        if ($ruleNames === [] && $holdingRuleNames === []) {
             return $this;
         }
 
         return $this->copy([
             'attendedAlternativeAvailable' => true,
             'withholdingRuleNames' => array_values(array_unique([...$this->withholdingRuleNames, ...$ruleNames])),
+            'holdingRuleNames' => array_values(array_unique([...$this->holdingRuleNames, ...$holdingRuleNames])),
             'blindOffersStoppedByPriceLimits' => [...$this->blindOffersStoppedByPriceLimits, ...$blindOffersStoppedByPriceLimits],
         ]);
     }
@@ -229,16 +234,25 @@ readonly class UnattendedRateSelection
     }
 
     /**
-     * Whether a Don't auto-buy rule withheld anything automation would
-     * otherwise have considered.
+     * Whether a Don't buy automatically or Hold for a person rule withheld
+     * anything automation would otherwise have considered.
      */
     public function withheldByRulesAnything(): bool
     {
-        return $this->withholdingRuleNames !== [];
+        return $this->withholdingRuleNames !== [] || $this->holdingRuleNames !== [];
     }
 
     /**
-     * "Not bought automatically: rule “International review”."
+     * Whether only Hold for a person rules stood in the way.
+     */
+    public function heldForPersonOnly(): bool
+    {
+        return $this->holdingRuleNames !== [] && $this->withholdingRuleNames === [];
+    }
+
+    /**
+     * "Held for a person by “International review”." and "Not bought
+     * automatically: rule “Over $40”."
      *
      * When a price limit is what stopped a blind purchase automation would
      * otherwise have bought, a sentence says so, because the rule names no
@@ -247,9 +261,19 @@ readonly class UnattendedRateSelection
      */
     public function ruleDeclineReason(): string
     {
-        $rules = implode(', ', array_map(fn (string $name): string => "“{$name}”", $this->withholdingRuleNames));
+        $quoted = fn (array $names): string => implode(', ', array_map(fn (string $name): string => "“{$name}”", $names));
 
-        $reason = 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$rules}.";
+        $sentences = [];
+
+        if ($this->holdingRuleNames !== []) {
+            $sentences[] = "Held for a person by {$quoted($this->holdingRuleNames)}.";
+        }
+
+        if ($this->withholdingRuleNames !== []) {
+            $sentences[] = 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$quoted($this->withholdingRuleNames)}.";
+        }
+
+        $reason = implode(' ', $sentences);
 
         foreach ($this->blindOffersStoppedByPriceLimits as $source => $rule) {
             $reason .= " {$source} skipped: rule “{$rule}” sets a price limit, and a {$source} label has no price until it is bought.";

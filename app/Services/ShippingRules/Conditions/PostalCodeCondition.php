@@ -84,6 +84,22 @@ class PostalCodeCondition implements ShippingRuleCondition
             .($more > 0 ? " +{$more} more" : '');
     }
 
+    public function clause(array $data): ?string
+    {
+        $operator = $data['operator'] ?? null;
+        $codes = self::codes($data['codes'] ?? null);
+
+        if (! is_string($operator) || ! array_key_exists($operator, self::OPERATORS) || $codes === []) {
+            return null;
+        }
+
+        $more = count($codes) - self::SUMMARY_LIMIT;
+
+        return 'the postal code '.lcfirst(self::OPERATORS[$operator]).' '
+            .implode(', ', array_slice($codes, 0, self::SUMMARY_LIMIT))
+            .($more > 0 ? " +{$more} more" : '');
+    }
+
     public function evaluate(RuleContext $context, array $data): RuleConditionOutcome
     {
         $operator = $data['operator'] ?? null;

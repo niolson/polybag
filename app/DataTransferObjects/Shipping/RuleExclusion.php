@@ -6,19 +6,22 @@ use App\Enums\PostageSourceKind;
 use App\Models\ShippingOffer;
 
 /**
- * What one Don't offer or Don't auto-buy rule matches (shipping-rules PRD
- * decision 7).
+ * What one Never use, Don't buy automatically or Hold for a person rule
+ * matches (shipping-rules PRD decision 7, `shipping-rules/09` decision 1).
  *
  * An offer matches when its service is listed or its carrier is. The carrier
  * is the one expected to carry the parcel, so a rule naming OnTrac matches an
  * Amazon offer for an OnTrac service nobody has mapped. A source narrows that:
  * the offer must also be sold through it. With no services or carriers, the
- * source alone is the match. *Everything* matches every offer.
+ * source alone is the match. Hold for a person (`everything`) matches every
+ * offer.
  *
- * A price limit (shipping-rules PRD decision 4) has its own matching, never
- * the "no targets" branch, which would match every rate: a rate matches when
- * its quoted total is over the limit or unknown, and every blind purchase
- * matches, since it has no price to compare.
+ * A price limit (shipping-rules PRD decision 4) applies within those targets:
+ * a rate they match is withheld when its quoted total is over the limit or
+ * unknown. With no targets, that is every rate. A blind purchase has no price,
+ * so one the targets match counts as over it, and Shopify's own choice, which
+ * names no carrier or service until it is bought, is always within a price
+ * rule's targets: "UPS over $30" could not otherwise rule it out.
  */
 readonly class RuleExclusion
 {
@@ -29,7 +32,7 @@ readonly class RuleExclusion
      * @param  list<int>  $carrierServiceIds  Catalog services it matches
      * @param  list<int>  $carrierIds  Carriers whose every offer it matches
      * @param  bool  $everything  Whether it matches every offer, blind purchases included
-     * @param  float|null  $priceLimit  The USD total a rate must not exceed, for a *rates over a price* rule
+     * @param  float|null  $priceLimit  The USD total a rate it matches must not exceed, for a Don't buy automatically rule that sets one
      */
     public function __construct(
         public int $ruleId,
@@ -48,11 +51,8 @@ readonly class RuleExclusion
 
     public function matchesRate(RateResponse $rate): bool
     {
-        if ($this->priceLimit !== null) {
-            return $this->isOverPriceLimit($rate);
-        }
-
-        return $this->matches($rate->sourceKind(), $rate->carrierId, $rate->carrierServiceId);
+        return $this->matches($rate->sourceKind(), $rate->carrierId, $rate->carrierServiceId)
+            && ($this->priceLimit === null || $this->isOverPriceLimit($rate));
     }
 
     /**
@@ -68,13 +68,14 @@ readonly class RuleExclusion
     }
 
     /**
-     * A blind offer requesting a service matches as a rate for it would.
-     * Shopify's own choice names no carrier or service before it is bought, so
-     * only a rule naming neither matches it.
+     * A blind offer requesting a service matches as a rate for it would, and
+     * under a price limit counts as over it. Shopify's own choice names no
+     * carrier or service before it is bought, so only a rule naming neither
+     * matches it, except a price rule, which always does.
      */
     public function matchesBlindOffer(BlindPurchaseOffer $offer): bool
     {
-        if ($this->priceLimit !== null) {
+        if ($this->priceLimit !== null && $offer->isSourceChoice()) {
             return true;
         }
 

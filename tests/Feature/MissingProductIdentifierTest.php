@@ -58,7 +58,7 @@ function mockCarrierMethod(): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     return $method;
 }

@@ -699,7 +699,7 @@ function readinessCarrier(int $sales = 0): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->prefer($service)->forMethods($method)->create();
+    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
@@ -819,7 +819,7 @@ describe('at purchase', function (): void {
         $service = CarrierService::factory()->create(['carrier_id' => $uspsCarrier->id, 'name' => 'USPS Intl', 'service_code' => 'USPS_INTL', 'active' => true]);
         $uspsMethod = ShippingMethod::factory()->create();
         $uspsMethod->carrierServices()->attach($service->id);
-        ShippingRule::factory()->prefer($service)->forMethods($uspsMethod)->create();
+        ShippingRule::factory()->tryFirst($service)->forMethods($uspsMethod)->create();
 
         $adapter = Mockery::mock(DirectCarrierAdapter::class);
         $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());

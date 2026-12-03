@@ -57,6 +57,13 @@ class AmazonProgramCondition implements ShippingRuleCondition
         return $program ? "Amazon {$program->getLabel()}" : null;
     }
 
+    public function clause(array $data): ?string
+    {
+        $program = self::program($data);
+
+        return $program ? "the order is Amazon {$program->getLabel()}" : null;
+    }
+
     public function evaluate(RuleContext $context, array $data): RuleConditionOutcome
     {
         $program = self::program($data);

@@ -3,12 +3,14 @@
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\RuleExclusion;
+use App\Enums\PostageSourceKind;
 use App\Models\ShippingOffer;
 
 /**
- * Don't auto-buy *rates over a price* (shipping-rules PRD decision 4).
+ * Don't buy automatically with a price (shipping-rules PRD decision 4,
+ * `shipping-rules/09` decision 1).
  */
-function priceLimitRate(float $price, bool $priceUnknown = false, ?int $carrierServiceId = 3): RateResponse
+function priceLimitRate(float $price, bool $priceUnknown = false, ?int $carrierServiceId = 3, int $carrierId = 1): RateResponse
 {
     return new RateResponse(
         carrier: 'USPS',
@@ -17,7 +19,7 @@ function priceLimitRate(float $price, bool $priceUnknown = false, ?int $carrierS
         price: $price,
         priceUnknown: $priceUnknown,
         carrierServiceId: $carrierServiceId,
-        carrierId: 1,
+        carrierId: $carrierId,
     );
 }
 
@@ -61,4 +63,36 @@ it('is never read at an Offer\'s purchase, which a price limit does not bind', f
     $limit = new RuleExclusion(ruleId: 1, ruleName: 'Over $40', priceLimit: 40.0);
 
     expect(fn (): bool => $limit->matchesOffer(new ShippingOffer))->toThrow(LogicException::class);
+});
+
+/*
+| "Don't buy automatically UPS over $30": the price applies within the
+| rule's targets. Carrier 2 is UPS, carrier 1 USPS.
+*/
+
+it('withholds only UPS rates over $30', function (): void {
+    $upsOver30 = new RuleExclusion(ruleId: 1, ruleName: 'Expensive UPS', carrierIds: [2], priceLimit: 30.0);
+
+    expect($upsOver30->matchesRate(priceLimitRate(31.00, carrierServiceId: 7, carrierId: 2)))->toBeTrue()
+        ->and($upsOver30->matchesRate(priceLimitRate(29.00, carrierServiceId: 7, carrierId: 2)))->toBeFalse()
+        ->and($upsOver30->matchesRate(priceLimitRate(0.0, priceUnknown: true, carrierServiceId: 7, carrierId: 2)))->toBeTrue()
+        // USPS, however expensive, is not UPS.
+        ->and($upsOver30->matchesRate(priceLimitRate(99.00)))->toBeFalse();
+});
+
+it('stops Shopify\'s own choice under any price rule, but a blind purchase for a known service only within its targets', function (): void {
+    $upsOver30 = new RuleExclusion(ruleId: 1, ruleName: 'Expensive UPS', carrierIds: [2], priceLimit: 30.0);
+
+    expect($upsOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'auto', "Shopify's choice")))->toBeTrue()
+        ->and($upsOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'usps:Priority', 'USPS Priority Mail', carrierServiceId: 3, carrierId: 1)))->toBeFalse()
+        ->and($upsOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'ups:Ground', 'UPS Ground', carrierServiceId: 7, carrierId: 2)))->toBeTrue();
+});
+
+it('narrows a price by its source too', function (): void {
+    $amazonOver30 = new RuleExclusion(ruleId: 1, ruleName: 'Expensive Amazon', kind: PostageSourceKind::Amazon, priceLimit: 30.0);
+
+    // A direct rate is not sold through Amazon.
+    expect($amazonOver30->matchesRate(priceLimitRate(99.00)))->toBeFalse()
+        // Shopify's own choice is always within a price rule's targets.
+        ->and($amazonOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'auto', "Shopify's choice")))->toBeTrue();
 });

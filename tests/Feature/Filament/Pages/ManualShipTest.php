@@ -173,7 +173,7 @@ it('uses the account auto-ship setting and redirects attended-only options to th
     expect(session('ship_return_url'))->toBe('/manual-ship');
 });
 
-it('auto ships under the shipping rules, and sends a Don\'t auto-buy decline to the Ship page with the rule as the reason', function (): void {
+it('auto ships under the shipping rules, and sends a Don\'t buy automatically decline to the Ship page with the rule as the reason', function (): void {
     auth()->user()->update(['auto_ship_enabled' => true]);
     app(CarrierRegistry::class)->reset();
 
@@ -183,7 +183,7 @@ it('auto ships under the shipping rules, and sends a Don\'t auto-buy decline to 
     $service = CarrierService::factory()->create(['carrier_id' => $carrier->id, 'name' => 'Ground', 'service_code' => 'GROUND', 'active' => true]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->dontAutoBuyEverything()->forMethods($method)->create(['name' => 'Manual review']);
+    ShippingRule::factory()->holdForPerson()->forMethods($method)->create(['name' => 'Manual review']);
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
@@ -213,7 +213,7 @@ it('auto ships under the shipping rules, and sends a Don\'t auto-buy decline to 
             'length' => 6,
         ])
         ->call('ship')
-        ->assertNotified('Not Bought Automatically');
+        ->assertNotified('Held for a Person');
 
     $package = Package::whereRelation('shipment', 'shipment_reference', 'MAN-RULE-1')->firstOrFail();
 

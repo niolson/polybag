@@ -3,7 +3,7 @@
 namespace App\Enums;
 
 /**
- * Why a Prefer rule's targets left automation nothing to buy, so it fell back
+ * Why a Try first rule's targets left automation nothing to buy, so it fell back
  * to rate shopping (shipping-rules PRD decision 2).
  */
 enum PreferFallback: string

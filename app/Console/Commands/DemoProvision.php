@@ -6,7 +6,6 @@ use App\Enums\AppMode;
 use App\Enums\ImportExistingBehavior;
 use App\Enums\Role;
 use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleTargetKind;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -430,7 +429,7 @@ class DemoProvision extends Command
             $method->carrierServices()->syncWithoutDetaching([$priority->id => ['excluded_from_rate_shopping' => true]]);
 
             $rule->fill([
-                'action' => ShippingRuleAction::Prefer,
+                'action' => ShippingRuleAction::TryFirst,
                 'conditions' => ShippingRule::allOf([[
                     'type' => 'destination',
                     'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_COUNTRIES, 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']],
@@ -450,8 +449,7 @@ class DemoProvision extends Command
             }
 
             $rule->fill([
-                'action' => ShippingRuleAction::DontAutoBuy,
-                'target_kind' => ShippingRuleTargetKind::Everything,
+                'action' => ShippingRuleAction::HoldForPerson,
                 'conditions' => ShippingRule::allOf([[
                     'type' => 'destination',
                     'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_INTERNATIONAL],
@@ -465,8 +463,7 @@ class DemoProvision extends Command
 
         $this->provisionExampleRule(self::RULE_PRICE_LIMIT, function (ShippingRule $rule): ?string {
             $rule->fill([
-                'action' => ShippingRuleAction::DontAutoBuy,
-                'target_kind' => ShippingRuleTargetKind::Price,
+                'action' => ShippingRuleAction::DontBuyAutomatically,
                 'price_limit' => 40,
                 'conditions' => ShippingRule::allOf([]),
             ])->save();

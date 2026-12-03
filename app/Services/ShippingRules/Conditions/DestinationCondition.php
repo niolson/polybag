@@ -165,6 +165,33 @@ class DestinationCondition implements ShippingRuleCondition
         return ($read['negated'] ? 'Not in ' : 'In ').implode(', ', $parts).($more > 0 ? " +{$more} more" : '');
     }
 
+    public function clause(array $data): ?string
+    {
+        $read = self::read($data);
+
+        if ($read === null) {
+            return null;
+        }
+
+        $is = $read['negated'] ? 'is not' : 'is';
+
+        if ($read['preset'] !== self::PRESET_COUNTRIES) {
+            return "the destination {$is} ".strtolower(self::PRESETS[$read['preset']]);
+        }
+
+        if ($read['countries'] === []) {
+            return null;
+        }
+
+        $parts = array_map(
+            fn (string $country): string => $this->summarizeCountry($country, $read['regions'][$country] ?? []),
+            array_slice($read['countries'], 0, self::SUMMARY_LIMIT),
+        );
+        $more = count($read['countries']) - self::SUMMARY_LIMIT;
+
+        return "the destination {$is} in ".implode(', ', $parts).($more > 0 ? " +{$more} more" : '');
+    }
+
     /**
      * Domestic and International are worked out from the Location's country,
      * so with no Location, or one with no country, they can't be read. A
