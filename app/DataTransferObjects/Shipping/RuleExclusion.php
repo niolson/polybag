@@ -20,8 +20,9 @@ use App\Models\ShippingOffer;
  * a rate they match is withheld when its quoted total is over the limit or
  * unknown. With no targets, that is every rate. A blind purchase has no price,
  * so one the targets match counts as over it, and Shopify's own choice, which
- * names no carrier or service until it is bought, is always within a price
- * rule's targets: "UPS over $30" could not otherwise rule it out.
+ * names no carrier or service until it is bought, is within a price rule's
+ * targets whatever they name, so long as its Sold through allows Shopify:
+ * "UPS over $30" could not otherwise rule it out.
  */
 readonly class RuleExclusion
 {
@@ -71,12 +72,13 @@ readonly class RuleExclusion
      * A blind offer requesting a service matches as a rate for it would, and
      * under a price limit counts as over it. Shopify's own choice names no
      * carrier or service before it is bought, so only a rule naming neither
-     * matches it, except a price rule, which always does.
+     * matches it, except a price rule, which does whatever it names, unless
+     * its Sold through rules out Shopify.
      */
     public function matchesBlindOffer(BlindPurchaseOffer $offer): bool
     {
         if ($this->priceLimit !== null && $offer->isSourceChoice()) {
-            return true;
+            return $this->kind === null || $this->kind === PostageSourceKind::Shopify;
         }
 
         return $this->matches(PostageSourceKind::Shopify, $offer->carrierId, $offer->carrierServiceId);

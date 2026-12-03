@@ -1320,6 +1320,15 @@ it('stops Shopify\'s own choice under "Don\'t buy automatically UPS over $30"', 
     $source->shouldNotHaveReceived('createShipment');
 });
 
+it('buys Shopify\'s own choice under a price rule sold through Amazon Buy Shipping', function (): void {
+    $package = blindPurchasePackage();
+    allowBlindPurchase($package);
+    registerBlindSource();
+    ShippingRule::factory()->dontBuyAutomatically(over: 30)->soldThrough(ShippingRuleSoldThrough::Amazon)->create(['name' => 'Expensive Amazon']);
+
+    expect(app(UnattendedRateSelector::class)->select($package)->blindOffer?->id())->toBe(shopifyBlindOffer()->id());
+});
+
 it('buys a Shopify blind purchase for a USPS service under "Don\'t buy automatically UPS over $30"', function (): void {
     $package = blindPurchasePackage();
     allowBlindPurchase($package);

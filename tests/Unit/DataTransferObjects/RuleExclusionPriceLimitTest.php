@@ -88,11 +88,14 @@ it('stops Shopify\'s own choice under any price rule, but a blind purchase for a
         ->and($upsOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'ups:Ground', 'UPS Ground', carrierServiceId: 7, carrierId: 2)))->toBeTrue();
 });
 
-it('narrows a price by its source too', function (): void {
+it('narrows a price by its source too, Shopify\'s own choice included', function (): void {
+    $ownChoice = new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'auto', "Shopify's choice");
     $amazonOver30 = new RuleExclusion(ruleId: 1, ruleName: 'Expensive Amazon', kind: PostageSourceKind::Amazon, priceLimit: 30.0);
+    $shopifyOver30 = new RuleExclusion(ruleId: 2, ruleName: 'Expensive Shopify', kind: PostageSourceKind::Shopify, priceLimit: 30.0);
 
     // A direct rate is not sold through Amazon.
     expect($amazonOver30->matchesRate(priceLimitRate(99.00)))->toBeFalse()
-        // Shopify's own choice is always within a price rule's targets.
-        ->and($amazonOver30->matchesBlindOffer(new BlindPurchaseOffer('Shopify', 'Shopify Shipping', 'auto', "Shopify's choice")))->toBeTrue();
+        // Its source is known, so a rule for another source never reaches it.
+        ->and($amazonOver30->matchesBlindOffer($ownChoice))->toBeFalse()
+        ->and($shopifyOver30->matchesBlindOffer($ownChoice))->toBeTrue();
 });

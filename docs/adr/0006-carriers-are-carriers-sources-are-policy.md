@@ -56,7 +56,8 @@ Amended 2026-12-03 (`shipping-rules/09` Part 1): the actions are named for their
 Don't offer is *Never use*, Prefer is *Try first*, and Don't auto-buy splits in two: *Don't
 buy automatically*, whose optional price applies within its targets ("UPS over $30"), and
 *Hold for a person*, which names nothing. The target kind is gone. Shopify's own choice is
-always within a price rule's targets (decisions 7 and 8). *Also compare* is stored but not
+within a price rule's targets whatever they name, unless its Sold through rules out
+Shopify (decisions 7 and 8). *Also compare* is stored but not
 yet offered or applied (Part 2).
 
 Supersedes in part:
@@ -342,7 +343,7 @@ Shipping account can only be scoped to that client (ADR-0002).
   package and yields exactly one offer, **and no Don't buy automatically price rule matches
   it**. A price compares a quoted total, and a blind purchase has none, so a matching
   price rule blocks one within its targets either way, and Shopify's own choice, which
-  names no service until bought, always. A packer can still buy it.
+  names no service until bought, unless the rule's Sold through rules out Shopify. A packer can still buy it.
 
 **9. A ship date follows the carrier expected to carry the parcel.** That carrier's cutoff
 and pickup days date the purchase:

@@ -52,6 +52,9 @@ list a rule's services.
        matching price rule stops automation buying it; the method page's existing
        "price limit stops automatic Shopify Shipping" warning covers this. A blind
        purchase for a known service is matched only when the rule's targets match it.
+       *Amended 2026-12-03 after review:* Sold through still applies. Shopify's own
+       choice names no service, but its source is known, so a price rule sold through
+       Direct or Amazon Buy Shipping never reaches it.
      - A standalone "Hold if over a price" is rejected because it doesn't hold anything:
        a cheaper rate is still bought.
    - **Hold for a person is its own action,** so an empty Don't buy automatically never

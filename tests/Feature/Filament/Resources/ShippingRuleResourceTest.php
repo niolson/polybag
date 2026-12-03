@@ -681,6 +681,14 @@ it('badges a price-limit rule only where Shopify postage is possible', function 
     'a Shopify row and a connection that sells postage' => [true, true, true],
 ]);
 
+it('does not badge a price rule sold through another source', function (): void {
+    $method = priceLimitBadgeMethod(shopifyRow: true, sellsPostage: true);
+    $amazon = ShippingRule::factory()->dontBuyAutomatically(over: 40)->soldThrough(ShippingRuleSoldThrough::Amazon)->create();
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('warning', null, $amazon);
+});
+
 it('does not count an inactive Shopify connection as one that sells postage', function (): void {
     $method = priceLimitBadgeMethod(shopifyRow: true, sellsPostage: true);
     DataSource::query()->update(['active' => false]);

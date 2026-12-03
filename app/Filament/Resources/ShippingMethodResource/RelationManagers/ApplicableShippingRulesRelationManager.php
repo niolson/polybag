@@ -4,6 +4,7 @@ namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
 use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
 use App\Models\DataSource;
@@ -102,12 +103,14 @@ class ApplicableShippingRulesRelationManager extends RelationManager
     private function warningFor(ShippingRule $rule): ?string
     {
         if ($rule->setsPriceLimit()) {
-            if (! $this->allowsShopifyPostage()) {
+            // A rule sold through another source never reaches Shopify.
+            if (! $this->allowsShopifyPostage() || ! in_array($rule->sold_through, [ShippingRuleSoldThrough::Any, ShippingRuleSoldThrough::Shopify], true)) {
                 return null;
             }
 
-            // Shopify's own choice is always within a price rule's targets,
-            // and a blind purchase for a service it names counts as over.
+            // Shopify's own choice is within a price rule's targets whatever
+            // they name, and a blind purchase for a service it names counts
+            // as over.
             return $rule->targetServices->isEmpty() && $rule->targetCarriers->isEmpty()
                 ? 'Stops automatic Shopify Shipping: a Shopify Shipping label has no price until it is bought, so automation never buys one while this rule matches.'
                 : "Stops automatic Shopify Shipping where Shopify chooses the service: that label has no price or service until it is bought, so automation never buys Shopify's own choice while this rule matches.";

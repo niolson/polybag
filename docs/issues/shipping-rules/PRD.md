@@ -134,7 +134,8 @@ sign-off, which would need a saved hold, a queue and a role check.
 ### 4. Price limits
 
 *When [conditions] → Don't buy automatically [targets] over $X.* With no targets, every
-rate over $X (`09`). Shopify's own choice is always within a price rule's targets. The limit compares against the quoted
+rate over $X (`09`). Shopify's own choice is within a price rule's targets whatever they name, unless its
+Sold through rules out Shopify. The limit compares against the quoted
 total, `RateResponse::$price`. Rates carry no currency, and every quote is USD, so the
 limit is USD. A rate with `priceUnknown` counts as over the limit.
 
