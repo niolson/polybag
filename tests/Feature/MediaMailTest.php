@@ -9,7 +9,6 @@ use App\Enums\ContentClass;
 use App\Enums\OfferRejection;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSourceKind;
-use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ProductResource\Pages\CreateProduct;
 use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Http\Integrations\USPS\Requests\ShippingOptions;
@@ -25,7 +24,6 @@ use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingOffer;
-use App\Models\ShippingRule;
 use App\Models\SourceServiceMapping;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
@@ -182,40 +180,6 @@ it('quotes a direct USPS Media Mail rate, and never Library Mail', function (): 
 it('lets automation choose Media Mail for a qualifying package when it is the cheapest acceptable rate', function (): void {
     $this->actingAs($user = User::factory()->create());
     $package = qualifyingMediaMailPackage();
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeTrue()
-        ->and($result->selectedRate->serviceCode)->toBe('MEDIA_MAIL')
-        ->and($package->fresh()->activeLabel->carrier_service_id)->toBe($this->mediaMail->id);
-});
-
-it('does not let a Use rule naming Media Mail buy it for a package that does not qualify', function (): void {
-    $this->actingAs($user = User::factory()->create());
-    $package = mediaMailPackage([Product::factory()->media()->create(), Product::factory()->create()]);
-
-    ShippingRule::factory()->tryFirst($this->mediaMail)->forMethods($this->method)->create();
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
-    );
-
-    // The rule's choice is dropped as rate shopping would drop it, and rate
-    // shopping buys what the package may be sold.
-    expect($result->success)->toBeTrue()
-        ->and($result->selectedRate->serviceCode)->toBe('USPS_GROUND_ADVANTAGE')
-        ->and($package->fresh()->activeLabel->carrier_service_id)->toBe($this->groundAdvantage->id);
-});
-
-it('lets a Use rule naming Media Mail buy it for a package that qualifies', function (): void {
-    $this->actingAs($user = User::factory()->create());
-    $package = qualifyingMediaMailPackage();
-
-    ShippingRule::factory()->tryFirst($this->mediaMail)->forMethods($this->method)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -438,35 +402,6 @@ it('refuses a stale Shopify Media Mail selection at purchase once the package no
 
     expect($result->success)->toBeFalse()
         ->and($result->title)->toBe('Rate Unavailable')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-});
-
-it('does not let a rule pre-selecting Shopify Media Mail buy it for a package that does not qualify', function (): void {
-    $this->actingAs($user = User::factory()->create());
-    $package = shopifyMediaMailPackage([Product::factory()->create()]);
-    $method = $package->shipment->shippingMethod;
-    $mediaMail = CarrierService::where('service_code', 'MEDIA_MAIL')->sole();
-
-    // Media Mail alone, so nothing else could be bought in its place.
-    $method->postageSources()->update(['unlisted_services' => 'none']);
-
-    ShippingRule::factory()->tryFirst($mediaMail)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($method)->create();
-
-    $adapter = Mockery::mock(ShopifyAdapter::class);
-    $adapter->makePartial();
-    $adapter->shouldNotReceive('createShipment');
-    app(CarrierRegistry::class)->registerInstance('Shopify', $adapter);
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeFalse()
-        ->and($result->title)->toBe('Shipping Error')
-        ->and($result->message)->toStartWith('No shipping rates available for this package.')
-        // The trace says the rule's target was never offered.
-        ->and($result->message)->toContain('fell back to rate shopping: none of its targets was offered')
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
 });
 

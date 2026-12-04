@@ -11,32 +11,35 @@ use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
-use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Every rule, each as one sentence (`shipping-rules/09` decision 3), sorted by
- * action in the order they apply, then by name. Priority orders Try first
- * rules only, so only they are reordered, on their own tab (decision 4).
+ * Guardrails & Options rules list (Service Routing tab arrives in slice 02).
+ *
+ * Every matching Guardrail rule applies regardless of order, so there is no
+ * drag-to-reorder here. Admin edit / Manager read-only policy checks stay
+ * intact.
  */
 class ShippingRulesTable
 {
     public const UNREADABLE_CONDITIONS = "Can't be checked — delete or rebuild";
 
-    /** The list page's tab where Try first rules are put in order. */
-    public const TRY_FIRST_TAB = 'try_first';
+    public const GUARDRAILS_TAB = 'guardrails';
 
     public static function configure(Table $table): Table
     {
         return $table
             ->modifyQueryUsing(fn (Builder $query) => $query
-                ->with(['shippingMethods', 'clients', 'targetServices.carrier', 'targetCarriers'])
+                ->with([
+                    'shippingMethods',
+                    'clients',
+                    'actions.targetServices.carrier',
+                    'actions.targetCarriers',
+                    'actions.targetSpecialServices',
+                ])
                 ->scopes(['inListOrder']))
-            ->reorderable('priority', fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB)
-            ->description(fn (HasTable $livewire): string => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB
-                ? 'Of the matching Try first rules, only the highest in this order counts. Drag them to change it.'
-                : 'Every matching Never use, Don\'t buy automatically, Hold for a person and Also compare rule applies. Of the matching Try first rules, only the first in their order counts: set it on the Try first tab.')
+            ->description('Every matching Guardrails & Options rule applies. Order does not matter.')
             ->columns(self::columns(withEnabledToggle: true))
             ->recordActions([
                 ViewAction::make(),
@@ -58,14 +61,16 @@ class ShippingRulesTable
      */
     public static function columns(bool $withEnabledToggle, bool $withScope = true): array
     {
+        $unreadable = fn (ShippingRule $record): bool => $record->hasUnreadableConditions() || $record->hasUnreadableActions();
+
         return array_filter([
             TextColumn::make('name')
                 ->searchable(),
             TextColumn::make('sentence')
                 ->label('Rule')
                 ->state(fn (ShippingRule $record): string => $record->sentence($withScope))
-                ->description(fn (ShippingRule $record): ?string => $record->conditionList() === null ? self::UNREADABLE_CONDITIONS : null)
-                ->color(fn (ShippingRule $record): ?string => $record->conditionList() === null ? 'danger' : null)
+                ->description(fn (ShippingRule $record): ?string => $unreadable($record) ? self::UNREADABLE_CONDITIONS : null)
+                ->color(fn (ShippingRule $record): ?string => $unreadable($record) ? 'danger' : null)
                 ->wrap(),
             // An editable column never asks the policy, so it asks here.
             $withEnabledToggle

@@ -20,7 +20,6 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
-use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use Filament\Notifications\Notification;
@@ -58,7 +57,6 @@ function mockCarrierMethod(): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     return $method;
 }

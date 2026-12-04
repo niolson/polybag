@@ -5,7 +5,9 @@ namespace App\Console\Commands;
 use App\Enums\AppMode;
 use App\Enums\ImportExistingBehavior;
 use App\Enums\Role;
-use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleBlockScope;
+use App\Enums\ShippingRuleGroup;
+use App\Enums\ShippingRuleSoldThrough;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -20,6 +22,9 @@ use App\Models\User;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Actions\BlockAction;
+use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PriceLimitAction;
 use App\Services\ShippingRules\Conditions\DestinationCondition;
 use Closure;
 use Database\Seeders\ClientSeeder;
@@ -28,7 +33,6 @@ use Database\Seeders\OperationalDefaultsSeeder;
 use Database\Seeders\SettingsSeeder;
 use Database\Seeders\StoreChannelSeeder;
 use Illuminate\Console\Command;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -72,17 +76,14 @@ class DemoProvision extends Command
      */
     public const IMPORT_DATABASE_EXPORT_QUERY = "update shipments set exported = 'y', tracking_number = :tracking_number, carrier = :carrier, service = :service, cost = :cost, weight = :weight, height = :height, width = :width, length = :length, exported_at = CURRENT_TIMESTAMP where id = :shipment_reference";
 
-    /** The example shipping rules, found again by these names (`shipping-rules/07`). */
-    public const RULE_HAWAII_ALASKA = 'Hawaii and Alaska by Priority';
-
+    /** The example guardrail shipping rules, found again by these names. */
     public const RULE_INTERNATIONAL_REVIEW = 'International: review first';
 
     public const INTERNATIONAL_METHOD = 'International Economy';
 
     public const RULE_PRICE_LIMIT = 'Price limit';
 
-    /** The service the Hawaii and Alaska rule tries first, listed as bought Only by rules on the standard method. */
-    private const PRIORITY_MAIL_CODE = 'PRIORITY_MAIL';
+    public const RULE_CLIENT_CARRIER_BLOCK = 'Never OnTrac';
 
     /** The customer's username when no `--customer-email` is given. */
     public const CUSTOMER_USERNAME = 'customer';
@@ -405,42 +406,12 @@ class DemoProvision extends Command
     }
 
     /**
-     * Three example rules from the shipping-rules PRD, made once each and
-     * found again by name. A rule that exists is left as it is, and so is
-     * the standard method's Priority Mail listing: what the presenter
-     * changed survives a second run.
+     * Three guardrail example rules from the shipping-rules redesign PRD, made
+     * once each and found again by name so a second run leaves changes intact.
+     * (Service Routing examples arrive in slice 02.)
      */
     private function provisionExampleRules(): void
     {
-        $this->provisionExampleRule(self::RULE_HAWAII_ALASKA, function (ShippingRule $rule): ?string {
-            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
-            $priority = CarrierService::query()
-                ->where('service_code', self::PRIORITY_MAIL_CODE)
-                ->whereHas('carrier', fn (Builder $query): Builder => $query->where('name', Carrier::USPS))
-                ->first();
-
-            if (! $method || ! $priority) {
-                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail to try first';
-            }
-
-            // Listed so the method's allowance permits it, and excluded from
-            // rate shopping so that only this rule buys it: otherwise Priority
-            // would win rate shopping everywhere it is cheapest (PRD decision 1).
-            $method->carrierServices()->syncWithoutDetaching([$priority->id => ['excluded_from_rate_shopping' => true]]);
-
-            $rule->fill([
-                'action' => ShippingRuleAction::TryFirst,
-                'conditions' => ShippingRule::allOf([[
-                    'type' => 'destination',
-                    'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_COUNTRIES, 'countries' => ['US'], 'regions' => ['US-AK', 'US-HI']],
-                ]]),
-            ])->save();
-            $rule->shippingMethods()->sync([$method->id]);
-            $rule->syncTargets([$priority->id]);
-
-            return null;
-        });
-
         $this->provisionExampleRule(self::RULE_INTERNATIONAL_REVIEW, function (ShippingRule $rule): ?string {
             $method = ShippingMethod::query()->where('name', self::INTERNATIONAL_METHOD)->first();
 
@@ -449,25 +420,57 @@ class DemoProvision extends Command
             }
 
             $rule->fill([
-                'action' => ShippingRuleAction::HoldForPerson,
+                'group' => ShippingRuleGroup::Guardrail,
                 'conditions' => ShippingRule::allOf([[
                     'type' => 'destination',
                     'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_INTERNATIONAL],
                 ]]),
             ])->save();
             $rule->shippingMethods()->sync([$method->id]);
-            $rule->syncTargets([]);
+            $rule->replaceActions([[
+                'type' => HoldForPersonAction::KEY,
+            ]]);
 
             return null;
         });
 
         $this->provisionExampleRule(self::RULE_PRICE_LIMIT, function (ShippingRule $rule): ?string {
             $rule->fill([
-                'action' => ShippingRuleAction::DontBuyAutomatically,
-                'price_limit' => 40,
+                'group' => ShippingRuleGroup::Guardrail,
                 'conditions' => ShippingRule::allOf([]),
             ])->save();
-            $rule->syncTargets([]);
+            $rule->replaceActions([[
+                'type' => PriceLimitAction::KEY,
+                'config' => [
+                    'price_limit' => 40.00,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+            ]]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_CLIENT_CARRIER_BLOCK, function (ShippingRule $rule): ?string {
+            $client = Client::query()->where('is_default', true)->first();
+            $onTrac = Carrier::query()->where('name', Carrier::ONTRAC)->first();
+
+            if (! $client || ! $onTrac) {
+                return 'no default client or OnTrac carrier to block';
+            }
+
+            $rule->fill([
+                'group' => ShippingRuleGroup::Guardrail,
+                'conditions' => ShippingRule::allOf([]),
+            ])->save();
+            $rule->clients()->sync([$client->id]);
+            $rule->replaceActions([[
+                'type' => BlockAction::KEY,
+                'config' => [
+                    'applies_to' => ShippingRuleBlockScope::Everyone->value,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carrier_ids' => [$onTrac->id],
+            ]]);
 
             return null;
         });

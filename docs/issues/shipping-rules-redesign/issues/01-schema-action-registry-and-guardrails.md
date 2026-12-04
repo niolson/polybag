@@ -1,6 +1,6 @@
 # New schema, Action Registry, Guardrails end-to-end, and drop Only by rules
 
-Status: ready-for-agent
+Status: done
 
 > *Implements [PRD](../PRD.md) decisions 1 (removal half), 2 (Group A), 3, and 4 (Shipping
 > Rules page). Depends on nothing; `02`–`07` build on this.*
@@ -103,3 +103,22 @@ with the new `IF → THEN` authoring form. *(Service Routing arrives in [`02`](0
   - `Hold for a person` declining automation and clearing Ship default highlight;
   - single evaluation of `ShippingRulePlan` per Package per operation;
   - `IF → THEN` form create/edit/auto-name and Admin vs. Manager permissions.
+
+## Comments
+
+### 2026-12-04 — Implemented
+
+- Added clean-cutover migration `2026_12_04_194500_redesign_shipping_rules_schema.php`: clears `shipping_rules`, drops `shipping_rule_targets` and legacy `action`/`sold_through`/`price_limit` columns, adds `shipping_rules.group`, creates `shipping_rule_actions` and FK-backed `shipping_rule_action_targets` (with `restrictOnDelete()` on `carrier_service_id`/`carrier_id`/`special_service_id`, short unique indexes, and single-FK enforcement via MySQL/MariaDB `CHECK` constraint + SQLite `BEFORE INSERT`/`BEFORE UPDATE` triggers), and drops `carrier_service_shipping_method.excluded_from_rate_shopping`.
+- Removed `Only by rules` machinery (`OffersToListRuleServices`, `ServiceListingOffer`, `AutomationSelectionMode`, `RuleComparison`, `RulePreference`, `RuleEvaluationResult`, legacy `App\Enums\ShippingRuleAction`, **Bought by** / **Rules** / orphan **Remove** on `CarrierServicesRelationManager`, `serviceIdsExcludedFromRateShopping()`, `onlyByRulesServices()`, `servicesNoRuleBuys()`, `listingOffers()`, `partitionByRateShoppingExclusion()`, and `reservedForRules`).
+- Implemented the Action Registry (`ShippingRuleActionHandler`, `ShippingRuleActions`, `ShippingRuleGroup`, `ShippingRuleBlockScope`, `ShippingRuleAction` and `ShippingRuleActionTarget` models) and the three Guardrail handlers (`hold_for_person`, `price_limit`, `block`) with group/cardinality validation and updated `EditCarrier`/`EditCarrierService` delete-guard scopes (`scopeNamingCarrier`, `scopeNamingService`, `scopeNamingSpecialService`).
+- Updated `ShippingRule` condition envelopes and `RuleEvaluator::planFor()` to support `match: 'all'` and `match: 'any'` with `Unreadable` precedence, fail-safe handling for unreadable/unregistered/malformed actions, and immutable once-per-package `ShippingRulePlan` threaded through `EloquentPackageShippingWorkflow` and `UnattendedRateSelector` (with unattended Holds short-circuiting before carrier quoting and multi-action trace support).
+- Reordered `ShippingRuleForm` to `IF → THEN → Summary & Name` (optional methods for Guardrails, `Match all / any` toggle, action repeater showing only valid fields per handler, live plain-English summary, auto-suggested editable Name), updated `ShippingRulesTable` / `ListShippingRules` to the non-reorderable **Guardrails & Options** tab preserving Admin/Manager permissions, and updated `ShippingRuleFactory` and `demo:provision` to seed guardrail-only example rules (international hold on International Economy, \$40 price limit, OnTrac carrier block on default client).
+- Verified with PHPStan (0 errors), Pint, and Pest across unit, model, evaluator, workflow, Filament, authorization, demo provisioning, and cross-feature suites.
+
+### 2026-12-04 — Review follow-ups
+
+- Tagged the single-FK `CHECK` constraint, `restrictOnDelete()`, and migration down/up tests in `ShippingRuleTest` with `->group('mysql')` so CI's MySQL 8.4 job exercises them directly (with safe transaction re-open after DDL for `RefreshDatabase`).
+- Removed dead code (`MethodSourceAllowance`, `ShippingRule::scopeNamingSpecialService`, `RuleTrace::routing()`) and unreachable hold/blind-offer branches in `UnattendedRateSelector::decide()`. Retained `PreferFallback` and the routing cases in `RuleTraceEffect` intentionally for slice `02` (documented on the enums).
+- Hardened `ShippingRuleForm` so `dehydrate()` preserves an existing record's `group` rather than defaulting to `guardrail`, and `hydrate()` keeps unregistered actions in the repeater so validation fails explicitly instead of silently deleting them on save.
+- Cleaned up stale old-action wording in doc comments and `PackageShippingWorkflowTest` names.
+- Note for pre-existing demo tenants: tenants provisioned before this slice retain USPS Priority Mail attached to `Standard Ground` (previously excluded via `excluded_from_rate_shopping`); resetting the demo or detaching it restores the ground-only list until slice `02` restores the Hawaii/Alaska routing rule.

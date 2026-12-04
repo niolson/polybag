@@ -3,17 +3,19 @@
 namespace App\DataTransferObjects\Shipping;
 
 /**
- * A shipping rule in scope with a condition that can't be checked.
+ * A shipping rule in scope with a condition or action that can't be checked.
  *
  * Automation declines while one exists, and names it; a packer sees the same
- * warning and can still buy (shipping-rules PRD decision 8).
+ * warning and can still buy (shipping-rules-redesign PRD decision 3).
  */
 readonly class UnreadableRule
 {
     public function __construct(
         public int $ruleId,
         public string $ruleName,
-        public ?string $conditionType,
+        public ?string $conditionType = null,
+        public ?string $actionType = null,
+        public bool $unreadableAction = false,
     ) {}
 
     /**
@@ -22,6 +24,10 @@ readonly class UnreadableRule
      */
     public function message(): string
     {
+        if ($this->unreadableAction) {
+            return "Rule “{$this->ruleName}” has an action that can't be checked.";
+        }
+
         return "Rule “{$this->ruleName}” has a condition that can't be checked.";
     }
 }

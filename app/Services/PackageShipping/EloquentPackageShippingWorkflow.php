@@ -24,6 +24,7 @@ use App\DataTransferObjects\Shipping\PackageData;
 use App\DataTransferObjects\Shipping\PackagingRequirement;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\RuleTrace;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\DataTransferObjects\Shipping\UnreadableRule;
@@ -100,32 +101,33 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     {
         $package->loadMissing(['shipment.shippingMethod']);
 
+        $plan = $this->ruleEvaluator->planFor($package->shipment, $package);
+
         $rates = $this->shippingRateService->getShippingRates($package->id);
 
         $exclusions = $this->shippingRateService->getExclusions();
 
-        $ruleResult = $this->ruleEvaluator->evaluate($package->shipment, $package);
-
-        if ($ruleResult->hasUnreadableRules()) {
-            logger()->warning('Showed rates for a package whose shipping rules include one with a condition that cannot be checked', [
+        if ($plan->hasUnreadableRules()) {
+            logger()->warning('Showed rates for a package whose shipping rules include one that cannot be checked', [
                 'package_id' => $package->id,
                 'rules' => array_map(fn (UnreadableRule $rule): array => [
                     'shipping_rule_id' => $rule->ruleId,
                     'condition_type' => $rule->conditionType,
-                ], $ruleResult->unreadableRules),
+                    'action_type' => $rule->actionType,
+                ], $plan->unreadableRules),
             ]);
         }
 
         // The default highlight is automation's own choice over these same
-        // rates, never a second quote (shipping-rules PRD decision 5). It
-        // reads the list; nothing it decides filters it. A shipment with no
-        // method is quoted nothing, and automation never decides for one.
+        // rates, never a second quote. It reads the list; nothing it decides
+        // filters it. A shipment with no method is quoted nothing, and
+        // automation never decides for one.
         $automation = $package->shipment->shipping_method_id === null
             ? null
-            : $this->unattendedRates->selectAmongQuoted($package, $ruleResult, $rates);
+            : $this->unattendedRates->selectAmongQuoted($package, $plan, $rates);
 
-        if ($ruleResult->shouldFilterRates()) {
-            $rates = $rates->reject(fn (RateResponse $rate): bool => $ruleResult->excludes($rate));
+        if ($plan->shouldFilterRates()) {
+            $rates = $rates->reject(fn (RateResponse $rate): bool => $plan->excludes($rate));
         }
 
         $deadline = $package->shipment->getDeliverByDate();
@@ -203,7 +205,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             $options[$key] = $rateArray;
         }
 
-        $blindPurchaseOffers = $this->shippingRateService->getBlindPurchaseOffers($ruleResult->excludesBlindOffer(...));
+        $blindPurchaseOffers = $this->shippingRateService->getBlindPurchaseOffers($plan->excludesBlindOffer(...));
         $decline = $automation !== null && $automation->rate === null && $automation->blindOffer === null
             ? $this->unattendedRates->refusalForPage($package, $automation)
             : null;
@@ -237,16 +239,15 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 'title' => (string) $decline->title,
                 'message' => (string) $decline->message,
             ],
-            ruleTrace: $this->ruleTraceForPanel($automation === null ? $ruleResult->trace : $automation->trace),
+            ruleTrace: $this->ruleTraceForPanel($automation === null ? $plan->trace : $automation->trace),
         );
     }
 
     /**
-     * The trace for the Ship page's panel, each rule with its sentence
-     * (`shipping-rules/09` decision 3). The page belongs to one method, so
-     * the sentence leaves the scope out.
+     * The trace for the Ship page's panel, each rule with its sentence.
+     * The page belongs to one method, so the sentence leaves the scope out.
      *
-     * @return list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
+     * @return list<array{ruleId: int, ruleName: string, group: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
      */
     private function ruleTraceForPanel(RuleTrace $trace): array
     {
@@ -257,7 +258,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
 
         $rules = ShippingRule::query()
-            ->with(['targetServices.carrier', 'targetCarriers'])
+            ->with(['actions.targetServices.carrier', 'actions.targetCarriers', 'actions.targetSpecialServices'])
             ->findMany(array_column($entries, 'ruleId'))
             ->keyBy('id');
 
@@ -382,7 +383,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
      * A blind offer carries no rate and is revalidated against the server's
      * own list in {@see resolveBlindOffer()}, so it is not subject to this.
      */
-    private function purchase(Package $package, PackageShippingRequest $request): PackageShippingResult
+    private function purchase(Package $package, PackageShippingRequest $request, ?ShippingRulePlan $plan = null): PackageShippingResult
     {
         if ($request->selectedRate !== null && $request->selectedRate->offerId === null) {
             logger()->warning('Refused a rate that names no offer', [
@@ -411,7 +412,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             return $this->withBlindPurchaseLock(
                 $package,
                 $request,
-                fn (): PackageShippingResult => $this->buyPostage($package, $request),
+                fn (): PackageShippingResult => $this->buyPostage($package, $request, $plan),
             );
         } finally {
             $lock->release();
@@ -473,7 +474,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
     }
 
-    private function buyPostage(Package $package, PackageShippingRequest $request): PackageShippingResult
+    private function buyPostage(Package $package, PackageShippingRequest $request, ?ShippingRulePlan $plan = null): PackageShippingResult
     {
         // Read from the database, not the instance: the Ship page keeps its
         // package loaded from before the purchase, and stays open when the
@@ -505,7 +506,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $blindOffer = $request->blindOffer;
 
         if ($blindOffer !== null) {
-            $resolved = $this->resolveBlindOffer($package, $blindOffer);
+            $resolved = $this->resolveBlindOffer($package, $blindOffer, $plan);
 
             if ($resolved instanceof PackageShippingResult) {
                 return $resolved;
@@ -540,7 +541,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 return $rejection;
             }
 
-            if ($rejection = $this->excludedByShippingRule($offer, $package)) {
+            if ($rejection = $this->excludedByShippingRule($offer, $package, $plan)) {
                 return $rejection;
             }
 
@@ -821,7 +822,10 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
 
         try {
-            $selection = $this->unattendedRates->select($package);
+            $package->load(['location', 'packageItems.product', 'packageItems.shipmentItem', 'shipment.shippingMethod']);
+            $plan = $this->ruleEvaluator->planFor($package->shipment, $package);
+
+            $selection = $this->unattendedRates->select($package, $plan);
             $selectedRate = $selection->rate;
             $blindOffer = $selection->blindOffer;
 
@@ -853,6 +857,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                     blindOffer: $blindOffer,
                     hasReportPrinter: $request->hasReportPrinter,
                 ),
+                $plan,
             );
 
             $this->cleanupPackage($package, $request, $result);
@@ -959,7 +964,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
      *
      * @return BlindPurchaseOffer|PackageShippingResult the offer to buy, or the reason not to
      */
-    private function resolveBlindOffer(Package $package, BlindPurchaseOffer $requested): BlindPurchaseOffer|PackageShippingResult
+    private function resolveBlindOffer(Package $package, BlindPurchaseOffer $requested, ?ShippingRulePlan $plan = null): BlindPurchaseOffer|PackageShippingResult
     {
         $package->loadMissing(['shipment.shippingMethod']);
 
@@ -982,8 +987,8 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         try {
             $advertised = $this->shippingRateService->blindPurchaseOffersFor($package);
 
-            $ruleResult = $this->ruleEvaluator->evaluate($package->shipment, $package);
-            $advertised = $advertised->reject($ruleResult->excludesBlindOffer(...));
+            $effectivePlan = $plan ?? $this->ruleEvaluator->planFor($package->shipment, $package);
+            $advertised = $advertised->reject($effectivePlan->excludesBlindOffer(...));
         } catch (\Exception $e) {
             logger()->error('Could not re-derive blind purchase offers before buying', [
                 'package_id' => $package->id,
@@ -1021,20 +1026,24 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     }
 
     /**
-     * The refusal to redeem an Offer a Never use rule now matches, or null.
+     * The refusal to redeem an Offer a Block (Everyone) rule now matches, or null.
      *
      * The Ship page drops those rates from its list, but an Offer issued
      * before the rule (or before the Shipment changed to match it) is still
      * redeemable from a stale page. Checked again here, as a blind purchase
-     * already is in {@see resolveBlindOffer()}. A Don't buy automatically rule binds
-     * automation only, so it is not asked. A rule that can't be checked
-     * excludes nothing, so a packer can still buy.
+     * already is in {@see resolveBlindOffer()}. A Block (Automation only) or
+     * Price limit rule binds automation only, so it is not asked. A rule that
+     * can't be checked excludes nothing, so a packer can still buy.
      */
-    private function excludedByShippingRule(ShippingOffer $offer, Package $package): ?PackageShippingResult
+    private function excludedByShippingRule(ShippingOffer $offer, Package $package, ?ShippingRulePlan $plan = null): ?PackageShippingResult
     {
-        // Read afresh: a Ship page left open holds the Shipment as it was.
-        $shipment = $package->shipment()->first();
-        $rule = $shipment === null ? null : $this->ruleEvaluator->evaluate($shipment, $package)->exclusionForOffer($offer);
+        if ($plan !== null) {
+            $rule = $plan->exclusionForOffer($offer);
+        } else {
+            // Read afresh: a Ship page left open holds the Shipment as it was.
+            $shipment = $package->shipment()->first();
+            $rule = $shipment === null ? null : $this->ruleEvaluator->planFor($shipment, $package)->exclusionForOffer($offer);
+        }
 
         if ($rule === null) {
             return null;

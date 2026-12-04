@@ -76,7 +76,6 @@ function createWorkflowPackage(): Package
     ]);
     $shippingMethod = ShippingMethod::factory()->create();
     $shippingMethod->carrierServices()->attach($carrierService->id);
-    ShippingRule::factory()->tryFirst($carrierService)->forMethods($shippingMethod)->create();
     $shipment = Shipment::factory()->create(['shipping_method_id' => $shippingMethod->id]);
 
     $shipmentItem = ShipmentItem::factory()->create([
@@ -672,7 +671,7 @@ it('reports a generic error when shipping raises an unexpected exception', funct
         ->and($result->message)->toBe('An unexpected error occurred. Please try again.');
 });
 
-it('auto ships through a rule selected rate', function (): void {
+it('auto ships through rate shopping', function (): void {
     $this->actingAs($user = User::factory()->create());
     $package = createWorkflowPackage();
 
@@ -740,7 +739,7 @@ it('refuses an auto-ship rate carrying no offer before any adapter is called', f
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
 });
 
-it('records the account a rule-selected purchase will be bought on', function (): void {
+it('records the account an auto-shipped purchase will be bought on', function (): void {
     // A rule names a service, not an account. The offer records the account
     // the rate was quoted on, so the account check at purchase runs and
     // recovery asks the account the label was bought on. The real adapter,
@@ -756,7 +755,6 @@ it('records the account a rule-selected purchase will be bought on', function ()
     ]);
     $package->shipment->shippingMethod->carrierServices()->detach();
     $package->shipment->shippingMethod->carrierServices()->attach($upsGround->id);
-    ShippingRule::query()->sole()->syncTargets([$upsGround->id]);
 
     Saloon::fake([
         '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
@@ -787,7 +785,7 @@ it('records the account a rule-selected purchase will be bought on', function ()
         ->and($offer->carrier_account_fingerprint)->toBe($account->fingerprint());
 });
 
-it('still asks for a declared value, rather than failing, on a rule-selected rate that needs one', function (): void {
+it('still asks for a declared value, rather than failing, on an auto-shipped rate that needs one', function (): void {
     // Rating the package applies every declared-value code on the method and
     // throws before anything is offered or bought. A rule's choice is rated
     // too (`project-review/18`), so it answers as the Ship page does, not
@@ -817,7 +815,7 @@ it('still asks for a declared value, rather than failing, on a rule-selected rat
     expect($result->title)->toBe('Declared Value Required');
 });
 
-it('does not buy again after a rule-selected purchase went unanswered', function (): void {
+it('does not buy again after an auto-shipped purchase went unanswered', function (): void {
     // project-review/02: with no offer, a timeout left nothing unresolved and
     // the next unattended attempt bought a second label. A carrier that can be
     // asked (USPS, UPS) and has no answer yet keeps the package blocked.
@@ -844,59 +842,6 @@ it('does not buy again after a rule-selected purchase went unanswered', function
         ->and(ShippingOffer::whereNotNull('consumed_at')->sole()->isAwaitingPurchaseConfirmation())->toBeTrue()
         ->and($second->title)->toBe('Unfinished Label Purchase')
         ->and($calls)->toBe(1);
-});
-
-it('rate shops when nothing quoted is in the rule\'s scope', function (): void {
-    // A *Direct* rule names a service no rate was quoted for, as when no
-    // variant of it fits the packaging (ADR-0005 decision 4). Not a failure:
-    // the workflow says so in the log and buys through rate shopping, with
-    // the rule's exclusions still applied.
-    $log = Log::spy();
-    $this->actingAs($user = User::factory()->create());
-    $package = createWorkflowPackage();
-    $express = CarrierService::factory()->create([
-        'carrier_id' => Carrier::where('name', 'MockCarrier')->value('id'),
-        'name' => 'Express',
-        'service_code' => 'EXPRESS',
-        'active' => true,
-    ]);
-    $package->shipment->shippingMethod->carrierServices()->attach($express->id);
-
-    $adapter = Mockery::mock(DirectCarrierAdapter::class);
-    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
-    $adapter->shouldReceive('isConfigured')->once()->andReturnTrue();
-    $adapter->shouldReceive('prepareRateRequest')->once()->andReturnNull();
-    $adapter->shouldReceive('getRates')->once()->andReturn(collect([
-        new RateResponse('MockCarrier', 'EXPRESS', 'Express', 12.50, '1 day', carrierServiceId: $express->id),
-    ]));
-    $adapter->shouldReceive('createShipment')
-        ->once()
-        ->withArgs(fn ($shipRequest): bool => $shipRequest->selectedRate?->serviceCode === 'EXPRESS' && $shipRequest->selectedRate->price === 12.50)
-        ->andReturn(ShipResponse::success(
-            trackingNumber: 'SHOPPED123',
-            cost: 12.50,
-            carrier: 'MockCarrier',
-            service: 'Express',
-            labelData: base64_encode('label'),
-        ));
-
-    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeTrue()
-        ->and($result->summaryMessage())->toContain('SHOPPED123')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
-
-    $log->shouldHaveReceived('info', [
-        'A Try first rule had no on-time, quoted and allowed target for this package; rate shopping instead',
-        Mockery::on(fn (array $context): bool => $context['package_id'] === $package->id
-            && $context['quoted_targets'] === 0
-            && $context['carrier_service_ids'] === [CarrierService::where('service_code', 'GROUND')->value('id')]),
-    ]);
 });
 
 it('passes label format and dpi into auto ship requests', function (): void {
@@ -1347,7 +1292,7 @@ it('declines auto ship without quoting when a rule in scope has a condition it c
     $this->actingAs($user = User::factory()->create());
     $package = createWorkflowPackage();
 
-    ShippingRule::factory()->neverUse()->withConditions([$condition])->targetingServices(CarrierService::where('service_code', 'GROUND')->first())->create([
+    ShippingRule::factory()->blockForEveryone(services: [CarrierService::where('service_code', 'GROUND')->first()])->withConditions([$condition])->create([
         'name' => 'Hold oversize',
         'priority' => 50,
     ]);
@@ -1378,7 +1323,7 @@ it('declines auto ship without quoting when a rule in scope has a condition it c
 it('warns the packer about a rule it cannot read, and still offers the rates', function (): void {
     $package = createWorkflowPackage();
 
-    ShippingRule::factory()->neverUse()->withConditions([['type' => 'future_condition_type', 'data' => []]])->targetingServices(CarrierService::where('service_code', 'GROUND')->first())->create([
+    ShippingRule::factory()->blockForEveryone(services: [CarrierService::where('service_code', 'GROUND')->first()])->withConditions([['type' => 'future_condition_type', 'data' => []]])->create([
         'name' => 'Hold oversize',
     ]);
 
@@ -1396,7 +1341,7 @@ it('warns the packer about a rule it cannot read, and still offers the rates', f
         ->and($options->rateOptions)->toHaveCount(1);
 });
 
-it('refuses to redeem a quoted Offer a Never use rule matches', function (): void {
+it('refuses to redeem a quoted Offer a Block (Everyone) rule matches', function (): void {
     $this->actingAs($user = User::factory()->create());
     $package = createWorkflowPackage();
     $ground = CarrierService::where('service_code', 'GROUND')->sole();
@@ -1404,7 +1349,7 @@ it('refuses to redeem a quoted Offer a Never use rule matches', function (): voi
     ShippingOffer::sole()->update(['carrier_service_id' => $ground->id, 'carrier_id' => $ground->carrier_id]);
 
     // Written after the Ship page listed the rate, so only the purchase can catch it.
-    ShippingRule::factory()->neverUse()->targetingServices($ground)->create(['priority' => 50]);
+    ShippingRule::factory()->blockForEveryone(services: [$ground])->create(['priority' => 50]);
 
     $adapter = Mockery::mock(CarrierAdapterInterface::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
@@ -1430,7 +1375,7 @@ it('redeems a quoted Offer an Exclude rule for another source does not match', f
     $rate = quotedDirectly($package, new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days', carrierServiceId: $ground->id));
     ShippingOffer::sole()->update(['carrier_service_id' => $ground->id, 'carrier_id' => $ground->carrier_id]);
 
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Amazon)->targetingServices($ground)->create();
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Amazon, services: [$ground])->create();
 
     $adapter = Mockery::mock(CarrierAdapterInterface::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());

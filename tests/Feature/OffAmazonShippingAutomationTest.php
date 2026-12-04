@@ -8,7 +8,6 @@ use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\CustomsDocumentDelivery;
 use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
-use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Http\Integrations\Amazon\Requests\GetShippingRates;
 use App\Http\Integrations\Amazon\Requests\PurchaseShipment;
@@ -104,16 +103,6 @@ function cheaperDirectRate(Package $package): void
     app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
 }
 
-function ruleNamingAmazonShippingGround(Package $package, ShippingRuleAction $action = ShippingRuleAction::TryFirst): void
-{
-    ShippingRule::factory()
-        ->state(['action' => $action])
-        ->soldThrough($action === ShippingRuleAction::TryFirst ? ShippingRuleSoldThrough::Direct : ShippingRuleSoldThrough::Any)
-        ->forMethods($package->shipment->shippingMethod)
-        ->targetingServices(amazonShippingGround())
-        ->create();
-}
-
 it('batch ships a non-Amazon order on Amazon Shipping Ground unattended, under the method\'s direct row', function (): void {
     $item = batchShip($this->package);
     $package = $this->package->fresh();
@@ -128,33 +117,11 @@ it('batch ships a non-Amazon order on Amazon Shipping Ground unattended, under t
     Saloon::assertSent(PurchaseShipment::class);
 });
 
-it('buys Amazon Shipping Ground under a Direct rule naming it, though another direct rate is cheaper', function (): void {
-    ruleNamingAmazonShippingGround($this->package);
-    cheaperDirectRate($this->package);
-
-    $item = batchShip($this->package);
-    $package = $this->package->fresh();
-
-    expect($item->status)->toBe(LabelBatchItemStatus::Success)
-        ->and($package->tracking_number)->toBe('TBA123456789000')
-        ->and($package->postage_data_source_id)->toBe($this->connection->id);
-
-    Saloon::assertSent(PurchaseShipment::class);
-});
-
-it('pre-selects Amazon Shipping Ground on the Ship page under a Direct rule naming it', function (): void {
-    ruleNamingAmazonShippingGround($this->package);
-    cheaperDirectRate($this->package);
-
-    $options = app(PackageShippingWorkflow::class)->prepareRates($this->package);
-
-    expect($options->rateOptions)->toHaveCount(2)
-        ->and($options->rateOptions[0]['carrier'])->toBe('MockCarrier')
-        ->and($options->rateOptions[$options->selectedRateIndex]['serviceName'])->toBe('Amazon Shipping Ground');
-});
-
 it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
-    ruleNamingAmazonShippingGround($this->package, ShippingRuleAction::NeverUse);
+    ShippingRule::factory()
+        ->blockForEveryone(services: [amazonShippingGround()])
+        ->forMethods($this->package->shipment->shippingMethod)
+        ->create();
 
     expect(app(PackageShippingWorkflow::class)->prepareRates($this->package)->rateOptions)->toBe([]);
 
@@ -169,7 +136,7 @@ it('lets a shipping rule exclude Amazon Shipping Ground', function (): void {
 });
 
 it('is not dropped by a rule excluding Amazon Buy Shipping', function (): void {
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($this->package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Amazon)->forMethods($this->package->shipment->shippingMethod)->create();
 
     expect(batchShip($this->package)->status)->toBe(LabelBatchItemStatus::Success);
     Saloon::assertSent(PurchaseShipment::class);

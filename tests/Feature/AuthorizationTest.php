@@ -49,7 +49,6 @@ use App\Filament\Widgets\ShippedShipmentsChart;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
-use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Location;
 use App\Models\Package;
@@ -623,7 +622,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets a Manager view rules but not create, edit or delete them', function (): void {
         $this->actingAs(User::factory()->manager()->create());
-        $rule = ShippingRule::factory()->neverUse()->targetingCarriers(Carrier::factory()->create())->create();
+        $rule = ShippingRule::factory()->blockForEveryone(carriers: [Carrier::factory()->create()])->create();
 
         Livewire::test(ListShippingRules::class)
             ->assertCanSeeTableRecords([$rule])
@@ -645,7 +644,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
 
     it('lets an Admin create, edit and delete rules', function (): void {
         $this->actingAs(User::factory()->admin()->create());
-        $rule = ShippingRule::factory()->neverUse()->targetingCarriers(Carrier::factory()->create())->create();
+        $rule = ShippingRule::factory()->blockForEveryone(carriers: [Carrier::factory()->create()])->create();
 
         Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])->assertSuccessful();
         Livewire::test(CreateShippingRule::class)->assertSuccessful();
@@ -656,24 +655,9 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
         expect($rule->fresh())->toBeNull();
     });
 
-    it('lets only an Admin reorder rules', function (Role $role, bool $reorders): void {
-        $this->actingAs(User::factory()->create(['role' => $role]));
-        $first = ShippingRule::factory()->tryFirst()->create(['priority' => 1]);
-        $second = ShippingRule::factory()->tryFirst()->create(['priority' => 2]);
-
-        Livewire::test(ListShippingRules::class)
-            ->set('activeTab', 'try_first')
-            ->call('reorderTable', [(string) $second->getKey(), (string) $first->getKey()]);
-
-        expect($second->fresh()->priority < $first->fresh()->priority)->toBe($reorders);
-    })->with([
-        'Manager' => [Role::Manager, false],
-        'Admin' => [Role::Admin, true],
-    ]);
-
     it('lets only an Admin switch a rule on or off', function (Role $role, bool $switches): void {
         $this->actingAs(User::factory()->create(['role' => $role]));
-        $rule = ShippingRule::factory()->neverUse()->create(['enabled' => true]);
+        $rule = ShippingRule::factory()->holdForPerson()->create(['enabled' => true]);
 
         Livewire::test(ListShippingRules::class)
             ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
@@ -687,7 +671,7 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     it('shows a Manager the rules that apply to a method, read-only', function (string $page): void {
         $this->actingAs(User::factory()->manager()->create());
         $method = ShippingMethod::factory()->create();
-        $rule = ShippingRule::factory()->neverUse()->forMethods($method)->create(['enabled' => true, 'priority' => 1]);
+        $rule = ShippingRule::factory()->holdForPerson()->forMethods($method)->create(['enabled' => true]);
 
         expect(ApplicableShippingRulesRelationManager::canViewForRecord($method, $page))->toBeTrue();
 
@@ -703,33 +687,6 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
     })->with([
         'View page' => [ViewShippingMethod::class],
         'Edit page' => [EditShippingMethod::class],
-    ]);
-
-    it('lets only an Admin set a service as bought only by rules', function (Role $role, bool $changes): void {
-        $this->actingAs(User::factory()->admin()->create());
-        $method = ShippingMethod::factory()->create();
-        $service = CarrierService::factory()->create();
-        $method->carrierServices()->attach($service);
-        $tab = Livewire::test(CarrierServicesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => EditShippingMethod::class]);
-
-        $this->actingAs(User::factory()->create(['role' => $role]));
-
-        // A Manager never sees this tab, but an editable column never asks
-        // the policy, so the column says it too.
-        $relationManager = $tab->instance();
-
-        if (! $relationManager instanceof CarrierServicesRelationManager) {
-            throw new LogicException('Expected the services tab.');
-        }
-
-        expect($relationManager->getTable()->getColumn('excluded_from_rate_shopping')?->isDisabled())->toBe(! $changes);
-
-        $tab->call('updateTableColumnState', 'excluded_from_rate_shopping', (string) $service->getKey(), '1');
-
-        expect($method->serviceIdsExcludedFromRateShopping() === [$service->id])->toBe($changes);
-    })->with([
-        'Manager' => [Role::Manager, false],
-        'Admin' => [Role::Admin, true],
     ]);
 
     it('shows the services tabs to an Admin only', function (Role $role, bool $sees): void {

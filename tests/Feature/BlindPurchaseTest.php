@@ -36,7 +36,6 @@ use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\ShopifyAdapter;
 use App\Services\PackageShipping\UnattendedRateSelector;
-use App\Services\RuleEvaluator;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use App\Services\ShippingRateService;
 use Illuminate\Support\Collection;
@@ -525,7 +524,7 @@ it('excludes a blind purchase selected by an exclude service rule', function ():
     allowBlindPurchase($package);
     $source = registerBlindSource();
 
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package);
     $result = app(PackageShippingWorkflow::class)->autoShip(
@@ -547,7 +546,7 @@ it('withholds the sole blind choice from automation under Don\'t buy automatical
     $source = registerBlindSource();
     $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
 
-    ShippingRule::factory()->dontBuyAutomatically()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify']);
+    ShippingRule::factory()->blockForAutomation(soldThrough: ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify']);
 
     $declined = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -572,35 +571,15 @@ it('withholds the sole blind choice from automation under Don\'t buy automatical
         ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
 });
 
-it('lets Don\'t buy automatically beat a Try first rule naming Shopify\'s own choice', function (): void {
-    $package = blindPurchasePackage();
-    allowBlindPurchase($package);
-    $source = registerBlindSource();
-
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['priority' => 0]);
-    ShippingRule::factory()->dontBuyAutomatically()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify', 'priority' => 10]);
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeFalse()
-        ->and($result->message)->toContain('Not bought automatically: rule “Review Shopify”.')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    $source->shouldNotHaveReceived('createShipment');
-});
-
 it('applies package weight conditions when excluding an attended blind purchase', function (): void {
     $package = blindPurchasePackage();
     $package->update(['weight' => 20]);
     allowBlindPurchase($package);
     registerBlindSource();
 
-    ShippingRule::factory()->neverUse()->withConditions([
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Shopify)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 16]],
-    ])->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+    ])->forMethods($package->shipment->shippingMethod)->create();
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package->fresh());
 
@@ -612,7 +591,7 @@ it('refuses a forged purchase request for a rule-excluded blind offer', function
     allowBlindPurchase($package);
     $source = registerBlindSource();
 
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->ship(
         $package,
@@ -754,47 +733,17 @@ it('requires attended selection when a shipping method has multiple blind choice
     $source->shouldNotHaveReceived('createShipment');
 });
 
-it('represents a shipping rule that pre-selects a blind purchase', function (): void {
-    $package = blindPurchasePackage();
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
-
-    $result = app(RuleEvaluator::class)->evaluate($package->shipment->fresh(), $package);
-
-    expect($result->preference?->isBlind())->toBeTrue()
-        ->and($result->preference->blindPurchaseId())->toBe('Shopify:auto');
-});
-
 /**
  * `project-review/20`: the explicit choice wins over the method's on-time
  * requirement. A blind purchase has no delivery date, and is bought anyway.
  */
-it('auto-ships a blind purchase for an order with a due-by date on a method that excludes late rates', function (bool $byRule): void {
-    $package = blindPurchasePackage(withUspsRate: $byRule);
+it('auto-ships a sole-choice blind purchase for an order with a due-by date on a method that excludes late rates', function (): void {
+    $package = blindPurchasePackage();
     allowBlindPurchase($package);
     $package->shipment->shippingMethod->update(['excludes_late_rates' => true, 'commitment_days' => 2]);
     $package->shipment->update(['deliver_by' => now()->addDays(2)]);
     $source = registerBlindSource();
     $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
-    if ($byRule) {
-        ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
-    }
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeTrue()
-        ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
-})->with(['sole choice' => false, 'rule' => true]);
-
-it('auto-ships a blind purchase selected by a rule on a mixed shipping method', function (): void {
-    $package = blindPurchasePackage(withUspsRate: true);
-    allowBlindPurchase($package);
-    $source = registerBlindSource();
-    $source->shouldReceive('createShipment')->once()->andReturn(blindShipResponse());
-
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -1030,104 +979,10 @@ function blindShipResponse(): ShipResponse
     );
 }
 
-/*
-|--------------------------------------------------------------------------
-| Exclude from rate shopping — `shipping-rules/04`
-|--------------------------------------------------------------------------
-|
-| The flag belongs to the catalog service, so a sole-choice blind purchase
-| requesting it is skipped like a rate for it. Shopify's own choice names no
-| service and is never skipped. A Try first rule naming the service still buys it.
-|
-*/
-
 /**
- * A method Shopify alone sells for, listing Priority Mail excluded from rate
- * shopping. With `$auto`, Shopify may also choose for itself.
- *
- * @param  list<BlindPurchaseOffer>  $otherOffers  More offers Shopify makes beside it
- * @return array{0: Package, 1: CarrierService, 2: BlindPurchaseOffer}
+ * An offer requesting another USPS service the method lists.
  */
-function reservedShopifyServicePackage(bool $auto, array $otherOffers = []): array
-{
-    $package = blindPurchasePackage();
-    allowBlindPurchase($package);
-    $method = $package->shipment->shippingMethod;
-
-    $priority = CarrierService::factory()->for(Carrier::factory()->usps())->create([
-        'name' => 'Priority Mail',
-        'service_code' => 'PRIORITY_MAIL',
-    ]);
-    SourceServiceMapping::factory()->shopify()->create([
-        'external_carrier_id' => 'usps',
-        'external_service_id' => 'Priority',
-        'carrier_service_id' => $priority->id,
-    ]);
-    $method->carrierServices()->attach($priority, ['excluded_from_rate_shopping' => true]);
-    $method->postageSources()->where('source_kind', 'direct')->delete();
-
-    $priorityOffer = new BlindPurchaseOffer(
-        source: 'Shopify',
-        sourceLabel: 'Shopify Shipping',
-        serviceCode: 'usps:Priority',
-        selectionLabel: 'USPS Priority Mail',
-        carrierServiceId: $priority->id,
-        carrierId: $priority->carrier_id,
-    );
-
-    registerBlindSource(collect([...($auto ? [shopifyBlindOffer()] : []), $priorityOffer, ...$otherOffers]));
-
-    return [$package, $priority, $priorityOffer];
-}
-
-it('never buys a sole-choice blind purchase requesting a service excluded from rate shopping', function (): void {
-    [$package, , $priorityOffer] = reservedShopifyServicePackage(auto: false);
-
-    $selection = app(UnattendedRateSelector::class)->select($package);
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($selection->blindOffer)->toBeNull()
-        ->and($selection->attendedAlternativeAvailable)->toBeTrue()
-        ->and($declined->success)->toBeFalse()
-        ->and($declined->requiresAttendedSelection)->toBeTrue()
-        ->and($declined->title)->toBe('Reserved for Shipping Rules')
-        ->and($declined->message)->toContain('Shopify Shipping USPS Priority Mail')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    // A packer still sees it and can buy it.
-    expect(app(PackageShippingWorkflow::class)->prepareRates($package)->blindPurchaseOffers)->toHaveCount(1);
-
-    $bought = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(blindOffer: $priorityOffer));
-
-    expect($bought->success)->toBeTrue("{$bought->title}: {$bought->message}")
-        ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
-});
-
-it('leaves Shopify\'s own choice as the sole choice when the other offer is excluded from rate shopping', function (): void {
-    [$package] = reservedShopifyServicePackage(auto: true);
-
-    $selection = app(UnattendedRateSelector::class)->select($package);
-
-    expect($selection->blindOffer?->id())->toBe('Shopify:auto');
-});
-
-it('buys a blind purchase excluded from rate shopping when a Try first rule names it', function (): void {
-    [$package, $priority] = reservedShopifyServicePackage(auto: true);
-    ShippingRule::factory()->tryFirst($priority)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
-
-    $selection = app(UnattendedRateSelector::class)->select($package);
-
-    expect($selection->blindOffer?->id())->toBe('Shopify:usps:Priority');
-});
-
-/**
- * An offer requesting another USPS service the method lists, not excluded
- * from rate shopping.
- */
-function unreservedShopifyServiceOffer(Package $package, string $code, string $name): BlindPurchaseOffer
+function shopifyServiceOffer(Package $package, string $code, string $name): BlindPurchaseOffer
 {
     $usps = Carrier::query()->where('name', Carrier::USPS)->firstOrFail();
     $service = CarrierService::factory()->for($usps)->create(['name' => $name, 'service_code' => strtoupper($code)]);
@@ -1148,83 +1003,17 @@ function unreservedShopifyServiceOffer(Package $package, string $code, string $n
     );
 }
 
-it('holds a reserved sole blind choice for unverified duties terms, rather than calling it reserved for rules', function (): void {
-    [$package] = reservedShopifyServicePackage(auto: false);
-    $package->shipment->update(['country' => 'GB', 'city' => 'London', 'state_or_province' => null, 'postal_code' => 'SW1A 1AA']);
-
-    $selection = app(UnattendedRateSelector::class)->select($package->fresh());
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package->fresh(),
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    // A Try first rule could not buy it there either, so the destination is the reason.
-    expect($selection->reservedForRulesAnything())->toBeFalse()
-        ->and($selection->heldForSourceTermsAnything())->toBeTrue()
-        ->and($declined->title)->toBe('Source Decides Duties Terms')
-        ->and($declined->message)->not->toContain('rate shopping');
-});
-
-it('does not blame the flag when there was no sole blind choice to begin with', function (): void {
-    [$package, , $priorityOffer] = reservedShopifyServicePackage(auto: false);
-    $others = [
-        unreservedShopifyServiceOffer($package, 'GroundAdvantage', 'Ground Advantage'),
-        unreservedShopifyServiceOffer($package, 'Express', 'Priority Mail Express'),
-    ];
-    registerBlindSource(collect([$priorityOffer, ...$others]));
-
-    $selection = app(UnattendedRateSelector::class)->select($package);
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    // Two choices are left either way, so un-flagging Priority would not let
-    // automation buy.
-    expect($selection->blindOffer)->toBeNull()
-        ->and($selection->reservedForRulesAnything())->toBeFalse()
-        ->and($declined->success)->toBeFalse()
-        ->and($declined->requiresAttendedSelection)->toBeTrue()
-        ->and($declined->title)->not->toBe('Reserved for Shipping Rules');
-});
-
-it('buys the one unflagged blind choice left beside a reserved one', function (): void {
-    [$package, , $priorityOffer] = reservedShopifyServicePackage(auto: false);
-    $ground = unreservedShopifyServiceOffer($package, 'GroundAdvantage', 'Ground Advantage');
-    registerBlindSource(collect([$priorityOffer, $ground]));
-
-    expect(app(UnattendedRateSelector::class)->select($package)->blindOffer?->id())->toBe($ground->id());
-});
-
-it('names the Don\'t buy automatically rule, not the flag, when both stop a sole blind choice', function (): void {
-    [$package] = reservedShopifyServicePackage(auto: false);
-    ShippingRule::factory()->dontBuyAutomatically()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Review Shopify']);
-
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($declined->success)->toBeFalse()
-        ->and($declined->message)->toContain('Not bought automatically: rule “Review Shopify”.');
-});
-
 /*
 |--------------------------------------------------------------------------
-| Price limits — `shipping-rules/05`
+| Price limits
 |--------------------------------------------------------------------------
-|
-| A blind purchase has no price, so while a price-limit rule matches,
-| automation buys none, whether a Try first rule chose it or it was the method's
-| sole choice (PRD decision 4). A packer still can.
-|
 */
 
 it('withholds a sole-choice blind purchase under a price limit, and a packer can still buy it', function (): void {
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     $source = registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $selection = app(UnattendedRateSelector::class)->select($package);
     $declined = app(PackageShippingWorkflow::class)->autoShip(
@@ -1252,59 +1041,12 @@ it('withholds a sole-choice blind purchase under a price limit, and a packer can
         ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
 });
 
-it('withholds a blind purchase a Try first rule chose under a price limit', function (): void {
-    $package = blindPurchasePackage();
-    allowBlindPurchase($package);
-    $source = registerBlindSource();
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create(['priority' => 0]);
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40', 'priority' => 10]);
-
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($declined->success)->toBeFalse()
-        ->and($declined->requiresAttendedSelection)->toBeTrue()
-        ->and($declined->message)->toContain('Shopify Shipping skipped: rule “Over $40” sets a price limit')
-        // Said once, though both the Prefer path and the sole choice met it.
-        ->and(substr_count($declined->message, 'Shopify Shipping skipped'))->toBe(1)
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    $source->shouldNotHaveReceived('createShipment');
-});
-
-it('rate shops when a price limit withholds the preferred blind purchase, and names both reasons', function (): void {
-    // The USPS rate names no catalog service, so the method doesn't allow it:
-    // rate shopping runs, and refuses it for a reason of its own.
-    $package = blindPurchasePackage(withUspsRate: true);
-    allowBlindPurchase($package);
-    registerUspsRate(price: 8.50);
-    $source = registerBlindSource();
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create(['priority' => 0]);
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40', 'priority' => 10]);
-
-    $selection = app(UnattendedRateSelector::class)->select($package);
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($selection->blindOffer)->toBeNull()
-        ->and($selection->notAllowed)->toHaveCount(1)
-        ->and($declined->title)->toBe('Not Allowed by Shipping Method')
-        ->and($declined->message)->toStartWith('Not bought automatically: rule “Over $40”. Shopify Shipping skipped: rule “Over $40” sets a price limit')
-        ->and($declined->message)->toContain('does not allow automation to buy any service it was offered: USPS Ground Advantage');
-
-    $source->shouldNotHaveReceived('createShipment');
-});
-
-it('stops Shopify\'s own choice under "Don\'t buy automatically UPS over $30"', function (): void {
+it('stops Shopify\'s own choice under "Price limit UPS over $30"', function (): void {
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     $source = registerBlindSource();
     $ups = Carrier::factory()->create(['name' => 'Some UPS']);
-    ShippingRule::factory()->dontBuyAutomatically(over: 30)->targetingCarriers($ups)->create(['name' => 'Expensive UPS']);
+    ShippingRule::factory()->priceLimit(30, carriers: [$ups])->create(['name' => 'Expensive UPS']);
 
     $selection = app(UnattendedRateSelector::class)->select($package);
     $declined = app(PackageShippingWorkflow::class)->autoShip(
@@ -1324,7 +1066,7 @@ it('buys Shopify\'s own choice under a price rule sold through Amazon Buy Shippi
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 30)->soldThrough(ShippingRuleSoldThrough::Amazon)->create(['name' => 'Expensive Amazon']);
+    ShippingRule::factory()->priceLimit(30, soldThrough: ShippingRuleSoldThrough::Amazon)->create(['name' => 'Expensive Amazon']);
 
     expect(app(UnattendedRateSelector::class)->select($package)->blindOffer?->id())->toBe(shopifyBlindOffer()->id());
 });
@@ -1333,10 +1075,10 @@ it('buys a Shopify blind purchase for a USPS service under "Don\'t buy automatic
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     Carrier::factory()->usps()->create();
-    $offer = unreservedShopifyServiceOffer($package, 'GroundAdvantage', 'Ground Advantage');
+    $offer = shopifyServiceOffer($package, 'GroundAdvantage', 'Ground Advantage');
     registerBlindSource(collect([$offer]));
     $ups = Carrier::factory()->create(['name' => 'Some UPS']);
-    ShippingRule::factory()->dontBuyAutomatically(over: 30)->targetingCarriers($ups)->create(['name' => 'Expensive UPS']);
+    ShippingRule::factory()->priceLimit(30, carriers: [$ups])->create(['name' => 'Expensive UPS']);
 
     expect(app(UnattendedRateSelector::class)->select($package)->blindOffer?->id())->toBe($offer->id());
 });
@@ -1346,34 +1088,19 @@ it('does not withhold a blind purchase under a price rule whose conditions do no
     $package->update(['weight' => 1]);
     allowBlindPurchase($package);
     registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->withConditions([
+    ShippingRule::factory()->priceLimit(40)->withConditions([
         ['type' => 'weight', 'data' => ['operator' => '>=', 'value' => 10]],
     ])->create();
 
     expect(app(UnattendedRateSelector::class)->select($package->fresh())->blindOffer?->id())->toBe('Shopify:auto');
 });
 
-it('names the price limit, not the flag, when both stop a sole blind choice', function (): void {
-    [$package] = reservedShopifyServicePackage(auto: false);
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
-
-    $declined = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($declined->success)->toBeFalse()
-        ->and($declined->title)->toBe('Not Bought Automatically')
-        ->and($declined->message)->toStartWith('Not bought automatically: rule “Over $40”. Shopify Shipping skipped: rule “Over $40” sets a price limit')
-        ->and($declined->message)->not->toContain('rate shopping');
-});
-
-it('does not say a price limit skipped a blind purchase a Never use rule already removed', function (): void {
+it('does not say a price limit skipped a blind purchase a Block (Everyone) rule already removed', function (): void {
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     $source = registerBlindSource();
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'No Shopify']);
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->blockForEveryone(soldThrough: ShippingRuleSoldThrough::Shopify)->create(['name' => 'No Shopify']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $declined = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -1393,7 +1120,7 @@ it('names the price limit, not the duties-terms hold, when both stop a sole blin
     allowBlindPurchase($package);
     $package->shipment->update(['country' => 'GB', 'city' => 'London', 'state_or_province' => null, 'postal_code' => 'SW1A 1AA']);
     $source = registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $selection = app(UnattendedRateSelector::class)->select($package->fresh());
     $declined = app(PackageShippingWorkflow::class)->autoShip(
@@ -1438,7 +1165,7 @@ it('does not say a price limit skipped a blind purchase when there was no sole c
             carrierId: $priority->carrier_id,
         ),
     ]));
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $declined = app(PackageShippingWorkflow::class)->autoShip(
         $package,
@@ -1464,16 +1191,10 @@ it('does not say a price limit skipped a blind purchase when there was no sole c
 |
 */
 
-it('pre-selects the blind purchase automation would buy, as its sole choice or a Try first rule\'s', function (bool $byRule): void {
-    $package = blindPurchasePackage(withUspsRate: $byRule);
+it('pre-selects the sole-choice blind purchase automation would buy', function (): void {
+    $package = blindPurchasePackage();
     allowBlindPurchase($package);
     registerBlindSource();
-
-    if ($byRule) {
-        // With a USPS rate beside it, Shopify is no sole choice: the rule picks it.
-        registerUspsRate();
-        ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Ship via Shopify']);
-    }
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package);
     $selection = app(UnattendedRateSelector::class)->select($package->fresh());
@@ -1482,21 +1203,12 @@ it('pre-selects the blind purchase automation would buy, as its sole choice or a
         ->and($options->selectedBlindOfferId)->toBe($selection->blindOffer?->id())
         ->and($options->selectedRateIndex)->toBeNull()
         ->and($options->automationDecline)->toBeNull();
-
-    if ($byRule) {
-        expect(collect($options->ruleTrace)->firstWhere('ruleName', 'Ship via Shopify')['summary'])->toBe('picked its target');
-    }
-})->with([
-    'the sole choice' => [false],
-    'a Try first rule sold through Shopify' => [true],
-]);
+});
 
 it('still buys a pre-selected blind purchase only once the packer confirms it', function (): void {
-    $package = blindPurchasePackage(withUspsRate: true);
+    $package = blindPurchasePackage();
     allowBlindPurchase($package);
-    registerUspsRate();
     $source = registerBlindSource();
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->create();
 
     $page = Livewire::test(Ship::class, ['package_id' => $package->id])
         ->assertSet('selectedBlindOfferId', 'Shopify:auto')
@@ -1531,7 +1243,7 @@ it('does not pre-select a blind purchase a price limit withholds', function (): 
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $options = app(PackageShippingWorkflow::class)->prepareRates($package);
 
@@ -1547,7 +1259,7 @@ it('counts against a price limit only the blind purchases automation would have 
     allowBlindPurchase($package);
     registerUspsRate(price: 8.50);
     registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $selection = app(UnattendedRateSelector::class)->select($package->fresh());
     $entry = collect($selection->trace->entries)->firstWhere('ruleName', 'Over $40');
@@ -1562,31 +1274,9 @@ it('counts a sole-choice blind purchase a price limit withheld', function (): vo
     $package = blindPurchasePackage();
     allowBlindPurchase($package);
     registerBlindSource();
-    ShippingRule::factory()->dontBuyAutomatically(over: 40)->create(['name' => 'Over $40']);
+    ShippingRule::factory()->priceLimit(40)->create(['name' => 'Over $40']);
 
     $selection = app(UnattendedRateSelector::class)->select($package->fresh());
 
     expect(collect($selection->trace->entries)->firstWhere('ruleName', 'Over $40')->offerCount)->toBe(1);
-});
-
-it('counts what exclusions did on the Ship page when a Try first rule\'s blind purchase settles it', function (): void {
-    $package = blindPurchasePackage(withUspsRate: true);
-    allowBlindPurchase($package);
-    registerUspsRate();
-    registerBlindSource();
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->create(['name' => 'Ship via Shopify', 'priority' => 0]);
-    ShippingRule::factory()->neverUse()->soldThrough(ShippingRuleSoldThrough::Direct)->create(['name' => 'No direct', 'priority' => 10]);
-
-    $options = app(PackageShippingWorkflow::class)->prepareRates($package);
-    $auto = app(UnattendedRateSelector::class)->select($package->fresh());
-
-    // The page quoted anyway, so it counts.
-    expect($options->selectedBlindOfferId)->toBe('Shopify:auto')
-        ->and(collect($options->ruleTrace)->pluck('summary', 'ruleName')->all())->toBe([
-            'Ship via Shopify' => 'picked its target',
-            'No direct' => 'hid 1 offer from packers and automation',
-        ])
-        // Automation buys it without quoting, so it can't.
-        ->and($auto->blindOffer?->id())->toBe('Shopify:auto')
-        ->and(collect($auto->trace->entries)->firstWhere('ruleName', 'No direct')->summary())->toBe('matched');
 });

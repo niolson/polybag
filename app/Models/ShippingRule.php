@@ -2,37 +2,29 @@
 
 namespace App\Models;
 
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\ShippingRuleGroup;
 use App\Services\RuleEvaluator;
+use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Support\Collection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
- * One shipping rule: a scope, conditions, an action and its targets
- * (shipping-rules PRD decisions 2, 6 and 7).
+ * One shipping rule: a group, scope (methods/clients), conditions, and one or
+ * more actions backed by {@see ShippingRuleAction} (shipping-rules-redesign PRD
+ * decisions 2 and 3).
  *
- * Its methods and clients are scope, each meaning *all* when it lists none.
- * Its targets are services and carriers: an offer matches when its service is
- * listed or its carrier is. Sold through narrows that to one kind of source,
- * and with no targets it is the whole match. A Don't buy automatically rule
- * may also set a price, which applies within those targets, or to every rate
- * when it names none (`shipping-rules/09`).
+ * Conditions are stored as `{match: "all"|"any", conditions: [...]}`. Anything
+ * else is unreadable to {@see RuleEvaluator}.
  *
- * @property ShippingRuleAction $action
- * @property ShippingRuleSoldThrough $sold_through
- * @property string|null $price_limit The USD limit of a Don't buy automatically rule that sets one; null on every other
- * @property array{match: 'all', conditions: list<array{type: string, data: array<string, mixed>}>}|null $conditions
- *
- * Conditions are stored as `{match: "all", conditions: [...]}`, leaving room
- * for `any` and groups later (shipping-rules PRD decision 8). Only `all` is
- * built; anything else is unreadable to {@see RuleEvaluator}.
+ * @property ShippingRuleGroup $group
+ * @property array{match: 'all'|'any', conditions: list<array{type: string, data: array<string, mixed>}>}|null $conditions
  */
 class ShippingRule extends Model
 {
@@ -40,69 +32,39 @@ class ShippingRule extends Model
 
     protected $fillable = [
         'name',
+        'group',
         'priority',
         'conditions',
-        'action',
-        'sold_through',
-        'price_limit',
         'enabled',
     ];
 
     protected $attributes = [
-        'sold_through' => 'any',
+        'group' => 'guardrail',
+        'priority' => 0,
+        'enabled' => true,
     ];
 
     protected function casts(): array
     {
         return [
-            'action' => ShippingRuleAction::class,
-            'sold_through' => ShippingRuleSoldThrough::class,
-            'price_limit' => 'decimal:2',
+            'group' => ShippingRuleGroup::class,
             'conditions' => 'array',
             'enabled' => 'boolean',
+            'priority' => 'integer',
         ];
     }
 
     protected static function booted(): void
     {
-        static::saving(function (ShippingRule $rule): void {
-            if ($rule->getAttribute('action') === null) {
-                throw new DomainException('A shipping rule must name an action.');
-            }
-
-            // Hold for a person names no source: it holds whoever sells.
-            if ($rule->namesNoTargets()) {
-                $rule->sold_through = ShippingRuleSoldThrough::Any;
-            }
-
-            // A rule that becomes Try first goes to the bottom of their
-            // order, so it never jumps ahead of the rules already there. One
-            // that leaves keeps its priority, which nothing reads.
-            // A new one with no priority given does too, however it is made.
-            if ($rule->action === ShippingRuleAction::TryFirst
-                && ($rule->exists ? $rule->isDirty('action') : $rule->getAttribute('priority') === null)) {
-                $rule->priority = self::nextTryFirstPriority($rule->getKey());
-            }
-
-            // Only Don't buy automatically sets a price.
-            if ($rule->action !== ShippingRuleAction::DontBuyAutomatically) {
-                $rule->price_limit = null;
-            }
-        });
-
-        // A form hides the targets an action can't name, and a hidden field
-        // is never synced, so what it held would otherwise outlive the switch.
-        static::saved(function (ShippingRule $rule): void {
-            if ($rule->namesNoTargets()) {
-                $rule->targetRows()->delete();
-            } elseif (! $rule->action->namesCarriers()) {
-                $rule->targetRows()->whereNotNull('carrier_id')->delete();
+        static::saving(function (self $rule): void {
+            if ($rule->getAttribute('group') === null) {
+                throw new DomainException('A shipping rule must belong to a group.');
             }
         });
     }
 
     /**
-     * The methods it applies to; none means every method.
+     * The methods it applies to; none means every method (for Guardrails).
      *
      * @return BelongsToMany<ShippingMethod, $this>
      */
@@ -122,32 +84,93 @@ class ShippingRule extends Model
     }
 
     /**
-     * @return BelongsToMany<CarrierService, $this>
-     */
-    public function targetServices(): BelongsToMany
-    {
-        return $this->belongsToMany(CarrierService::class, 'shipping_rule_targets')
-            ->wherePivotNotNull('carrier_service_id');
-    }
-
-    /**
-     * A carrier matches every offer it carries, unmapped Amazon services
-     * included.
+     * The actions attached to this rule, in sort order.
      *
-     * @return BelongsToMany<Carrier, $this>
+     * @return HasMany<ShippingRuleAction, $this>
      */
-    public function targetCarriers(): BelongsToMany
+    public function actions(): HasMany
     {
-        return $this->belongsToMany(Carrier::class, 'shipping_rule_targets')
-            ->wherePivotNotNull('carrier_id');
+        return $this->hasMany(ShippingRuleAction::class)->orderBy('sort_order')->orderBy('id');
     }
 
     /**
-     * Every target row, service or carrier.
+     * Replace all actions on this rule atomically, validating group membership,
+     * cardinality, and every handler's config/targets.
+     *
+     * @param  list<array{type: string, config?: array<string, mixed>, carrier_service_ids?: list<int>, carrier_ids?: list<int>, special_service_ids?: list<int>}>  $actions
+     *
+     * @throws DomainException
      */
-    private function targetRows(): \Illuminate\Database\Query\Builder
+    public function replaceActions(array $actions): void
     {
-        return DB::table('shipping_rule_targets')->where('shipping_rule_id', $this->getKey());
+        if ($actions === []) {
+            throw new DomainException('A shipping rule must have at least one action.');
+        }
+
+        if (! $this->group->allowsMultipleActions() && count($actions) > 1) {
+            throw new DomainException("{$this->group->getLabel()} rules allow exactly one action.");
+        }
+
+        $registry = app(ShippingRuleActions::class);
+        $validated = [];
+
+        foreach ($actions as $index => $spec) {
+            $type = $spec['type'];
+            $handler = $registry->find($type);
+
+            if ($handler === null) {
+                throw new DomainException("Unknown shipping rule action type “{$type}”.");
+            }
+
+            if ($handler->group() !== $this->group) {
+                throw new DomainException("Action “{$handler->label()}” belongs to {$handler->group()->getLabel()}, not {$this->group->getLabel()}.");
+            }
+
+            $config = is_array($spec['config'] ?? null) ? $spec['config'] : [];
+            $serviceIds = array_values(array_unique(array_map(intval(...), array_filter($spec['carrier_service_ids'] ?? []))));
+            $carrierIds = array_values(array_unique(array_map(intval(...), array_filter($spec['carrier_ids'] ?? []))));
+            $specialServiceIds = array_values(array_unique(array_map(intval(...), array_filter($spec['special_service_ids'] ?? []))));
+
+            $problem = $handler->validate($config, [
+                'carrier_service_ids' => $serviceIds,
+                'carrier_ids' => $carrierIds,
+                'special_service_ids' => $specialServiceIds,
+            ]);
+
+            if ($problem !== null) {
+                throw new DomainException($problem);
+            }
+
+            $validated[] = [
+                'type' => $type,
+                'config' => $config,
+                'sort_order' => $index,
+                'carrier_service_ids' => $serviceIds,
+                'carrier_ids' => $carrierIds,
+                'special_service_ids' => $specialServiceIds,
+            ];
+        }
+
+        DB::transaction(function () use ($validated): void {
+            $this->actions()->delete();
+
+            foreach ($validated as $item) {
+                /** @var ShippingRuleAction $action */
+                $action = $this->actions()->create([
+                    'type' => $item['type'],
+                    'config' => $item['config'],
+                    'sort_order' => $item['sort_order'],
+                ]);
+
+                $action->syncTargets(
+                    serviceIds: $item['carrier_service_ids'],
+                    carrierIds: $item['carrier_ids'],
+                    specialServiceIds: $item['special_service_ids'],
+                );
+            }
+        });
+
+        $this->unsetRelation('actions');
     }
 
     /**
@@ -162,24 +185,41 @@ class ShippingRule extends Model
     }
 
     /**
-     * The conditions that must all match: empty for none, null when the
-     * stored value can't be read (shipping-rules PRD decision 8).
+     * The stored shape for a list of conditions where any one may match.
      *
-     * Read from the raw column rather than through the `array` cast, which
-     * decodes `{}` as an empty list and so as "no conditions", matching
-     * everything. A null column, JSON `null` and `all` of nothing are no
-     * conditions. Anything else is unreadable: a bare list from before
-     * `shipping-rules/02` (nothing converts one), a `match` other than `all`,
-     * or an envelope whose `conditions` is not a JSON array.
-     *
-     * @return list<mixed>|null
+     * @param  array<array-key, array{type: string, data: array<string, mixed>}>  $conditions
+     * @return array{match: 'any', conditions: list<array{type: string, data: array<string, mixed>}>}
      */
-    public function conditionList(): ?array
+    public static function anyOf(array $conditions): array
+    {
+        return ['match' => 'any', 'conditions' => array_values($conditions)];
+    }
+
+    /**
+     * @param  'all'|'any'  $match
+     * @param  array<array-key, array{type: string, data: array<string, mixed>}>  $conditions
+     * @return array{match: 'all'|'any', conditions: list<array{type: string, data: array<string, mixed>}>}
+     */
+    public static function conditionEnvelope(string $match, array $conditions): array
+    {
+        return $match === 'any' ? self::anyOf($conditions) : self::allOf($conditions);
+    }
+
+    /**
+     * Parsed condition envelope (`match` + `conditions`), or null when the
+     * stored column cannot be read.
+     *
+     * Accepts `match: 'all'` or `match: 'any'`. A null column or JSON `null`
+     * means no conditions (`all` of `[]`). Anything else is unreadable.
+     *
+     * @return array{match: 'all'|'any', conditions: list<mixed>}|null
+     */
+    public function parsedConditions(): ?array
     {
         $raw = $this->getAttributes()['conditions'] ?? null;
 
         if ($raw === null) {
-            return [];
+            return ['match' => 'all', 'conditions' => []];
         }
 
         if (! is_string($raw)) {
@@ -193,20 +233,98 @@ class ShippingRule extends Model
         }
 
         if ($decoded === null) {
-            return [];
+            return ['match' => 'all', 'conditions' => []];
         }
 
-        // Objects stay objects here, so only a JSON array is a list.
-        if (! $decoded instanceof \stdClass || ($decoded->match ?? null) !== 'all' || ! is_array($decoded->conditions ?? null)) {
+        if (! $decoded instanceof \stdClass) {
             return null;
         }
 
-        return json_decode((string) json_encode($decoded->conditions), true);
+        $match = $decoded->match ?? null;
+
+        if (! in_array($match, ['all', 'any'], true) || ! is_array($decoded->conditions ?? null)) {
+            return null;
+        }
+
+        return [
+            'match' => $match,
+            'conditions' => json_decode((string) json_encode($decoded->conditions), true),
+        ];
+    }
+
+    /**
+     * The stored conditions list, empty for none, or null when unreadable.
+     *
+     * @return list<mixed>|null
+     */
+    public function conditionList(): ?array
+    {
+        $parsed = $this->parsedConditions();
+
+        return $parsed === null ? null : $parsed['conditions'];
+    }
+
+    /**
+     * The top-level match mode (`'all'` or `'any'`), or null when unreadable.
+     *
+     * @return 'all'|'any'|null
+     */
+    public function conditionMatch(): ?string
+    {
+        $parsed = $this->parsedConditions();
+
+        return $parsed === null ? null : $parsed['match'];
+    }
+
+    public function hasUnreadableConditions(): bool
+    {
+        return $this->parsedConditions() === null;
+    }
+
+    /**
+     * Whether any action on this rule is missing, unregistered, in the wrong
+     * group, or has invalid config/targets.
+     */
+    public function hasUnreadableActions(): bool
+    {
+        $actions = $this->relationLoaded('actions')
+            ? $this->actions
+            : $this->actions()->with(['targetServices', 'targetCarriers', 'targetSpecialServices'])->get();
+
+        if ($actions->isEmpty()) {
+            return true;
+        }
+
+        $registry = app(ShippingRuleActions::class);
+
+        foreach ($actions as $action) {
+            $handler = $registry->find((string) $action->type);
+
+            if ($handler === null || $handler->group() !== $this->group) {
+                return true;
+            }
+
+            $config = $action->parsedConfig();
+
+            if ($config === null || $handler->validate($config, $action->targetIds()) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('enabled', true)->orderBy('priority')->orderBy('id');
+    }
+
+    /**
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopeInGroup(Builder $query, ShippingRuleGroup $group): void
+    {
+        $query->where('group', $group->value);
     }
 
     /**
@@ -238,8 +356,7 @@ class ShippingRule extends Model
     /**
      * Rules whose only method (`shippingMethods`) or only client (`clients`)
      * is this one. Deleting it would leave them listing none, which means
-     * every one, so they stop the deletion. A rule listing others too only
-     * narrows when this one goes.
+     * every one, so they stop the deletion.
      *
      * @param  Builder<ShippingRule>  $query
      * @param  'shippingMethods'|'clients'  $relation
@@ -251,94 +368,43 @@ class ShippingRule extends Model
     }
 
     /**
-     * Rules that name this carrier, or any of its services — every rule that
-     * would stop the carrier being deleted.
+     * Rules that name this carrier, or any of its services, on any action —
+     * every rule that stops the carrier being deleted.
      *
      * @param  Builder<ShippingRule>  $query
      */
     public function scopeNamingCarrier(Builder $query, Carrier $carrier): void
     {
-        $query->where(fn (Builder $query) => $query
-            ->whereHas('targetCarriers', fn (Builder $query) => $query->whereKey($carrier->getKey()))
-            ->orWhereHas('targetServices', fn (Builder $query) => $query->where('carrier_services.carrier_id', $carrier->getKey())));
+        $query->whereHas('actions', fn (Builder $actions) => $actions
+            ->whereHas('targetCarriers', fn (Builder $q) => $q->whereKey($carrier->getKey()))
+            ->orWhereHas('targetServices', fn (Builder $q) => $q->where('carrier_services.carrier_id', $carrier->getKey())));
     }
 
     /**
-     * Rules that name this service, which would stop it being deleted.
+     * Rules that name this service on any action, stopping it being deleted.
      *
      * @param  Builder<ShippingRule>  $query
      */
     public function scopeNamingService(Builder $query, int $carrierServiceId): void
     {
-        $query->whereHas('targetServices', fn (Builder $query) => $query->whereKey($carrierServiceId));
+        $query->whereHas('actions', fn (Builder $actions) => $actions
+            ->whereHas('targetServices', fn (Builder $q) => $q->whereKey($carrierServiceId)));
     }
 
     /**
-     * Whether it is Hold for a person: automation buys nothing for the
-     * shipments it matches.
-     */
-    public function withholdsEverything(): bool
-    {
-        return $this->action === ShippingRuleAction::HoldForPerson;
-    }
-
-    /**
-     * Whether it is Don't buy automatically with a price (shipping-rules PRD
-     * decision 4): within its targets, or every rate when it names none.
-     */
-    public function setsPriceLimit(): bool
-    {
-        return $this->action === ShippingRuleAction::DontBuyAutomatically
-            && $this->price_limit !== null;
-    }
-
-    /**
-     * The limit in USD, or null when the rule sets none.
-     */
-    public function priceLimit(): ?float
-    {
-        return $this->setsPriceLimit() ? (float) $this->price_limit : null;
-    }
-
-    /**
-     * Whether it holds no services, carriers or source: Hold for a person.
-     */
-    public function namesNoTargets(): bool
-    {
-        return ! $this->action->namesTargets();
-    }
-
-    /**
-     * The priority that puts a rule at the bottom of the Try first order
-     * (`shipping-rules/09` decision 4).
-     */
-    public static function nextTryFirstPriority(?int $exceptId = null): int
-    {
-        return ((int) self::query()
-            ->where('action', ShippingRuleAction::TryFirst)
-            ->when($exceptId !== null, fn (Builder $query) => $query->whereKeyNot($exceptId))
-            ->max('priority')) + 1;
-    }
-
-    /**
-     * The order a list of rules reads in: by action, in the order they apply;
-     * Try first rules by priority, which orders only them; then by name.
+     * Default list ordering: Guardrails first by name, then Routing by
+     * priority then name.
      *
      * @param  Builder<ShippingRule>  $query
      */
     public function scopeInListOrder(Builder $query): void
     {
-        // Inlined, not bound: a reorder runs an UPDATE on the list's query,
-        // which drops its ORDER BY but would keep the bindings. The values
-        // are the enum's own, never input.
-        $order = collect(ShippingRuleAction::cases())
-            ->map(fn (ShippingRuleAction $action): string => "WHEN '{$action->value}' THEN {$action->sortOrder()}")
-            ->implode(' ');
-        $tryFirst = ShippingRuleAction::TryFirst->value;
+        $guardrail = ShippingRuleGroup::Guardrail->value;
+        $routing = ShippingRuleGroup::Routing->value;
 
         $query
-            ->orderByRaw("CASE action {$order} ELSE 99 END")
-            ->orderByRaw("CASE WHEN action = '{$tryFirst}' THEN priority ELSE 0 END")
+            ->orderByRaw("CASE `group` WHEN '{$guardrail}' THEN 1 WHEN '{$routing}' THEN 2 ELSE 99 END")
+            ->orderByRaw("CASE WHEN `group` = '{$routing}' THEN priority ELSE 0 END")
             ->orderBy('name')
             ->orderBy('id');
     }
@@ -356,17 +422,18 @@ class ShippingRule extends Model
     }
 
     /**
-     * The rule as one sentence (`shipping-rules/09` decision 3): "On Ground,
-     * for Acme: when the destination is international, hold for a person."
-     *
-     * Scope comes first, and only when the rule narrows it. A method's own
-     * page leaves it out, since every rule there applies to that method.
+     * The rule as one plain-English sentence:
+     * "On Economy, for Acme: when the destination is international, hold for a person."
      */
     public function sentence(bool $withScope = true): string
     {
-        $clauses = app(ShippingRuleConditions::class)->clauses($this->conditionList());
-        $sentence = ($clauses === [] ? 'For every shipment' : 'When '.self::listed($clauses, 'and'))
-            .', '.$this->actionPhrase().'.';
+        $parsed = $this->parsedConditions();
+        $conjunction = ($parsed['match'] ?? 'all') === 'any' ? 'or' : 'and';
+        $clauses = app(ShippingRuleConditions::class)->clauses($parsed === null ? null : $parsed['conditions']);
+
+        $when = $clauses === [] ? 'For every shipment' : 'When '.self::listed($clauses, $conjunction);
+        $then = $this->actionsPhrase();
+        $sentence = "{$when}, {$then}.";
 
         $scope = $withScope ? $this->scopePhrase() : null;
 
@@ -374,9 +441,24 @@ class ShippingRule extends Model
     }
 
     /**
-     * "On Ground and Priority, for Acme", or null when it applies to every
-     * method and client.
+     * Concise auto-suggested name derived from the rule's actions and scope/conditions.
      */
+    public function suggestedName(): string
+    {
+        $actions = $this->actions;
+        $actionSummary = $actions->isEmpty()
+            ? 'New shipping rule'
+            : ucfirst(self::listed($actions->map(fn (ShippingRuleAction $a): string => $a->phrase())->all(), 'and'));
+
+        $methods = $this->shippingMethods->pluck('name')->all();
+
+        if ($methods !== []) {
+            $actionSummary .= ' ('.implode(', ', $methods).')';
+        }
+
+        return Str::limit($actionSummary, 255, '');
+    }
+
     private function scopePhrase(): ?string
     {
         $methods = $this->shippingMethods->pluck('name')->all();
@@ -390,155 +472,30 @@ class ShippingRule extends Model
         return $parts === [] ? null : ucfirst(implode(', ', $parts));
     }
 
-    /**
-     * What it does, as it follows "When …,": "don't buy UPS over $30.00
-     * automatically".
-     */
-    private function actionPhrase(): string
+    private function actionsPhrase(): string
     {
-        $targets = $this->describeTargets();
-        $over = $this->setsPriceLimit() ? ' over $'.number_format((float) $this->price_limit, 2) : '';
+        $actions = $this->actions;
 
-        return match ($this->action) {
-            ShippingRuleAction::NeverUse => "never use {$targets}",
-            ShippingRuleAction::DontBuyAutomatically => "don't buy {$targets}{$over} automatically",
-            ShippingRuleAction::HoldForPerson => 'hold for a person',
-            ShippingRuleAction::TryFirst => "try {$targets} first",
-            ShippingRuleAction::AlsoCompare => "also compare {$targets}",
-        };
+        if ($actions->isEmpty()) {
+            return ShippingRuleActions::UNREADABLE_PHRASE;
+        }
+
+        return self::listed(
+            $actions->map(fn (ShippingRuleAction $action): string => $action->phrase())->all(),
+            'and',
+        );
     }
 
     /**
-     * How a person reads the rule's targets: "UPS or USPS Priority Mail sold
-     * through Amazon Buy Shipping". With no services or carriers, "anything
-     * sold through …", "any rate" for a price, and "Shopify's own choice" for
-     * a Try first rule sold through Shopify.
-     */
-    public function describeTargets(): string
-    {
-        $names = $this->targetCarriers
-            ->toBase()
-            ->map(fn (Carrier $carrier): string => $carrier->label())
-            ->merge($this->targetServices->loadMissing('carrier')->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}"))
-            ->values()
-            ->all();
-
-        $soldThrough = $this->sold_through === ShippingRuleSoldThrough::Any
-            ? ''
-            : " sold through {$this->sold_through->getLabel()}";
-
-        if ($names !== []) {
-            return self::listed($names, 'or').$soldThrough;
-        }
-
-        if ($this->action === ShippingRuleAction::TryFirst && $this->sold_through === ShippingRuleSoldThrough::Shopify) {
-            return "Shopify's own choice";
-        }
-
-        if ($this->setsPriceLimit()) {
-            return $soldThrough === '' ? 'any rate' : "any rate{$soldThrough}";
-        }
-
-        return "anything{$soldThrough}";
-    }
-
-    /**
-     * "A, B and C".
+     * "A, B and C" (or "A, B or C").
      *
      * @param  array<int, string>  $items
      */
-    private static function listed(array $items, string $conjunction): string
+    public static function listed(array $items, string $conjunction): string
     {
         $items = array_values($items);
         $last = array_pop($items);
 
         return $items === [] ? (string) $last : implode(', ', $items)." {$conjunction} {$last}";
-    }
-
-    /**
-     * Why a rule with these targets can't be saved, or null when it can
-     * (shipping-rules PRD decision 7, `shipping-rules/09` decision 1).
-     *
-     * A rule must name something: a service or carrier, or a Sold through
-     * narrower than Any, and a Don't buy automatically rule may name a price
-     * instead. A price must be positive. Hold for a person names nothing. A
-     * Try first rule names services only, and since blind purchases can't be
-     * compared, one sold through Shopify names one service at most. An Also
-     * compare rule names at least one service and is never sold through
-     * Shopify (`shipping-rules/09` decision 1).
-     *
-     * @param  Collection<int, int>|array<int, int>  $serviceIds
-     * @param  Collection<int, int>|array<int, int>  $carrierIds
-     * @param  float|string|null  $priceLimit  The limit a Don't buy automatically rule sets, in USD, or null for none
-     */
-    public static function incoherence(
-        ShippingRuleAction $action,
-        ShippingRuleSoldThrough $soldThrough,
-        Collection|array $serviceIds,
-        Collection|array $carrierIds,
-        float|string|null $priceLimit = null,
-    ): ?string {
-        $serviceCount = count(collect($serviceIds)->filter());
-        $carrierCount = count(collect($carrierIds)->filter());
-        $setsPrice = $action === ShippingRuleAction::DontBuyAutomatically && $priceLimit !== null && $priceLimit !== '';
-
-        if ($action === ShippingRuleAction::HoldForPerson) {
-            return null;
-        }
-
-        if ($setsPrice) {
-            return is_numeric($priceLimit) && (float) $priceLimit > 0
-                ? null
-                : 'Set a price limit above $0, or leave it blank.';
-        }
-
-        if (! $action->namesCarriers() && $carrierCount > 0) {
-            return "A {$action->getLabel()} rule names services, not carriers. To name every service of a carrier, list them.";
-        }
-
-        if ($action === ShippingRuleAction::AlsoCompare && $soldThrough === ShippingRuleSoldThrough::Shopify) {
-            return "An Also compare rule can't be sold through Shopify: a Shopify Shipping label has no price until it is bought, so there is nothing to compare.";
-        }
-
-        if ($action === ShippingRuleAction::AlsoCompare && $serviceCount === 0) {
-            return 'Name at least one service to compare.';
-        }
-
-        if ($action === ShippingRuleAction::TryFirst && $soldThrough === ShippingRuleSoldThrough::Shopify && $serviceCount > 1) {
-            return 'A Try first rule sold through Shopify names one service at most: Shopify Shipping quotes no prices, so there is nothing to choose between them by.';
-        }
-
-        if ($serviceCount === 0 && $carrierCount === 0 && $soldThrough === ShippingRuleSoldThrough::Any) {
-            return match ($action) {
-                ShippingRuleAction::TryFirst => 'Name at least one service, or a source to sell it.',
-                ShippingRuleAction::DontBuyAutomatically => 'Name at least one service or carrier, a source that sells it, or a price.',
-                default => 'Name at least one service or carrier, or a source that sells it.',
-            };
-        }
-
-        return null;
-    }
-
-    /**
-     * Replace the rule's targets, refusing a set the rule can't name.
-     *
-     * @param  array<int, int>  $serviceIds
-     * @param  array<int, int>  $carrierIds
-     *
-     * @throws DomainException
-     */
-    public function syncTargets(array $serviceIds, array $carrierIds = []): void
-    {
-        if (($problem = self::incoherence($this->action, $this->sold_through, $serviceIds, $carrierIds, $this->price_limit)) !== null) {
-            throw new DomainException($problem);
-        }
-
-        DB::transaction(function () use ($serviceIds, $carrierIds): void {
-            $this->targetServices()->sync($this->namesNoTargets() ? [] : $serviceIds);
-            $this->targetCarriers()->sync($this->action->namesCarriers() ? $carrierIds : []);
-        });
-
-        $this->unsetRelation('targetServices');
-        $this->unsetRelation('targetCarriers');
     }
 }

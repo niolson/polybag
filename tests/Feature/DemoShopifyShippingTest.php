@@ -11,7 +11,6 @@ use App\Enums\CustomsDocumentDelivery;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\StoreWritePermission;
 use App\Filament\Pages\Ship;
 use App\Filament\Resources\DataSources\Pages\EditDataSource;
@@ -21,7 +20,6 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
-use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\ShopifyAdapter;
@@ -222,25 +220,6 @@ it('keeps auto-ship and batch ship from buying the sole blind choice on a live s
     fakeLiveStoreDemoPlan(['partnerDevelopment' => false, 'publicDisplayName' => 'Basic']);
     $package = liveStoreDemoPackage();
     $source = registerLiveStoreDemoBlindSource();
-
-    $result = app(PackageShippingWorkflow::class)->autoShip(
-        $package,
-        new PackageAutoShippingRequest(cleanupOnFailure: false),
-    );
-
-    expect($result->success)->toBeFalse()
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    $source->shouldNotHaveReceived('createShipment');
-});
-
-it('keeps a rule that selects Shopify Shipping from buying it on a live store in demo', function (): void {
-    $this->app['env'] = 'demo';
-    fakeLiveStoreDemoPlan(['partnerDevelopment' => false, 'publicDisplayName' => 'Basic']);
-    $package = liveStoreDemoPackage();
-    $source = registerLiveStoreDemoBlindSource();
-
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
         $package,
