@@ -38,14 +38,12 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, RateResponse>|null  $heldForSourceTerms  Rates whose source decides the duties terms, refused because the destination is one whose source-decided terms nobody has verified (ADR-0008 decision 5). Decided before the allowance, so not `notAllowed`: no method can release them
      * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersHeldForSourceTerms  Blind offers a rule or the sole-choice rule would have bought, refused for the same reason
      * @param  string|null  $sourceTermsDestination  The destination country that held them
-     * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition that can't be checked. Automation declines while there is one
-     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't buy automatically or Hold for a person rule withheld from automation. A packer can still buy them
-     * @param  list<string>  $withholdingRuleNames  The Don't buy automatically rules that withheld a rate or blind purchase, as a decline reason names them
-     * @param  Collection<int, RateResponse>|null  $reservedForRules  Allowed rates rate shopping skipped because the method excludes their service from rate shopping. Only a Try first rule buys them; a packer can still choose them
-     * @param  Collection<int, BlindPurchaseOffer>|null  $blindOffersReservedForRules  Blind offers requesting such a service, left out of the sole-choice count for the same reason
+     * @param  list<UnreadableRule>  $unreadableRules  Shipping rules in scope with a condition or action that can't be checked. Automation declines while there is one
+     * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Guardrail rule withheld from automation. A packer can still buy them
+     * @param  list<string>  $withholdingRuleNames  The Block (Automation only) or Price limit rules that withheld a rate or blind purchase, as a decline reason names them
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Each source whose blind purchase automation would have bought but a price-limit rule withheld, as a packer reads it, with that rule's name
      * @param  list<string>  $holdingRuleNames  The Hold for a person rules that held the shipment, as a decline reason names them
-     * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log (shipping-rules PRD decision 10)
+     * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -65,8 +63,6 @@ readonly class UnattendedRateSelection
         public array $unreadableRules = [],
         public ?Collection $withheldByRules = null,
         public array $withholdingRuleNames = [],
-        public ?Collection $reservedForRules = null,
-        public ?Collection $blindOffersReservedForRules = null,
         public array $blindOffersStoppedByPriceLimits = [],
         public array $holdingRuleNames = [],
         public RuleTrace $trace = new RuleTrace,
@@ -192,11 +188,11 @@ readonly class UnattendedRateSelection
     }
 
     /**
-     * The same selection, naming the Don't buy automatically and Hold for a
-     * person rules that withheld something a packer can still buy, which
-     * makes a person the buyer.
+     * The same selection, naming the Block (Automation only), Price limit, and
+     * Hold for a person rules that withheld something a packer can still buy,
+     * which makes a person the buyer.
      *
-     * @param  list<string>  $ruleNames  Don't buy automatically
+     * @param  list<string>  $ruleNames  Block (Automation only) or Price limit
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Source label => the price-limit rule that withheld its blind purchase
      * @param  list<string>  $holdingRuleNames  Hold for a person
      */
@@ -234,8 +230,8 @@ readonly class UnattendedRateSelection
     }
 
     /**
-     * Whether a Don't buy automatically or Hold for a person rule withheld
-     * anything automation would otherwise have considered.
+     * Whether a Block (Automation only), Price limit, or Hold for a person rule
+     * withheld anything automation would otherwise have considered.
      */
     public function withheldByRulesAnything(): bool
     {
@@ -280,30 +276,6 @@ readonly class UnattendedRateSelection
         }
 
         return $reason;
-    }
-
-    /**
-     * Whether rate shopping skipped a service the method excludes from rate
-     * shopping (shipping-rules PRD decision 1).
-     */
-    public function reservedForRulesAnything(): bool
-    {
-        return ($this->reservedForRules?->isNotEmpty() ?? false)
-            || ($this->blindOffersReservedForRules?->isNotEmpty() ?? false);
-    }
-
-    /**
-     * The services reserved for rules as an operator would name them.
-     */
-    public function reservedForRulesSummary(): string
-    {
-        return ($this->reservedForRules ?? collect())
-            ->map(fn (RateResponse $rate): string => trim("{$rate->carrier} {$rate->serviceName}")
-                .($rate->observedService === null ? '' : " (via {$rate->sourceKind()->label()})"))
-            ->merge(($this->blindOffersReservedForRules ?? collect())
-                ->map(fn (BlindPurchaseOffer $offer): string => "{$offer->sourceLabel} {$offer->selectionLabel}"))
-            ->unique()
-            ->implode(', ');
     }
 
     public function notAllowedAnything(): bool

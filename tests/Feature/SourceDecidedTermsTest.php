@@ -18,7 +18,6 @@ use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Filament\Pages\Ship;
 use App\Jobs\GenerateLabelJob;
@@ -37,7 +36,6 @@ use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingOffer;
-use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\AmazonBuyShippingService;
 use App\Services\Carriers\CarrierRegistry;
@@ -274,11 +272,6 @@ function sdRegisterShopify(): MockInterface
     return $source;
 }
 
-function sdShopifyRule(Package $package): void
-{
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
-}
-
 function sdBatchShip(Package $package): LabelBatchItem
 {
     $batch = LabelBatch::factory()->create(['user_id' => User::factory()->create()->id]);
@@ -395,23 +388,6 @@ it('treats Amazon Shipping quoted on an external channel as source-decided by it
         ->and($filter->isSourceDecided(new RateResponse(Carrier::AMAZON_SHIPPING, 'GROUND', 'Ground', 4.00), $offer))->toBeTrue();
 });
 
-it('holds a Shopify blind purchase into the EU that a rule selects, naming the destination and not the postage setting', function (): void {
-    $package = sdShopifyPackage('DE');
-    sdShopifyRule($package);
-    $source = sdRegisterShopify();
-
-    $result = sdAutoShip($this->user, $package);
-
-    expect($result->success)->toBeFalse()
-        ->and($result->requiresAttendedSelection)->toBeTrue()
-        ->and($result->title)->toBe('Source Decides Duties Terms')
-        ->and($result->message)->toContain('Shopify Shipping')
-        ->and($result->message)->toContain('Germany')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    $source->shouldNotHaveReceived('createShipment');
-});
-
 it('holds a Shopify blind purchase into the EU that is the method\'s sole eligible choice', function (): void {
     $package = sdShopifyPackage('DE');
     $source = sdRegisterShopify();
@@ -427,7 +403,6 @@ it('holds a Shopify blind purchase into the EU that is the method\'s sole eligib
 
 it('holds the EU Shopify purchase in batch ship, with the destination as the reason', function (): void {
     $package = sdShopifyPackage('DE');
-    sdShopifyRule($package);
     sdRegisterShopify();
 
     $item = sdBatchShip($package);
@@ -436,20 +411,16 @@ it('holds the EU Shopify purchase in batch ship, with the destination as the rea
         ->and($item->error_message)->toContain('decides the duties terms');
 });
 
-it('still buys the Shopify purchase to a domestic destination, by rule and as the sole choice', function (bool $byRule): void {
+it('still buys the Shopify purchase to a domestic destination as the sole choice', function (): void {
     $package = sdShopifyPackage('US');
     $source = sdRegisterShopify();
     $source->shouldReceive('createShipment')->once()->andReturn(sdShopifyShipResponse());
-
-    if ($byRule) {
-        sdShopifyRule($package);
-    }
 
     $result = sdAutoShip($this->user, $package);
 
     expect($result->success)->toBeTrue()
         ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
-})->with(['sole choice' => false, 'rule' => true]);
+});
 
 it('lets a person buy the Shopify purchase into the EU from the Ship page, labeled and recorded as source_decided', function (): void {
     $package = sdShopifyPackage('DE');
@@ -503,42 +474,8 @@ it('buys a direct rate on the same EU package while the Amazon offer is held', f
         ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
 });
 
-it('falls back to rate shopping when a Try first rule\'s Amazon target is held for the destination', function (): void {
-    $package = sdEuPackage('DE');
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
-    // The rule prefers Amazon, and its offer is cheaper too: only the hold
-    // keeps it from being bought.
-    sdRegisterAmazonQuote([sdAmazonRate(2.00), sdDirectRate(9.00)]);
-
-    $result = sdAutoShip($this->user, $package);
-
-    expect($result->success)->toBeTrue()
-        ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
-});
-
-it('buys a direct rate on the same EU package while a Shopify blind purchase a rule selects is held, and says so in the log', function (): void {
-    $package = sdShopifyPackage('DE');
-    $package->shipment->update(['client_id' => Client::factory()->ddpToEu()->create()->id]);
-    sdShopifyRule($package);
-    sdRegisterShopify();
-    sdRegisterAmazonQuote([sdDirectRate(9.00)]);
-    $log = Log::spy();
-
-    $result = sdAutoShip($this->user, $package);
-
-    expect($result->success)->toBeTrue()
-        ->and($package->fresh()->tracking_number)->toBe('T-DIRECT');
-
-    $log->shouldHaveReceived('info', ['Replaced a held blind purchase with a quoted purchase', [
-        'package_id' => $package->id,
-        'destination' => 'DE',
-        'held_sources' => ['Shopify'],
-    ]]);
-});
-
 it('does not log a replacement when nothing was held', function (): void {
     $package = sdShopifyPackage('US');
-    sdShopifyRule($package);
     sdRegisterShopify();
     $log = Log::spy();
 
@@ -599,19 +536,6 @@ it('keeps a held offer held whatever the shipping method allows, and says so bes
     'method lists services only' => UnlistedServices::None,
     'method allows any service' => UnlistedServices::Any,
 ]);
-
-it('holds a strict Amazon rule\'s pre-selected rate', function (): void {
-    $package = sdAmazonPackage('DE');
-    ShippingRule::factory()->tryFirst()->soldThrough(ShippingRuleSoldThrough::Amazon)->forMethods($package->shipment->shippingMethod)->create();
-    $adapter = sdRegisterAmazonQuote();
-
-    $result = sdAutoShip($this->user, $package);
-
-    expect($result->title)->toBe('Source Decides Duties Terms')
-        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
-
-    $adapter->shouldNotHaveReceived('createShipment');
-});
 
 it('says which customs setting would let a direct rate be bought, beside a held Amazon offer', function (): void {
     $package = sdAmazonPackage('DE');

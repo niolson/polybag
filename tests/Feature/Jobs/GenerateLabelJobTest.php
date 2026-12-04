@@ -57,8 +57,6 @@ function createBatchContext(): array
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
 
-    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
-
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
     $shipmentItem = ShipmentItem::factory()->create(['shipment_id' => $shipment->id]);
 

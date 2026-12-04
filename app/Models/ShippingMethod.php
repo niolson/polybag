@@ -111,36 +111,13 @@ class ShippingMethod extends Model
     }
 
     /**
-     * The services the method lists. `excluded_from_rate_shopping` reserves
-     * one for shipping rules: rate shopping skips it, whichever source sells
-     * it, while a Try first rule can still buy it and a packer can still choose
-     * it (shipping-rules PRD decision 1).
+     * The default services the method rate-shops.
      *
      * @return BelongsToMany<CarrierService, $this>
      */
     public function carrierServices(): BelongsToMany
     {
-        return $this->belongsToMany(CarrierService::class)
-            ->withPivot('excluded_from_rate_shopping');
-    }
-
-    /**
-     * The active services, of active carriers, that this method excludes from
-     * rate shopping. A deactivated service is left out: nothing buys it, so it
-     * is reported as inactive, never as reserved for rules.
-     *
-     * @return list<int>
-     */
-    public function serviceIdsExcludedFromRateShopping(): array
-    {
-        return $this->carrierServices()
-            ->active()
-            ->withActiveCarrier()
-            ->wherePivot('excluded_from_rate_shopping', true)
-            ->pluck('carrier_services.id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->values()
-            ->all();
+        return $this->belongsToMany(CarrierService::class);
     }
 
     /**

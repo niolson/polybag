@@ -40,6 +40,8 @@ use App\Services\RateQuoteLogger;
 use App\Services\RuleEvaluator;
 use App\Services\SettingsService;
 use App\Services\ShippingRateService;
+use App\Services\ShippingRules\ShippingRuleActions;
+use App\Services\ShippingRules\ShippingRuleConditions;
 use App\Services\Validation\ShipmentValidationPlan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -59,6 +61,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->scoped(ClientContext::class);
         $this->app->singleton(CacheService::class);
         $this->app->singleton(RateQuoteLogger::class);
+        $this->app->singleton(ShippingRuleConditions::class);
+        $this->app->singleton(ShippingRuleActions::class);
         $this->app->singleton(RuleEvaluator::class);
         $this->app->singleton(CarrierRegistry::class);
         $this->app->scoped(FakeCarrierLatency::class, fn (): FakeCarrierLatency => FakeCarrierLatency::fromConfig());

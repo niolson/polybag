@@ -37,7 +37,6 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
-use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FedexAdapter;
@@ -699,7 +698,6 @@ function readinessCarrier(int $sales = 0): ShippingMethod
     ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $adapter = Mockery::mock(DirectCarrierAdapter::class);
     $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
@@ -819,7 +817,6 @@ describe('at purchase', function (): void {
         $service = CarrierService::factory()->create(['carrier_id' => $uspsCarrier->id, 'name' => 'USPS Intl', 'service_code' => 'USPS_INTL', 'active' => true]);
         $uspsMethod = ShippingMethod::factory()->create();
         $uspsMethod->carrierServices()->attach($service->id);
-        ShippingRule::factory()->tryFirst($service)->forMethods($uspsMethod)->create();
 
         $adapter = Mockery::mock(DirectCarrierAdapter::class);
         $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());

@@ -4,43 +4,41 @@ namespace App\Enums;
 
 /**
  * What a shipping rule that applies did to one Package, for the trace
- * (shipping-rules PRD decision 10).
+ * (shipping-rules-redesign PRD decision 3).
  *
- * A Never use, Don't buy automatically or Hold for a person rule's effect is
- * a count of offers, known only once rates are in. A price limit is a Don't
- * buy automatically rule, so its effect is the same count. An Also compare
- * rule's is known once rate shopping runs (`shipping-rules/09` decision 6).
+ * Guardrail rules record removed/withheld offer counts or a hold; routing
+ * effects (`Preferred`, `FellBack`, `DoesNothingOnMethod`, `Outranked`,
+ * `Compared`, `ComparedBought`) are retained for Service Routing in slice 02.
  */
 enum RuleTraceEffect: string
 {
-    /** A Never use rule removed this many offers from packers and automation. */
+    /** A Block (Everyone) rule removed this many offers from packers and automation. */
     case RemovedOffers = 'removed_offers';
 
     /**
-     * A Don't buy automatically rule withheld this many offers from
-     * automation, or a Hold for a person rule held the shipment.
+     * A Block (Automation only) or Price limit rule withheld this many offers
+     * from automation.
      */
     case WithheldOffers = 'withheld_offers';
 
-    /** The Try first rule that decided what automation buys. */
+    /** A Hold for a person rule stopped automation from buying anything. */
+    case HeldForPerson = 'held_for_person';
+
+    /** The Service Routing rule that decided what automation buys (slice 02). */
     case Preferred = 'preferred';
 
-    /** The Try first rule had nothing automation could buy, so it rate shops. */
+    /** A Prefer rule had nothing automation could buy and fell through (slice 02). */
     case FellBack = 'fell_back';
 
-    /**
-     * The method's allowance permits nothing the Try first rule names, or
-     * the method lists none of an Also compare rule's services as *Only by
-     * rules*.
-     */
+    /** The method's allowed postage sources permit nothing the routing rule names (slice 02). */
     case DoesNothingOnMethod = 'does_nothing_on_method';
 
-    /** A higher-priority Try first rule matched too, and Try first rules never merge. */
+    /** A higher-priority Service Routing rule decided first (slice 02). */
     case Outranked = 'outranked';
 
-    /** An Also compare rule let its services compete in rate shopping. */
+    /** An Also rate-shop rule widened the rate-shopping pool (slice 02). */
     case Compared = 'compared';
 
-    /** Rate shopping bought a rate an Also compare rule let compete. */
+    /** Rate shopping bought a rate an Also rate-shop rule introduced (slice 02). */
     case ComparedBought = 'compared_bought';
 }

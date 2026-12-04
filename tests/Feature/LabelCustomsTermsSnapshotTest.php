@@ -29,7 +29,6 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
-use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\UspsAdapter;
@@ -79,7 +78,6 @@ function snapshotPackage(Client $client, array $shipmentAttributes, string $carr
         ]);
     $method = ShippingMethod::factory()->create();
     $method->carrierServices()->attach($service->id);
-    ShippingRule::factory()->tryFirst($service)->forMethods($method)->create();
 
     $shipment = Shipment::factory()->create($shipmentAttributes + [
         'client_id' => $client->id,

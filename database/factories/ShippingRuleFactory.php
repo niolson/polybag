@@ -2,18 +2,31 @@
 
 namespace Database\Factories;
 
-use App\Enums\ShippingRuleAction;
+use App\Enums\ShippingRuleBlockScope;
+use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
+use App\Models\SpecialService;
+use App\Services\ShippingRules\Actions\BlockAction;
+use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PriceLimitAction;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
 /**
- * A rule with no methods, clients or targets applies everywhere and names
- * nothing: give it an action's state and its targets.
+ * Factory for {@see ShippingRule} backed by `shipping_rule_actions` and
+ * `shipping_rule_action_targets`.
+ *
+ * Chain one or more action helpers (`holdForPerson()`, `priceLimit()`,
+ * `blockForEveryone()`, `blockForAutomation()`, `withAction()`) to create
+ * single-action or multi-action Guardrails rules. Calling `create()` without
+ * any action helper defaults to a single `hold_for_person` action; call
+ * `withoutActions()` to create a 0-action rule (e.g. for unreadable-action tests).
  *
  * @extends Factory<ShippingRule>
  */
@@ -21,16 +34,65 @@ class ShippingRuleFactory extends Factory
 {
     protected $model = ShippingRule::class;
 
+    /**
+     * @var list<array{type: string, config: array<string, mixed>, carrier_service_ids: list<int>, carrier_ids: list<int>, special_service_ids: list<int>}>
+     */
+    protected array $actionSpecs = [];
+
+    protected bool $skipDefaultAction = false;
+
     public function definition(): array
     {
         return [
             'name' => fake()->words(3, true),
+            'group' => ShippingRuleGroup::Guardrail,
             'priority' => 0,
             'conditions' => null,
-            'action' => ShippingRuleAction::TryFirst,
-            'sold_through' => ShippingRuleSoldThrough::Any,
             'enabled' => true,
         ];
+    }
+
+    protected function newInstance(array $arguments = []): static
+    {
+        /** @var static $instance */
+        $instance = parent::newInstance($arguments);
+        $instance->actionSpecs = $this->actionSpecs;
+        $instance->skipDefaultAction = $this->skipDefaultAction;
+
+        return $instance;
+    }
+
+    protected function callAfterCreating(Collection $instances, ?Model $parent = null): void
+    {
+        $instances->each(function (ShippingRule $rule): void {
+            if ($this->actionSpecs !== []) {
+                $rule->replaceActions($this->actionSpecs);
+
+                return;
+            }
+
+            if (! $this->skipDefaultAction && $rule->group === ShippingRuleGroup::Guardrail) {
+                $rule->replaceActions([[
+                    'type' => HoldForPersonAction::KEY,
+                    'config' => [],
+                    'carrier_service_ids' => [],
+                    'carrier_ids' => [],
+                    'special_service_ids' => [],
+                ]]);
+            }
+        });
+
+        parent::callAfterCreating($instances, $parent);
+    }
+
+    public function guardrail(): static
+    {
+        return $this->state(fn (): array => ['group' => ShippingRuleGroup::Guardrail]);
+    }
+
+    public function routing(): static
+    {
+        return $this->state(fn (): array => ['group' => ShippingRuleGroup::Routing]);
     }
 
     public function disabled(): static
@@ -38,58 +100,111 @@ class ShippingRuleFactory extends Factory
         return $this->state(fn (): array => ['enabled' => false]);
     }
 
-    /**
-     * Try first: buys the cheapest on-time of these services, else rate shops.
-     */
-    public function tryFirst(CarrierService ...$services): static
+    public function withoutActions(): static
     {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::TryFirst])->targetingServices(...$services);
-    }
+        $clone = clone $this;
+        $clone->actionSpecs = [];
+        $clone->skipDefaultAction = true;
 
-    /**
-     * Also compare: lets these services, where the method lists them as Only
-     * by rules, compete in rate shopping.
-     */
-    public function alsoCompare(CarrierService ...$services): static
-    {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::AlsoCompare])->targetingServices(...$services);
-    }
-
-    public function neverUse(): static
-    {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::NeverUse]);
-    }
-
-    /**
-     * Don't buy automatically what its targets match, or with a price, only
-     * what is over it: every rate when it names no target.
-     */
-    public function dontBuyAutomatically(?float $over = null): static
-    {
-        return $this->state(fn (): array => [
-            'action' => ShippingRuleAction::DontBuyAutomatically,
-            'price_limit' => $over,
-        ]);
+        return $clone;
     }
 
     public function holdForPerson(): static
     {
-        return $this->state(fn (): array => ['action' => ShippingRuleAction::HoldForPerson]);
+        return $this->withAction(HoldForPersonAction::KEY);
     }
 
-    public function soldThrough(ShippingRuleSoldThrough $soldThrough): static
-    {
-        return $this->state(fn (): array => ['sold_through' => $soldThrough]);
+    /**
+     * @param  list<CarrierService|int>  $services
+     * @param  list<Carrier|int>  $carriers
+     */
+    public function priceLimit(
+        float $limit,
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        array $services = [],
+        array $carriers = [],
+    ): static {
+        return $this->withAction(
+            PriceLimitAction::KEY,
+            config: [
+                'price_limit' => round($limit, 2),
+                'sold_through' => ($soldThrough ?? ShippingRuleSoldThrough::Any)->value,
+            ],
+            services: $services,
+            carriers: $carriers,
+        );
     }
 
-    public function targetingServices(CarrierService ...$services): static
-    {
-        return $services === [] ? $this : $this->hasAttached($services, [], 'targetServices');
+    /**
+     * @param  list<CarrierService|int>  $services
+     * @param  list<Carrier|int>  $carriers
+     */
+    public function block(
+        ShippingRuleBlockScope $appliesTo = ShippingRuleBlockScope::Automation,
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        array $services = [],
+        array $carriers = [],
+    ): static {
+        return $this->withAction(
+            BlockAction::KEY,
+            config: [
+                'applies_to' => $appliesTo->value,
+                'sold_through' => ($soldThrough ?? ShippingRuleSoldThrough::Any)->value,
+            ],
+            services: $services,
+            carriers: $carriers,
+        );
     }
 
-    public function targetingCarriers(Carrier ...$carriers): static
-    {
-        return $carriers === [] ? $this : $this->hasAttached($carriers, [], 'targetCarriers');
+    /**
+     * @param  list<CarrierService|int>  $services
+     * @param  list<Carrier|int>  $carriers
+     */
+    public function blockForEveryone(
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        array $services = [],
+        array $carriers = [],
+    ): static {
+        return $this->block(ShippingRuleBlockScope::Everyone, $soldThrough, $services, $carriers);
+    }
+
+    /**
+     * @param  list<CarrierService|int>  $services
+     * @param  list<Carrier|int>  $carriers
+     */
+    public function blockForAutomation(
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        array $services = [],
+        array $carriers = [],
+    ): static {
+        return $this->block(ShippingRuleBlockScope::Automation, $soldThrough, $services, $carriers);
+    }
+
+    /**
+     * Append an action to this factory's rule (enables multi-action rules).
+     *
+     * @param  array<string, mixed>  $config
+     * @param  list<CarrierService|int>  $services
+     * @param  list<Carrier|int>  $carriers
+     * @param  list<SpecialService|int>  $specialServices
+     */
+    public function withAction(
+        string $type,
+        array $config = [],
+        array $services = [],
+        array $carriers = [],
+        array $specialServices = [],
+    ): static {
+        $clone = clone $this;
+        $clone->actionSpecs[] = [
+            'type' => $type,
+            'config' => $config,
+            'carrier_service_ids' => array_values(array_map(fn (CarrierService|int $s): int => $s instanceof CarrierService ? $s->id : $s, $services)),
+            'carrier_ids' => array_values(array_map(fn (Carrier|int $c): int => $c instanceof Carrier ? $c->id : $c, $carriers)),
+            'special_service_ids' => array_values(array_map(fn (SpecialService|int $ss): int => $ss instanceof SpecialService ? $ss->id : $ss, $specialServices)),
+        ];
+
+        return $clone;
     }
 
     /**
@@ -109,13 +224,24 @@ class ShippingRuleFactory extends Factory
     }
 
     /**
-     * Conditions that must all match, in the stored shape.
+     * Conditions in the stored envelope shape (`match: 'all'|'any'`).
+     *
+     * @param  list<array{type: string, data: array<string, mixed>}>  $conditions
+     * @param  'all'|'any'  $match
+     */
+    public function withConditions(array $conditions, string $match = 'all'): static
+    {
+        return $this->state(fn (): array => ['conditions' => ShippingRule::conditionEnvelope($match, $conditions)]);
+    }
+
+    /**
+     * Conditions where any one may match (`match: 'any'`).
      *
      * @param  list<array{type: string, data: array<string, mixed>}>  $conditions
      */
-    public function withConditions(array $conditions): static
+    public function withAnyConditions(array $conditions): static
     {
-        return $this->state(fn (): array => ['conditions' => ShippingRule::allOf($conditions)]);
+        return $this->withConditions($conditions, 'any');
     }
 
     public function priority(int $priority): static

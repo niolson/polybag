@@ -5,12 +5,11 @@ namespace App\Enums;
 use Filament\Support\Contracts\HasLabel;
 
 /**
- * Which postage source a rule's offers must come from (shipping-rules PRD
- * decision 7).
+ * Which postage source a rule action's offers must come from
+ * (shipping-rules-redesign PRD decision 2).
  *
- * Any narrows nothing. A Try first rule sold through Any ranks priced offers
- * only, so it never picks a blind purchase; naming Shopify is how a rule
- * opts into one.
+ * Any narrows nothing. On routing actions, Any ranks priced offers only and
+ * never picks a Shopify blind purchase.
  */
 enum ShippingRuleSoldThrough: string implements HasLabel
 {

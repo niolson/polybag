@@ -11,8 +11,6 @@ use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Enums\ServiceCapability;
-use App\Enums\ShippingRuleAction;
-use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\UnlistedServices;
 use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\PostageSourcesRelationManager;
@@ -23,12 +21,12 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
-use App\Models\ShippingRule;
 use App\Models\SourceServiceMapping;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\ShopifyAdapter;
 use App\Services\ShippingRateService;
+use App\Services\ShippingRules\Actions\BlockAction;
 use Database\Seeders\DatabaseSeeder;
 use Database\Seeders\OnceOnlySeeder;
 use Database\Seeders\ShippingMethodSeeder;
@@ -237,7 +235,7 @@ describe('unattended', function (): void {
             ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
     });
 
-    it('buys nothing on a method with auto and a service unless a rule names one', function (): void {
+    it('buys nothing on a method with auto and a service without a routing rule', function (): void {
         $package = catalogShopifyPackage([$this->groundAdvantage], auto: true, direct: false);
         [$adapter, $bought] = shopifyBuyingFake();
 
@@ -249,23 +247,6 @@ describe('unattended', function (): void {
         expect($unruled->success)->toBeFalse()
             ->and($unruled->requiresAttendedSelection)->toBeTrue()
             ->and($bought)->toHaveCount(0);
-
-        ShippingRule::factory()->tryFirst($this->groundAdvantage)->soldThrough(ShippingRuleSoldThrough::Shopify)->forMethods($package->shipment->shippingMethod)->create();
-
-        $ruled = app(PackageShippingWorkflow::class)->autoShip(
-            $package->fresh(),
-            new PackageAutoShippingRequest(cleanupOnFailure: false),
-        );
-
-        $label = $package->fresh()->activeLabel;
-
-        // The mapped code, and a preference: never a confirmed service, and no
-        // catalog service on the Label (ADR-0003 decision 7).
-        expect($ruled->success)->toBeTrue()
-            ->and($bought['request']->blindOffer->serviceCode)->toBe('usps:GroundAdvantage')
-            ->and($label->carrier_service_id)->toBeNull()
-            ->and($label->service)->toBeNull()
-            ->and($package->fresh()->requested_service)->toBe('USPS Ground Advantage');
     });
 });
 
@@ -365,11 +346,11 @@ describe('the source policy', function (): void {
 
         $form = Livewire::test(CreateShippingRule::class)
             ->fillForm([
-                'action' => ShippingRuleAction::TryFirst->value,
                 'shippingMethods' => [$method->id],
+                'actions' => [['type' => BlockAction::KEY]],
             ]);
 
-        $shopify ? $form->assertFormFieldVisible('sold_through') : $form->assertFormFieldHidden('sold_through');
+        $shopify ? $form->assertFormFieldVisible('actions.0.sold_through') : $form->assertFormFieldHidden('actions.0.sold_through');
     })->with([
         'Shopify allowed' => [true],
         'direct only' => [false],

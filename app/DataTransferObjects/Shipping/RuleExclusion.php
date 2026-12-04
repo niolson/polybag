@@ -6,8 +6,8 @@ use App\Enums\PostageSourceKind;
 use App\Models\ShippingOffer;
 
 /**
- * What one Never use, Don't buy automatically or Hold for a person rule
- * matches (shipping-rules PRD decision 7, `shipping-rules/09` decision 1).
+ * What one Block, Price limit, or Hold for a person action matches
+ * (shipping-rules-redesign PRD decision 2).
  *
  * An offer matches when its service is listed or its carrier is. The carrier
  * is the one expected to carry the parcel, so a rule naming OnTrac matches an
@@ -33,7 +33,7 @@ readonly class RuleExclusion
      * @param  list<int>  $carrierServiceIds  Catalog services it matches
      * @param  list<int>  $carrierIds  Carriers whose every offer it matches
      * @param  bool  $everything  Whether it matches every offer, blind purchases included
-     * @param  float|null  $priceLimit  The USD total a rate it matches must not exceed, for a Don't buy automatically rule that sets one
+     * @param  float|null  $priceLimit  The USD total a rate it matches must not exceed, for a Price limit action
      */
     public function __construct(
         public int $ruleId,
