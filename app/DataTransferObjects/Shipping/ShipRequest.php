@@ -322,6 +322,7 @@ readonly class ShipRequest
         string $labelFormat = 'pdf',
         ?int $labelDpi = null,
         ?ShippingOffer $offer = null,
+        ?ShippingRulePlan $plan = null,
     ): self {
         $customsItems = [];
 
@@ -348,7 +349,7 @@ readonly class ShipRequest
         );
 
         $resolver = app(SpecialServiceResolver::class);
-        $specialServiceCodes = $resolver->resolveForPackageAndRate($package, $rate, $offer);
+        $specialServiceCodes = $resolver->resolveForPackageAndRate($package, $rate, $offer, $plan);
 
         $toAddress = AddressData::fromShipment($package->shipment);
 

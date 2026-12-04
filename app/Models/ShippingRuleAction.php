@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Contracts\ShippingRuleActionHandler;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Services\ShippingRules\ShippingRuleActions;
 use DomainException;
 use Illuminate\Database\Eloquent\Model;
@@ -196,6 +197,16 @@ class ShippingRuleAction extends Model
     public function isShopifyAuto(): bool
     {
         return $this->configValue('shopify_auto', false) === true;
+    }
+
+    public function specialServiceMode(): SpecialServiceMode
+    {
+        $value = $this->configValue('mode', SpecialServiceMode::Required->value);
+        $mode = is_string($value) ? SpecialServiceMode::tryFrom($value) : null;
+
+        return in_array($mode, [SpecialServiceMode::Required, SpecialServiceMode::Default], true)
+            ? $mode
+            : SpecialServiceMode::Required;
     }
 
     /**

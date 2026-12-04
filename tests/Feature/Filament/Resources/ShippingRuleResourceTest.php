@@ -5,6 +5,7 @@ use App\Enums\PostageSourceKind;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Filament\Resources\Carriers\Pages\EditCarrier;
 use App\Filament\Resources\CarrierServiceResource\Pages\EditCarrierService;
 use App\Filament\Resources\Clients\Pages\EditClient;
@@ -24,7 +25,9 @@ use App\Models\Client;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingRule;
+use App\Models\SpecialService;
 use App\Models\User;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -119,7 +122,7 @@ it('auto-names a rule from its summary when Name is left blank and renders a liv
     expect($rule->name)->toBe('Hold for a person (Economy)');
 });
 
-it('offers the three Guardrails actions and renders only fields valid for the chosen action', function (): void {
+it('offers the Guardrails actions and renders only fields valid for the chosen action', function (): void {
     ShippingMethodPostageSource::factory()->create(['source_kind' => PostageSourceKind::Shopify]);
 
     $form = Livewire::test(CreateShippingRule::class)
@@ -131,6 +134,7 @@ it('offers the three Guardrails actions and renders only fields valid for the ch
         HoldForPersonAction::KEY => 'Hold for a person',
         PriceLimitAction::KEY => 'Price limit',
         BlockAction::KEY => 'Block',
+        AddSpecialServiceAction::KEY => 'Add special service',
     ]);
 
     // Hold for a person: no config or target fields.
@@ -677,4 +681,99 @@ it('shows Prefer and Require in a drag-to-reorder priority list on the Service R
     /** @var AlsoRateShopRulesTable $alsoComponent */
     $alsoComponent = $alsoWidget->instance();
     expect($alsoComponent->getTable()->isReorderable())->toBeFalse();
+});
+
+it('creates and edits a multi-action Add special service rule and excludes compliance and inactive services from the picker', function (): void {
+    $signature = SpecialService::create([
+        'code' => 'signature_required',
+        'name' => 'Signature Required',
+        'scope' => 'package',
+        'category' => 'delivery',
+        'requires_value' => false,
+        'active' => true,
+    ]);
+    $declaredValue = SpecialService::create([
+        'code' => 'declared_value',
+        'name' => 'Declared Value',
+        'scope' => 'package',
+        'category' => 'delivery',
+        'requires_value' => true,
+        'active' => true,
+    ]);
+    $alcohol = SpecialService::create([
+        'code' => 'alcohol',
+        'name' => 'Alcohol',
+        'scope' => 'package',
+        'category' => 'compliance',
+        'requires_value' => false,
+        'active' => true,
+    ]);
+    $inactive = SpecialService::create([
+        'code' => 'evening_delivery',
+        'name' => 'Evening Delivery',
+        'scope' => 'package',
+        'category' => 'delivery',
+        'requires_value' => false,
+        'active' => false,
+    ]);
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Guardrail->value,
+            'actions' => [
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'target_special_service_id' => $signature->id,
+                    'mode' => SpecialServiceMode::Required->value,
+                ],
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'target_special_service_id' => $declaredValue->id,
+                    'mode' => SpecialServiceMode::Default->value,
+                ],
+            ],
+            'name' => 'High-value options',
+        ])
+        ->assertFormFieldExists('actions.0.target_special_service_id', function (Select $field) use ($signature, $declaredValue, $alcohol, $inactive): bool {
+            $options = $field->getOptions();
+
+            return array_key_exists($signature->id, $options)
+                && array_key_exists($declaredValue->id, $options)
+                && ! array_key_exists($alcohol->id, $options)
+                && ! array_key_exists($inactive->id, $options);
+        })
+        ->assertSee('require Signature Required and add Declared Value when supported')
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $rule = ShippingRule::where('name', 'High-value options')->with('actions.targetSpecialServices')->sole();
+    expect($rule->actions)->toHaveCount(2)
+        ->and($rule->actions[0]->specialServiceMode())->toBe(SpecialServiceMode::Required)
+        ->and($rule->actions[0]->targetSpecialServices->pluck('code')->all())->toBe(['signature_required'])
+        ->and($rule->actions[1]->specialServiceMode())->toBe(SpecialServiceMode::Default)
+        ->and($rule->actions[1]->targetSpecialServices->pluck('code')->all())->toBe(['declared_value']);
+
+    // Edit the rule: flip Signature Required to When supported and remove Declared Value.
+    Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
+        ->assertSchemaStateSet(function (array $state) use ($signature): bool {
+            $actions = array_values($state['actions']);
+
+            return count($actions) === 2
+                && (int) $actions[0]['target_special_service_id'] === $signature->id
+                && $actions[0]['mode'] === SpecialServiceMode::Required->value;
+        })
+        ->fillForm([
+            'actions' => [[
+                'type' => AddSpecialServiceAction::KEY,
+                'target_special_service_id' => $signature->id,
+                'mode' => SpecialServiceMode::Default->value,
+            ]],
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $updated = $rule->fresh(['actions.targetSpecialServices']);
+    expect($updated->actions)->toHaveCount(1)
+        ->and($updated->actions[0]->specialServiceMode())->toBe(SpecialServiceMode::Default)
+        ->and($updated->actions[0]->phrase())->toBe('add Signature Required when supported');
 });

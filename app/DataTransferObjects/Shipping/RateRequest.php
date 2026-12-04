@@ -7,6 +7,7 @@ use App\Models\CarrierAccount;
 use App\Models\Package;
 use App\Services\Customs\CustomsTermsResolver;
 use App\Services\ExchangeRates\ShipmentAmountConverter;
+use App\Services\RuleEvaluator;
 use App\Services\SpecialServiceResolver;
 use Carbon\CarbonImmutable;
 
@@ -49,7 +50,7 @@ readonly class RateRequest
         public string $contentsCurrency = 'USD',
     ) {}
 
-    public static function fromPackage(Package $package, ?AddressData $destination = null): self
+    public static function fromPackage(Package $package, ?AddressData $destination = null, ?ShippingRulePlan $plan = null): self
     {
         $shipment = $package->shipment;
         $origin = AddressData::fromConfig();
@@ -64,9 +65,16 @@ readonly class RateRequest
             }
         }
 
+        if ($plan === null && $shipment !== null) {
+            $plan = app(RuleEvaluator::class)->planFor($shipment, $package);
+        }
+
         $resolver = app(SpecialServiceResolver::class);
-        $specialServiceCodes = $resolver->resolveForPackage($package);
-        $requiredSpecialServiceCodes = $resolver->resolveByModeForPackage($package)['required'];
+        $byMode = $resolver->resolveByModeForPackage($package, $plan);
+        $specialServiceCodes = SpecialServiceResolver::normalizeCodes(
+            collect($byMode['required'])->merge($byMode['default'])->unique()
+        )->values()->all();
+        $requiredSpecialServiceCodes = $byMode['required'];
 
         return new self(
             originPostalCode: $origin->postalCode ?? '',

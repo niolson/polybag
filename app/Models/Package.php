@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Contracts\PackageDraftWorkflow;
 use App\DataTransferObjects\PackageLabels\VoidedLabel;
 use App\DataTransferObjects\Shipping\ServiceInference;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\ContentClass;
 use App\Enums\PackageDraftState;
@@ -757,7 +758,7 @@ class Package extends Model
      * @throws \InvalidArgumentException If the postage source and the response's pointers disagree
      * @throws \RuntimeException If the package state changed (optimistic locking)
      */
-    public function markShipped(ShipResponse $response, PostageSource $postageSource, ?int $shippedByUserId = null, ?int $carrierServiceId = null, bool $announce = true, ?array $customsTerms = null, ?int $rateQuoteId = null): void
+    public function markShipped(ShipResponse $response, PostageSource $postageSource, ?int $shippedByUserId = null, ?int $carrierServiceId = null, bool $announce = true, ?array $customsTerms = null, ?int $rateQuoteId = null, ?ShippingRulePlan $plan = null): void
     {
         // Before the transaction, so a rejected provenance writes nothing at all.
         $this->assertProvenanceIsConsistent($postageSource, $response);
@@ -868,7 +869,7 @@ class Package extends Model
             $this->refresh();
         });
 
-        $this->recordAppliedSpecialServices($response->appliedServices);
+        $this->recordAppliedSpecialServices($response->appliedServices, $plan);
 
         $this->load('shipment.shipmentItems');
         $this->shipment->updateShippedStatus();
@@ -972,7 +973,7 @@ class Package extends Model
      *
      * @param  array<string>  $appliedServiceCodes  Service codes confirmed sent to the carrier
      */
-    private function recordAppliedSpecialServices(array $appliedServiceCodes): void
+    private function recordAppliedSpecialServices(array $appliedServiceCodes, ?ShippingRulePlan $plan = null): void
     {
         if (empty($appliedServiceCodes)) {
             return;
@@ -998,8 +999,16 @@ class Package extends Model
                     ->where('code', $code)
                     ->value('shipping_method_special_service.mode');
 
-                $source = $pivotMode ? SpecialServiceSource::ShippingMethod : SpecialServiceSource::System;
-                $sourceReference = $pivotMode ? (string) $shippingMethod->id : null;
+                if ($pivotMode) {
+                    $source = SpecialServiceSource::ShippingMethod;
+                    $sourceReference = (string) $shippingMethod->id;
+                } elseif (($ruleService = $plan?->specialServiceRuleFor($code)) !== null) {
+                    $source = SpecialServiceSource::Rule;
+                    $sourceReference = (string) $ruleService->ruleId;
+                } else {
+                    $source = SpecialServiceSource::System;
+                    $sourceReference = null;
+                }
             }
 
             $config = null;

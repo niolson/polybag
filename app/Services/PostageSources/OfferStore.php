@@ -4,6 +4,7 @@ namespace App\Services\PostageSources;
 
 use App\DataTransferObjects\PostageSources\OfferDraft;
 use App\DataTransferObjects\PostageSources\OfferRedemption;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\OfferRejection;
 use App\Enums\PackageStatus;
 use App\Enums\SourceEnvironment;
@@ -97,7 +98,7 @@ class OfferStore
      * Advisory only: the answer can be stale by the time the caller acts on it,
      * which is why {@see redeem()} re-checks everything atomically.
      */
-    public function inspect(Package $package, string $publicId): OfferRedemption
+    public function inspect(Package $package, string $publicId, ?ShippingRulePlan $plan = null): OfferRedemption
     {
         $offer = ShippingOffer::where('public_id', $publicId)->first();
 
@@ -121,7 +122,7 @@ class OfferStore
             return OfferRedemption::rejected(OfferRejection::Expired, $offer);
         }
 
-        if ($offer->quoteInputsChangedSince($package)) {
+        if ($offer->quoteInputsChangedSince($package, $plan)) {
             return OfferRedemption::rejected(OfferRejection::PackageChanged, $offer);
         }
 
@@ -140,7 +141,7 @@ class OfferStore
      * Call it immediately before the purchase, with local validation already
      * done — see {@see inspect()}.
      */
-    public function redeem(Package $package, string $publicId): OfferRedemption
+    public function redeem(Package $package, string $publicId, ?ShippingRulePlan $plan = null): OfferRedemption
     {
         $offer = ShippingOffer::where('public_id', $publicId)->first();
 
@@ -156,7 +157,7 @@ class OfferStore
         // are not what two concurrent purchases race over, and a stale offer
         // refused here is left unconsumed, which is the truth — a re-quote
         // supersedes it and nothing was ever spent on it.
-        if ($offer->quoteInputsChangedSince($package)) {
+        if ($offer->quoteInputsChangedSince($package, $plan)) {
             return OfferRedemption::rejected(OfferRejection::PackageChanged, $offer);
         }
 

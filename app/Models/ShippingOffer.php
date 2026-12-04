@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\DataTransferObjects\Shipping\RateRequest;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\AmazonChannelType;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
@@ -280,7 +281,7 @@ class ShippingOffer extends Model
      * offer that recorded no fingerprint, issued before the check existed or
      * hand-built, is not judged by it.
      */
-    public function quoteInputsChangedSince(Package $package): bool
+    public function quoteInputsChangedSince(Package $package, ?ShippingRulePlan $plan = null): bool
     {
         if ($this->quote_fingerprint === null) {
             return false;
@@ -295,7 +296,7 @@ class ShippingOffer extends Model
         }
 
         try {
-            return RateRequest::fromPackage($stored)->fingerprint() !== $this->quote_fingerprint;
+            return RateRequest::fromPackage($stored, plan: $plan)->fingerprint() !== $this->quote_fingerprint;
         } catch (MissingDeclaredValueException) {
             return true;
         }

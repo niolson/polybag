@@ -26,7 +26,7 @@ readonly class ShippingRulePlan
      * @param  list<RoutingRule>  $routingRules  Ordered Prefer / Require routing rules (sorted by priority, then id)
      * @param  list<AlsoRateShopRule>  $alsoRateShopRules  Additive Also rate-shop rules
      * @param  list<int>  $extraCarrierServiceIds  Union of active candidate services introduced by matching Service Routing rules
-     * @param  list<mixed>  $specialServices  Rule-added special services (populated in slice 03)
+     * @param  list<RuleSpecialService>  $specialServices  Rule-added special services from matching Guardrails & Options rules
      * @param  RuleTrace  $trace  Initial trace of every rule in scope
      */
     public function __construct(
@@ -206,5 +206,57 @@ readonly class ShippingRulePlan
         }
 
         return false;
+    }
+
+    /**
+     * Special service codes added by matching rules, grouped into `required`
+     * and `default` (When supported). When multiple rules add the same code in
+     * different modes, `required` wins.
+     *
+     * @return array{required: list<string>, default: list<string>}
+     */
+    public function specialServiceCodesByMode(): array
+    {
+        $required = [];
+        $default = [];
+
+        foreach ($this->specialServices as $specialService) {
+            if ($specialService->isRequired()) {
+                $required[] = $specialService->code;
+            } else {
+                $default[] = $specialService->code;
+            }
+        }
+
+        $required = array_values(array_unique($required));
+        $default = array_values(array_diff(array_unique($default), $required));
+
+        return [
+            'required' => $required,
+            'default' => $default,
+        ];
+    }
+
+    /**
+     * The matching rule that requested `$code`, preferring a Required entry
+     * over a When-supported entry when multiple rules add the same code.
+     */
+    public function specialServiceRuleFor(string $code): ?RuleSpecialService
+    {
+        $fallback = null;
+
+        foreach ($this->specialServices as $specialService) {
+            if ($specialService->code !== $code) {
+                continue;
+            }
+
+            if ($specialService->isRequired()) {
+                return $specialService;
+            }
+
+            $fallback ??= $specialService;
+        }
+
+        return $fallback;
     }
 }

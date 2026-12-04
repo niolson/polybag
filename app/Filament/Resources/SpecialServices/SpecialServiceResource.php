@@ -90,7 +90,8 @@ class SpecialServiceResource extends Resource
                         return $names->isEmpty() ? null : $names->implode(', ');
                     })
                     ->color(fn (string $state): string => $state === 'Unrestricted' ? 'gray' : 'info'),
-                Tables\Columns\ToggleColumn::make('active'),
+                Tables\Columns\ToggleColumn::make('active')
+                    ->tooltip('Deactivating a special service makes any shipping rule that adds it unreadable, so automation declines matching packages until the rule is updated.'),
             ])
             ->defaultSort('category')
             ->filters([
