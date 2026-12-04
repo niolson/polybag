@@ -4,6 +4,7 @@ use App\Enums\Role;
 use App\Filament\Resources\PackageResource\Pages\ListPackages;
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
 use App\Models\User;
+use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Section;
 use Livewire\Livewire;
 
@@ -18,7 +19,13 @@ beforeEach(function (): void {
  */
 function filterSections(string $page): array
 {
-    return collect(Livewire::test($page)->instance()->getTableFiltersForm()->getComponents())
+    $list = Livewire::test($page)->instance();
+
+    if (! $list instanceof ListRecords) {
+        throw new LogicException("{$page} is not a list page.");
+    }
+
+    return collect($list->getTableFiltersForm()->getComponents())
         ->filter(fn ($component): bool => $component instanceof Section)
         ->mapWithKeys(fn (Section $section): array => [
             $section->getHeading() => collect($section->getChildSchema()->getComponents())

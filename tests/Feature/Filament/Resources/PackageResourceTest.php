@@ -47,7 +47,13 @@ it('opens on every package, with no status tab applied', function (): void {
 });
 
 it('leaves package and tracking status to the tabs, not the filters', function (): void {
-    $table = Livewire::test(ListPackages::class)->instance()->getTable();
+    $list = Livewire::test(ListPackages::class)->instance();
+
+    if (! $list instanceof ListPackages) {
+        throw new LogicException('Expected the Packages list page.');
+    }
+
+    $table = $list->getTable();
 
     expect($table->getFilter('weight_mismatch'))->not->toBeNull()
         ->and($table->getFilter('status', withHidden: true))->toBeNull()
