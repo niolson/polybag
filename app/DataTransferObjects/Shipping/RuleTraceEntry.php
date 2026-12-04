@@ -45,12 +45,14 @@ readonly class RuleTraceEntry
      * Whether it is worth naming in a decline reason: it matched or couldn't
      * be checked, and it isn't an exclusion that matched no offer. Naming
      * one that removed nothing would send a reader to a rule that didn't
-     * stand in the way.
+     * stand in the way. So would an Also compare rule that let nothing
+     * compete, because an exclusion or a hold beat it.
      */
     public function isWorthNaming(): bool
     {
         return $this->applies()
-            && ! (in_array($this->effect, [RuleTraceEffect::RemovedOffers, RuleTraceEffect::WithheldOffers], true) && $this->offerCount === 0);
+            && ! (in_array($this->effect, [RuleTraceEffect::RemovedOffers, RuleTraceEffect::WithheldOffers], true) && $this->offerCount === 0)
+            && ! ($this->action === ShippingRuleAction::AlsoCompare && $this->outcome === RuleConditionOutcome::Matched && $this->effect === null);
     }
 
     public function withEffect(RuleTraceEffect $effect, ?int $offerCount = null, ?PreferFallback $fallback = null): self

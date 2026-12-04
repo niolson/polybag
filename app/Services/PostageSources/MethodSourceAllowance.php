@@ -2,6 +2,7 @@
 
 namespace App\Services\PostageSources;
 
+use App\DataTransferObjects\Shipping\RuleComparison;
 use App\DataTransferObjects\Shipping\RulePreference;
 use App\DataTransferObjects\Shipping\ServiceListingOffer;
 use App\Enums\PostageSourceKind;
@@ -205,6 +206,32 @@ class MethodSourceAllowance
             ->filter()
             ->values()
             ->all();
+    }
+
+    /**
+     * Whether a matching Also compare rule can let any of its services
+     * compete on this method: one the method lists as *Only by rules*, that
+     * its Sold through can sell here. The same answer as
+     * {@see unpermittedTargets()}, for the trace.
+     *
+     * @param  list<int>  $onlyByRules  The method's *Only by rules* services, as {@see ShippingMethod::serviceIdsExcludedFromRateShopping()} gives them
+     */
+    public function comparesOn(RuleComparison $comparison, ShippingMethod $method, array $onlyByRules): bool
+    {
+        $ids = array_values(array_intersect($comparison->carrierServiceIds, $onlyByRules));
+
+        if ($ids === [] || $comparison->kind === PostageSourceKind::Shopify) {
+            return false;
+        }
+
+        $soldThrough = $comparison->kind === null
+            ? ShippingRuleSoldThrough::Any
+            : ShippingRuleSoldThrough::from($comparison->kind->value);
+
+        return CarrierService::query()
+            ->whereKey($ids)
+            ->get()
+            ->contains(fn (CarrierService $service): bool => $this->permitsTarget($soldThrough, $service, $method));
     }
 
     /**

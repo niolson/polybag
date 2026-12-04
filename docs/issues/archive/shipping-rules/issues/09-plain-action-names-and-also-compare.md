@@ -257,3 +257,15 @@ Rejected:
 - **Docs:** PRD decisions 1, 2 and 7, ADR-0006 decision 7, a *Shipping rule* term in
   `CONTEXT.md`, and a `ShippingRule` line in `AGENTS.md`'s domain model (it had no rule
   lines left using the old names).
+
+**2026-12-04 — review fixes.** A second agent's review found no purchase bug, and two
+trace problems:
+- An Also compare rule beaten by a hold or an exclusion was traced, and named in the
+  decline, as having let its services compete. Now it is `Compared` only when a rate it
+  names survived to rate shopping, and a matched Also compare rule with no effect is left
+  out of decline reasons.
+- The trace's "does nothing on this method" ignored *Sold through*. It now asks
+  `MethodSourceAllowance::comparesOn()`, which uses the same `permitsTarget()` check as the
+  editor and method page.
+
+Both were mutation-checked.

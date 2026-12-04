@@ -211,14 +211,15 @@ class UnattendedRateSelector
             ?? throw new \LogicException('autoShip() refuses a shipment with no shipping method before selecting a rate.');
 
         // An Also compare rule acts only on services the method lists as
-        // *Only by rules*, so one naming none of them does nothing here
-        // (`shipping-rules/09` decision 6). Read once, and only when one
-        // matched.
+        // *Only by rules*, through a source its Sold through allows, so one
+        // that can compare none of them here does nothing, as the method
+        // page and the editor say (`shipping-rules/09` decision 6). Read
+        // once, and only when one matched.
         $onlyByRules = $ruleResult->comparisons === [] ? [] : $method->serviceIdsExcludedFromRateShopping();
         $comparing = [];
 
         foreach ($ruleResult->comparisons as $comparison) {
-            if (array_intersect($comparison->carrierServiceIds, $onlyByRules) === []) {
+            if (! $this->allowance->comparesOn($comparison, $method, $onlyByRules)) {
                 $trace = $trace->comparing($comparison->ruleId, RuleTraceEffect::DoesNothingOnMethod);
             } else {
                 $comparing[] = $comparison;
@@ -410,16 +411,23 @@ class UnattendedRateSelector
             $comparing,
         );
 
-        // Every Also compare rule that acted here let its services compete.
-        // One whose service won is named as what brought it in.
+        // An Also compare rule let its services compete only when a rate it
+        // names survived the exclusions and holds; one whose service won is
+        // named as what brought it in. One that an exclusion or a hold beat
+        // keeps no effect, so a decline never says it let anything compete.
         $boughtRate = $selection->rate;
         $boughtOnlyByRules = $boughtRate?->carrierServiceId !== null && in_array($boughtRate->carrierServiceId, $onlyByRules, true);
 
         foreach ($comparing as $comparison) {
-            $trace = $trace->comparing(
-                $comparison->ruleId,
-                $boughtOnlyByRules && $comparison->matchesRate($boughtRate) ? RuleTraceEffect::ComparedBought : RuleTraceEffect::Compared,
-            );
+            $competed = $rates->contains(fn (RateResponse $rate): bool => $rate->carrierServiceId !== null
+                && in_array($rate->carrierServiceId, $onlyByRules, true)
+                && $comparison->matchesRate($rate));
+
+            if ($boughtOnlyByRules && $comparison->matchesRate($boughtRate)) {
+                $trace = $trace->comparing($comparison->ruleId, RuleTraceEffect::ComparedBought);
+            } elseif ($competed) {
+                $trace = $trace->comparing($comparison->ruleId, RuleTraceEffect::Compared);
+            }
         }
 
         /** @var Collection<int, BlindPurchaseOffer> $blindOffersReservedForRules */

@@ -818,6 +818,9 @@ it('still holds for a person beside Also compare', function (): void {
 
     expect($result->title)->toBe('Held for a Person')
         ->and($result->message)->toStartWith('Held for a person by “Hawaii review”.')
+        // The hold beat it, so the decline never says it let anything compete.
+        ->and($result->message)->not->toContain('Hawaii compares Express')
+        ->and(traceByRuleName($package)['Hawaii compares Express']->effect)->toBeNull()
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
 });
 
@@ -861,12 +864,29 @@ it('traces each matching Also compare rule, naming the one that let the bought r
 
     expect($trace['Hawaii compares Express']->effect)->toBe(RuleTraceEffect::ComparedBought)
         ->and($trace['Hawaii compares Express']->summary())->toBe('let the service automation bought compete in rate shopping')
-        // Its source can't sell what was bought.
-        ->and($trace['Express direct']->effect)->toBe(RuleTraceEffect::Compared)
-        ->and($trace['Express direct']->summary())->toBe('let its services compete in rate shopping')
+        // Its source quoted nothing, so nothing it names competed.
+        ->and($trace['Express direct']->effect)->toBeNull()
         // Rate shopping already compares Ground.
         ->and($trace['Ground too']->effect)->toBe(RuleTraceEffect::DoesNothingOnMethod)
         ->and($trace['Ground too']->summary())->toBe('does nothing on this method');
+});
+
+it('traces Also compare as competing when its service lost, and as doing nothing where its source can\'t sell', function (): void {
+    excludeFromRateShopping($this->method, $this->express);
+    compareExpressForHawaii($this->method, $this->express);
+    // A second method lists Express as Only by rules but has no Amazon row.
+    $directOnly = ShippingMethod::factory()->create();
+    $directOnly->carrierServices()->attach($this->ground->id);
+    $directOnly->carrierServices()->attach($this->express->id, ['excluded_from_rate_shopping' => true]);
+    ShippingRule::factory()->alsoCompare($this->express)->soldThrough(ShippingRuleSoldThrough::Amazon)->create(['name' => 'Express via Amazon']);
+    sourceRuleAdapter([sourceRuleDatedRate($this->ground, 3.00, days: 2), sourceRuleDatedRate($this->express, 8.00, days: 2)]);
+
+    $trace = traceByRuleName(alsoComparePackage($this->method));
+    $elsewhere = traceByRuleName(alsoComparePackage($directOnly));
+
+    expect($trace['Hawaii compares Express']->effect)->toBe(RuleTraceEffect::Compared)
+        ->and($trace['Hawaii compares Express']->summary())->toBe('let its services compete in rate shopping')
+        ->and($elsewhere['Express via Amazon']->effect)->toBe(RuleTraceEffect::DoesNothingOnMethod);
 });
 
 it('names the Also compare rule in the decision log when its service is bought', function (): void {
