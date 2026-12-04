@@ -78,6 +78,16 @@ and production. With no shipping method, it is nothing: a shipment needs a metho
 Label is bought, by a person or by automation. Human selection does not otherwise require it.
 _Avoid_: Approval, service enabled, service active
 
+**Shipping rule**:
+A condition-matched instruction for automation, in five actions named for their effect,
+applied in this order: **Also compare** lets services a method lists as *Only by rules*
+compete in rate shopping; **Never use** hides offers from packers and automation; **Don't
+buy automatically** skips offers for automation only, optionally only over a price; **Hold
+for a person** stops automation; **Try first** buys the cheapest on-time offer among its
+services, else rate shops. An exclusion beats Also compare. Rules never add a service to a
+method: they act within its **allowance** and its *Bought by* setting.
+_Avoid_: Prefer, Don't offer, Don't auto-buy (the old action names)
+
 **Postage setting**:
 A connection's consent to sell channel postage: *sells postage*, on or off. A connection that
 does not sell is not asked. What automation buys from one that does is the shipping method's

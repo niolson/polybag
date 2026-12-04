@@ -45,12 +45,12 @@ Amended 2026-12-01 (`shipping-rules/04`): rules still never add a service, but a
 service may be reserved for rules by excluding it from rate shopping. There are two
 exclusion strengths, Don't offer and Don't auto-buy; Don't offer applies at purchase as
 well as display; and Prefer buys only an on-time target (decision 7, option J). See the
-[shipping rules PRD](../issues/shipping-rules/PRD.md).
+[shipping rules PRD](../issues/archive/shipping-rules/PRD.md).
 
 Amended 2026-12-01 (`shipping-rules/05`): a Don't auto-buy rule can set a price limit, and
 while one matches, automation buys no blind purchase, whether a rule named it or it was the
 method's sole choice. A blind purchase has no price to compare (decision 8). See the
-[shipping rules PRD](../issues/shipping-rules/PRD.md), decision 4.
+[shipping rules PRD](../issues/archive/shipping-rules/PRD.md), decision 4.
 
 Amended 2026-12-03 (`shipping-rules/09` Part 1): the actions are named for their effect.
 Don't offer is *Never use*, Prefer is *Try first*, and Don't auto-buy splits in two: *Don't
@@ -295,9 +295,9 @@ client's own account goes through that client's connection. A client's own Amazo
 Shipping account can only be scoped to that client (ADR-0002).
 
 **7. Shipping rules pick within the allowance and never add to it.** *Amended
-2026-12-01 (`shipping-rules/04`) and 2026-12-03 (`shipping-rules/08`); the rules
-themselves are in
-[the shipping rules PRD](../issues/shipping-rules/PRD.md), decisions 1, 2 and 7.*
+2026-12-01 (`shipping-rules/04`), 2026-12-03 (`shipping-rules/08`) and 2026-12-04
+(`shipping-rules/09`); the rules themselves are in
+[the shipping rules PRD](../issues/archive/shipping-rules/PRD.md), decisions 1, 2 and 7.*
 
 - A rule's targets are services or carriers, and its *Sold through* is a source kind
   (*direct*, *Shopify*, *Amazon Buy Shipping*) or *Any*. *Any* covers priced offers only:
@@ -306,7 +306,8 @@ themselves are in
   answer "what does this method buy?". A listed service can instead be **reserved for
   rules**: the method's service row says it is **Bought by** *Only by rules* rather than
   *Rate shopping* (stored as `excluded_from_rate_shopping`), so rate shopping skips it
-  while a Try first rule can still buy it and a packer can still choose it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
+  while a Try first rule can still buy it, an Also compare rule can let it compete, and
+  a packer can still choose it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
   a mapped Amazon offer, a Shopify sole-choice blind purchase requesting it. An unmapped
   Amazon service and Shopify's own choice name no catalog service, so no flag reaches
   them. "Ship Hawaii by USPS Priority" is Priority listed as *Only by rules*, plus one Try
@@ -330,6 +331,16 @@ themselves are in
   shopping judges it. With none on time, quoted or allowed, rate shopping decides under
   the method's own late-rate policy. Try first rules never merge, and an exclusion beats
   one. Priority orders only Try first rules.
+- **Also compare widens rate shopping, not the allowance.** Every matching Also compare
+  rule lets the *Only by rules* services it names compete in rate shopping for the
+  shipments it matches, sold through Any, Direct or Amazon Buy Shipping (never Shopify: a
+  blind purchase has no price to compare). On a *Rate shopping* or unlisted service it
+  does nothing, and says so.
+- **Five actions, in a fixed order.** Also compare marks its services as compared; Never
+  use and Don't buy automatically remove what they match, so an exclusion beats Also
+  compare; Hold for a person stops automation; the highest-priority Try first rule picks;
+  rate shopping compares what is left, compared services included. A Try first rule that
+  falls back rate-shops over that wider set.
 - A shipment with no method allows nothing, so no rule picks for it (decision 12).
 
 **8. Automation approval is removed.** *Amended 2026-12-01 (`shipping-rules/05`).* The

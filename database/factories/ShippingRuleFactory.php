@@ -46,6 +46,15 @@ class ShippingRuleFactory extends Factory
         return $this->state(fn (): array => ['action' => ShippingRuleAction::TryFirst])->targetingServices(...$services);
     }
 
+    /**
+     * Also compare: lets these services, where the method lists them as Only
+     * by rules, compete in rate shopping.
+     */
+    public function alsoCompare(CarrierService ...$services): static
+    {
+        return $this->state(fn (): array => ['action' => ShippingRuleAction::AlsoCompare])->targetingServices(...$services);
+    }
+
     public function neverUse(): static
     {
         return $this->state(fn (): array => ['action' => ShippingRuleAction::NeverUse]);

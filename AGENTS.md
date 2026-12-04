@@ -112,6 +112,11 @@ Server-operations tooling for our own hosted deployment lives in a separate priv
   operator-owned relabel, else `name`); use the `Carrier::USPS`/`UPS`/`FEDEX` constants
 - **ObservedService** — Amazon-reported service identity; a `SourceServiceMapping` names the
   `CarrierService` it is
+- **ShippingRule** — Condition-matched automation policy, scoped to methods and clients.
+  Five actions, applied in order: Also compare (lets an *Only by rules* service compete in
+  rate shopping), Never use, Don't buy automatically, Hold for a person, Try first. An
+  exclusion beats Also compare; priority orders Try first rules only. Rules never add a
+  service to a method (ADR-0006 decision 7)
 - **ShippingMethodPostageSource** — One postage-source kind a `ShippingMethod` allows (direct,
   Shopify, Amazon Buy Shipping), and whether it may sell unlisted services. With the method's
   services, it is the **allowance**: what automation may buy

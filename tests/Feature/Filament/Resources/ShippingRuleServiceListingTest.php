@@ -350,7 +350,7 @@ it('warns on an Only by rules service no enabled rule buys after its rule is del
     $rule->delete();
 
     servicesTab($this->ground)
-        ->assertSee('Automation never buys this on this method: it is bought only by rules, and no enabled Try first rule here picks it.')
+        ->assertSee('Automation never buys this on this method: it is bought only by rules, and no enabled rule here buys it.')
         ->assertActionVisible(TestAction::make('remove')->table($this->priority))
         ->assertActionHidden(TestAction::make('detach')->table($this->priority))
         ->callAction(TestAction::make('remove')->table($this->priority));
@@ -414,4 +414,158 @@ it('lists each method a rule does nothing on, and collapses past three', functio
 })->with([
     'three methods' => [3, false],
     'four methods' => [4, true],
+]);
+
+/*
+|--------------------------------------------------------------------------
+| shipping-rules/09 Part 2 — Also compare is a rule that buys
+|--------------------------------------------------------------------------
+|
+| It lets a service compete only where the method lists it as Only by rules,
+| so the save offer, the Services tab and the warnings count it as Try first
+| is counted, with its own "does nothing" reasons.
+|
+*/
+
+/**
+ * An Also compare rule's form for Priority, on these methods, saved.
+ *
+ * @param  list<ShippingMethod>  $methods
+ * @param  array<string, mixed>  $extra
+ */
+function saveAlsoComparePriority(CarrierService $priority, array $methods, array $extra = []): Testable
+{
+    return saveTryFirstPriority($priority, $methods, ['name' => 'Hawaii compares Priority', 'action' => ShippingRuleAction::AlsoCompare->value, ...$extra]);
+}
+
+it('offers to list an unlisted service for an Also compare rule, and warns that it does nothing until then', function (): void {
+    $form = saveAlsoComparePriority($this->priority, [$this->ground])
+        ->assertHasNoFormErrors()
+        ->assertActionMounted('listRuleServices');
+
+    expect(listingOffer($form)['ticked'])->toBe([offerKey($this->ground, $this->priority)]);
+
+    $form->setActionData(['list' => []])->callMountedAction()->assertHasNoActionErrors();
+    $rule = ShippingRule::sole();
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->id])
+        ->assertSee("Does nothing on Ground: {$this->priorityName}, because this method doesn't list it; saving offers to add it.");
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $this->ground, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('warning', "{$this->priorityName} does nothing here: this method doesn't list it.", $rule);
+});
+
+it('lists the service as Only by rules when the Also compare save is confirmed', function (): void {
+    saveAlsoComparePriority($this->priority, [$this->ground])
+        ->callMountedAction()
+        ->assertHasNoActionErrors();
+
+    expect(ShippingRule::sole()->action)->toBe(ShippingRuleAction::AlsoCompare)
+        ->and($this->ground->serviceIdsExcludedFromRateShopping())->toBe([$this->priority->id]);
+});
+
+it('warns that Also compare does nothing on a Rate shopping service, and offers nothing', function (): void {
+    $this->ground->carrierServices()->attach($this->priority);
+
+    saveAlsoComparePriority($this->priority, [$this->ground])
+        ->assertActionNotMounted('listRuleServices')
+        ->assertHasNoFormErrors();
+
+    $rule = ShippingRule::sole();
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->id])
+        ->assertSee("Does nothing on Ground: {$this->priorityName}, because rate shopping already compares it.")
+        ->assertDontSee('saving offers to add it');
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $this->ground, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('warning', "{$this->priorityName} does nothing here: rate shopping already compares it.", $rule);
+});
+
+it('does not warn on an Also compare rule whose service the method lists as Only by rules', function (): void {
+    $this->ground->carrierServices()->attach($this->priority, ['excluded_from_rate_shopping' => true]);
+    $rule = ShippingRule::factory()->alsoCompare($this->priority)->forMethods($this->ground)->create();
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $this->ground, 'pageClass' => EditShippingMethod::class])
+        ->assertTableColumnStateSet('warning', null, $rule);
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->id])
+        ->assertDontSee('Does nothing on');
+});
+
+it('warns that Also compare sold through Amazon does nothing where Amazon offers for it already compete', function (): void {
+    ShippingMethodPostageSource::factory()->amazon()->any()->for($this->ground)->create();
+
+    saveAlsoComparePriority($this->priority, [$this->ground], ['sold_through' => ShippingRuleSoldThrough::Amazon->value])
+        ->assertActionNotMounted('listRuleServices')
+        ->assertHasNoFormErrors();
+
+    Livewire::test(EditShippingRule::class, ['record' => ShippingRule::sole()->id])
+        ->assertSee("Does nothing on Ground: {$this->priorityName}, because Amazon Buy Shipping offers for it already compete in rate shopping.");
+});
+
+it('refuses an Also compare rule with no services', function (): void {
+    saveAlsoComparePriority($this->priority, [$this->ground], ['targetServices' => []])
+        ->assertHasFormErrors(['action'])
+        ->assertActionNotMounted('listRuleServices');
+
+    expect(ShippingRule::count())->toBe(0)
+        // A narrower source doesn't stand in for a service, as it does for Try first.
+        ->and(ShippingRule::incoherence(ShippingRuleAction::AlsoCompare, ShippingRuleSoldThrough::Direct, [], []))->toBe('Name at least one service to compare.')
+        ->and(ShippingRule::incoherence(ShippingRuleAction::TryFirst, ShippingRuleSoldThrough::Direct, [], []))->toBeNull();
+});
+
+it('never offers Shopify as Also compare\'s Sold through, and refuses it', function (): void {
+    ShippingMethodPostageSource::factory()->shopify()->for($this->ground)->create();
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm(['shippingMethods' => [$this->ground->id], 'action' => ShippingRuleAction::AlsoCompare->value])
+        ->assertFormFieldExists('sold_through', fn ($field): bool => array_keys($field->getOptions()) === ['any', 'direct', 'amazon']);
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm(['shippingMethods' => [$this->ground->id], 'action' => ShippingRuleAction::TryFirst->value])
+        ->assertFormFieldExists('sold_through', fn ($field): bool => array_keys($field->getOptions()) === ['any', 'direct', 'shopify', 'amazon']);
+
+    saveAlsoComparePriority($this->priority, [$this->ground], ['sold_through' => ShippingRuleSoldThrough::Shopify->value])
+        ->assertHasFormErrors(['action'])
+        ->assertActionNotMounted('listRuleServices');
+
+    expect(ShippingRule::count())->toBe(0)
+        ->and(ShippingRule::incoherence(ShippingRuleAction::AlsoCompare, ShippingRuleSoldThrough::Shopify, [$this->priority->id], []))
+        ->toContain("can't be sold through Shopify");
+});
+
+it('resets Sold through from Shopify when the action becomes Also compare', function (): void {
+    ShippingMethodPostageSource::factory()->shopify()->for($this->ground)->create();
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm(['shippingMethods' => [$this->ground->id], 'action' => ShippingRuleAction::TryFirst->value, 'sold_through' => ShippingRuleSoldThrough::Shopify->value])
+        ->fillForm(['action' => ShippingRuleAction::AlsoCompare->value])
+        ->assertFormSet(['sold_through' => ShippingRuleSoldThrough::Any->value]);
+});
+
+it('links an Also compare rule on the Services tab, with no warning or Remove while it buys the service', function (): void {
+    $this->ground->carrierServices()->attach($this->priority, ['excluded_from_rate_shopping' => true]);
+    $rule = ShippingRule::factory()->alsoCompare($this->priority)->forMethods($this->ground)->create(['name' => 'Hawaii compares Priority']);
+
+    servicesTab($this->ground)
+        ->assertSeeHtml('/shipping-rules/'.$rule->id.'/edit')
+        ->assertSee('Hawaii compares Priority')
+        ->assertDontSee('Automation never buys this')
+        ->assertActionHidden(TestAction::make('remove')->table($this->priority));
+
+    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $this->ground, 'pageClass' => EditShippingMethod::class])
+        ->assertDontSee('Automation never buys');
+});
+
+it('does not count an Also compare rule that compares nothing here as buying the service', function (ShippingRuleSoldThrough $soldThrough, bool $namesService): void {
+    $this->ground->carrierServices()->attach($this->priority, ['excluded_from_rate_shopping' => true]);
+    // Saved around the form, as only a stale or hand-made rule could be.
+    ShippingRule::factory()->alsoCompare(...($namesService ? [$this->priority] : []))->soldThrough($soldThrough)->forMethods($this->ground)->create();
+
+    servicesTab($this->ground)
+        ->assertSee('Automation never buys this')
+        ->assertActionVisible(TestAction::make('remove')->table($this->priority));
+})->with([
+    'naming no service' => [ShippingRuleSoldThrough::Direct, false],
+    'sold through Shopify' => [ShippingRuleSoldThrough::Shopify, true],
 ]);

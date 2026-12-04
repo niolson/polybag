@@ -28,7 +28,7 @@ class CarrierServicesRelationManager extends RelationManager
     /**
      * What *Only by rules* means.
      */
-    private const ONLY_BY_RULES_HELP = 'Only by rules: the method quotes it, but automation buys it only when a Try first shipping rule picks it. Packers can still choose it.';
+    private const ONLY_BY_RULES_HELP = 'Only by rules: the method quotes it, but automation buys it only when a shipping rule picks it (Try first) or lets it compete (Also compare). Packers can still choose it.';
 
     /**
      * The choices, keyed by the stored flag.
@@ -153,7 +153,7 @@ class CarrierServicesRelationManager extends RelationManager
 
         if ($entry['rules']->isEmpty()) {
             return new HtmlString('<span class="text-warning-600 dark:text-warning-400">'
-                .e('Automation never buys this on this method: it is bought only by rules, and no enabled Try first rule here picks it.')
+                .e('Automation never buys this on this method: it is bought only by rules, and no enabled rule here buys it.')
                 .'</span>');
         }
 

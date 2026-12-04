@@ -2,6 +2,7 @@
 
 namespace App\Services\PostageSources;
 
+use App\DataTransferObjects\Shipping\RuleComparison;
 use App\DataTransferObjects\Shipping\RulePreference;
 use App\DataTransferObjects\Shipping\ServiceListingOffer;
 use App\Enums\PostageSourceKind;
@@ -16,8 +17,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
- * What a shipping method allows a Try first rule to pick from — ADR-0006
- * decision 12, shipping-rules PRD decision 7.
+ * What a shipping method allows a Try first rule to pick from, and an Also
+ * compare rule to let compete — ADR-0006 decision 12, shipping-rules PRD
+ * decision 7.
  *
  * A rule picks within this and grants nothing. The sources are the method's
  * source policy rows (`carrier-catalog-reset/09`):
@@ -97,8 +99,9 @@ class MethodSourceAllowance
     }
 
     /**
-     * What a Try first rule names that this method's allowance doesn't permit,
-     * and why: services by name, or the source itself when the rule names no
+     * What a rule that buys names that does nothing on this method, and why
+     * (`shipping-rules/08` decision 6, `shipping-rules/09` decision 6):
+     * services by name, or the source itself when a Try first rule names no
      * service. `listable` marks a service that listing would make buyable,
      * which saving the rule offers (`shipping-rules/08`). Empty for any other
      * action, which grants nothing to permit.
@@ -108,12 +111,22 @@ class MethodSourceAllowance
      *
      * @return list<array{target: string, reason: string, listable: bool}>
      */
-    public function unpermittedTryFirstTargets(ShippingRule $rule, ShippingMethod $method): array
+    public function unpermittedTargets(ShippingRule $rule, ShippingMethod $method): array
     {
-        if ($rule->action !== ShippingRuleAction::TryFirst) {
-            return [];
-        }
+        return match ($rule->action) {
+            ShippingRuleAction::TryFirst => $this->unpermittedTryFirstTargets($rule, $method),
+            ShippingRuleAction::AlsoCompare => $this->uncomparedTargets($rule, $method),
+            default => [],
+        };
+    }
 
+    /**
+     * What a Try first rule names that this method's allowance doesn't permit.
+     *
+     * @return list<array{target: string, reason: string, listable: bool}>
+     */
+    private function unpermittedTryFirstTargets(ShippingRule $rule, ShippingMethod $method): array
+    {
         if ($rule->targetServices->isEmpty()) {
             return $this->permitsTarget($rule->sold_through, null, $method)
                 ? []
@@ -134,6 +147,94 @@ class MethodSourceAllowance
     }
 
     /**
+     * What an Also compare rule names that it can't let compete here. It acts
+     * only on a service the method lists as *Only by rules*, through a source
+     * its Sold through allows: a *Rate shopping* service already competes,
+     * and an unlisted one is never quoted, except by an Amazon row that
+     * allows any service, where its offers already compete
+     * (`shipping-rules/09` decision 6).
+     *
+     * @return list<array{target: string, reason: string, listable: bool}>
+     */
+    private function uncomparedTargets(ShippingRule $rule, ShippingMethod $method): array
+    {
+        if ($rule->targetServices->isEmpty()) {
+            return [['target' => $rule->describeTargets(), 'reason' => 'it names no service to compare', 'listable' => false]];
+        }
+
+        // Active and with an active carrier, as rate shopping counts them:
+        // the service id, and whether rate shopping skips it.
+        $listed = $method->carrierServices()
+            ->active()
+            ->withActiveCarrier()
+            ->pluck('carrier_service_shipping_method.excluded_from_rate_shopping', 'carrier_services.id')
+            ->mapWithKeys(fn (mixed $onlyByRules, mixed $id): array => [(int) $id => (bool) $onlyByRules])
+            ->all();
+
+        return $rule->targetServices
+            ->loadMissing('carrier')
+            ->toBase()
+            ->map(function (CarrierService $service) use ($rule, $method, $listed): ?array {
+                $onlyByRules = $listed[$service->id] ?? null;
+                $listable = false;
+
+                if ($rule->sold_through === ShippingRuleSoldThrough::Shopify) {
+                    $reason = 'a Shopify Shipping label has no price to compare';
+                } elseif ($onlyByRules === false) {
+                    $reason = 'rate shopping already compares it';
+                } elseif ($onlyByRules === true) {
+                    $reason = $this->permitsTarget($rule->sold_through, $service, $method)
+                        ? null
+                        : $this->whyNot($rule->sold_through, $service, $method);
+                } elseif ($rule->sold_through->kind() !== null
+                    && $this->listingWouldPermit($rule->sold_through, $service, $method)
+                    && $this->permitsTarget($rule->sold_through, $service, $method)) {
+                    // Unlisted, but the source's row allows any service, so
+                    // its offers for it compete already.
+                    $reason = "{$rule->sold_through->getLabel()} offers for it already compete in rate shopping";
+                } else {
+                    $reason = $this->whyNot($rule->sold_through, $service, $method);
+                    $listable = $this->listingWouldPermit($rule->sold_through, $service, $method);
+                }
+
+                return $reason === null ? null : [
+                    'target' => "{$service->carrier->label()} {$service->name}",
+                    'reason' => $reason,
+                    'listable' => $listable,
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether a matching Also compare rule can let any of its services
+     * compete on this method: one the method lists as *Only by rules*, that
+     * its Sold through can sell here. The same answer as
+     * {@see unpermittedTargets()}, for the trace.
+     *
+     * @param  list<int>  $onlyByRules  The method's *Only by rules* services, as {@see ShippingMethod::serviceIdsExcludedFromRateShopping()} gives them
+     */
+    public function comparesOn(RuleComparison $comparison, ShippingMethod $method, array $onlyByRules): bool
+    {
+        $ids = array_values(array_intersect($comparison->carrierServiceIds, $onlyByRules));
+
+        if ($ids === [] || $comparison->kind === PostageSourceKind::Shopify) {
+            return false;
+        }
+
+        $soldThrough = $comparison->kind === null
+            ? ShippingRuleSoldThrough::Any
+            : ShippingRuleSoldThrough::from($comparison->kind->value);
+
+        return CarrierService::query()
+            ->whereKey($ids)
+            ->get()
+            ->contains(fn (CarrierService $service): bool => $this->permitsTarget($soldThrough, $service, $method));
+    }
+
+    /**
      * The active methods in the rule's scope that it names a service for but
      * doesn't list, where listing the service as *Only by rules* would let
      * the rule buy it (`shipping-rules/08` decision 3). Ticked where the
@@ -149,7 +250,11 @@ class MethodSourceAllowance
      */
     public function listingOffers(ShippingRule $rule): array
     {
-        if (! $rule->action->buysServices() || $rule->targetServices->isEmpty()) {
+        // An Also compare rule can't be sold through Shopify, so listing
+        // would make nothing comparable.
+        if (! $rule->action->buysServices()
+            || $rule->targetServices->isEmpty()
+            || ($rule->action === ShippingRuleAction::AlsoCompare && $rule->sold_through === ShippingRuleSoldThrough::Shopify)) {
             return [];
         }
 
@@ -199,8 +304,9 @@ class MethodSourceAllowance
      * Each service this method lists as *Only by rules*, active and with an
      * active carrier, with the enabled rules in scope here that buy it.
      *
-     * A rule buys a service when it names it, or names no service through a
-     * priced source, and its Sold through could sell it here. A rule for every
+     * A rule buys a service when it names it, or, for a Try first rule,
+     * names no service through a priced source, and its Sold through could
+     * sell it here. An Also compare rule buys what it lets compete. A rule for every
      * method counts, and so does one scoped to particular clients: it buys the
      * service for some shipments.
      *
@@ -214,16 +320,23 @@ class MethodSourceAllowance
             return [];
         }
 
-        // A rule naming no service buys anything its source sells, so a
-        // flagged service too, except through Shopify, where naming none
-        // means Shopify's own choice.
+        // A Try first rule naming no service buys anything its source
+        // sells, so a flagged service too, except through Shopify, where
+        // naming none means Shopify's own choice. An Also compare rule
+        // naming none compares nothing (`shipping-rules/09` decision 6), and
+        // none sold through Shopify compares anything: a blind purchase has
+        // no price.
         $buyingRules = ShippingRule::query()
             ->active()
             ->forMethod($method->id)
             ->whereIn('action', ShippingRuleAction::buying())
             ->where(fn (Builder $query) => $query
+                ->where('action', '!=', ShippingRuleAction::AlsoCompare)
+                ->orWhere('sold_through', '!=', ShippingRuleSoldThrough::Shopify))
+            ->where(fn (Builder $query) => $query
                 ->whereHas('targetServices', fn (Builder $query) => $query->whereKey($onlyByRules))
                 ->orWhere(fn (Builder $query) => $query
+                    ->where('action', ShippingRuleAction::TryFirst)
                     ->whereDoesntHave('targetServices')
                     ->where('sold_through', '!=', ShippingRuleSoldThrough::Shopify)))
             ->with(['targetServices', 'clients'])

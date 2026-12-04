@@ -36,7 +36,7 @@ class ShippingRulesTable
             ->reorderable('priority', fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB)
             ->description(fn (HasTable $livewire): string => ($livewire->activeTab ?? null) === self::TRY_FIRST_TAB
                 ? 'Of the matching Try first rules, only the highest in this order counts. Drag them to change it.'
-                : 'Every matching Never use, Don\'t buy automatically and Hold for a person rule applies. Of the matching Try first rules, only the first in their order counts: set it on the Try first tab.')
+                : 'Every matching Never use, Don\'t buy automatically, Hold for a person and Also compare rule applies. Of the matching Try first rules, only the first in their order counts: set it on the Try first tab.')
             ->columns(self::columns(withEnabledToggle: true))
             ->recordActions([
                 ViewAction::make(),

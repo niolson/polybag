@@ -45,12 +45,14 @@ readonly class RuleTraceEntry
      * Whether it is worth naming in a decline reason: it matched or couldn't
      * be checked, and it isn't an exclusion that matched no offer. Naming
      * one that removed nothing would send a reader to a rule that didn't
-     * stand in the way.
+     * stand in the way. So would an Also compare rule that let nothing
+     * compete, because an exclusion or a hold beat it.
      */
     public function isWorthNaming(): bool
     {
         return $this->applies()
-            && ! (in_array($this->effect, [RuleTraceEffect::RemovedOffers, RuleTraceEffect::WithheldOffers], true) && $this->offerCount === 0);
+            && ! (in_array($this->effect, [RuleTraceEffect::RemovedOffers, RuleTraceEffect::WithheldOffers], true) && $this->offerCount === 0)
+            && ! ($this->action === ShippingRuleAction::AlsoCompare && $this->outcome === RuleConditionOutcome::Matched && $this->effect === null);
     }
 
     public function withEffect(RuleTraceEffect $effect, ?int $offerCount = null, ?PreferFallback $fallback = null): self
@@ -72,7 +74,8 @@ readonly class RuleTraceEntry
     /**
      * What happened, as it follows the rule's name: "hid 2 offers from
      * packers and automation", "held the shipment for a person", "fell back
-     * to rate shopping: none of its targets was offered".
+     * to rate shopping: none of its targets was offered", "let its services
+     * compete in rate shopping".
      */
     public function summary(): string
     {
@@ -100,6 +103,8 @@ readonly class RuleTraceEntry
             RuleTraceEffect::FellBack => 'fell back to rate shopping: '.($this->fallback?->reason() ?? 'nothing it names could be bought'),
             RuleTraceEffect::DoesNothingOnMethod => 'does nothing on this method',
             RuleTraceEffect::Outranked => 'outranked by a Try first rule earlier in the order',
+            RuleTraceEffect::Compared => 'let its services compete in rate shopping',
+            RuleTraceEffect::ComparedBought => 'let the service automation bought compete in rate shopping',
         };
     }
 
