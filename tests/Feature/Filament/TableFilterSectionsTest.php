@@ -1,11 +1,18 @@
 <?php
 
 use App\Enums\Role;
+use App\Filament\Resources\AuditLogResource\Pages\ListAuditLogs;
+use App\Filament\Resources\LabelBatchResource\Pages\ListLabelBatches;
 use App\Filament\Resources\PackageResource\Pages\ListPackages;
+use App\Filament\Resources\PickBatches\Pages\ListPickBatches;
+use App\Filament\Resources\ProductResource\Pages\ListProducts;
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
+use App\Models\Product;
 use App\Models\User;
+use App\Services\SettingsService;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Section;
+use Filament\Tables\Enums\FiltersLayout;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -59,3 +66,35 @@ it('groups the Packages filters, problems last', function (): void {
         'Needs attention' => ['unresolved_purchase', 'weight_mismatch', 'address_not_confirmed', 'label_not_printed', 'not_exported'],
     ]);
 });
+
+it('groups the Products filters, weight and customs last', function (): void {
+    expect(filterSections(ListProducts::class))->toBe([
+        'Product' => ['active', 'hazmat_class', 'contains_alcohol', 'is_media'],
+        'Weight and customs' => ['has_weight', 'missing_weight', 'missing_customs_data', 'incomplete_customs_data'],
+    ]);
+});
+
+it('keeps Missing Weight inside the other filters', function (): void {
+    $weightless = Product::factory()->create(['active' => true, 'weight' => null]);
+    $inactiveZero = Product::factory()->create(['active' => false, 'weight' => 0]);
+    $weighed = Product::factory()->create(['active' => true, 'weight' => 2]);
+
+    Livewire::test(ListProducts::class)
+        ->filterTable('active', true)
+        ->filterTable('missing_weight')
+        ->assertCanSeeTableRecords([$weightless])
+        ->assertCanNotSeeTableRecords([$inactiveZero, $weighed]);
+});
+
+it('opens the smaller list pages\' filters in the pop-over, four columns wide', function (string $page): void {
+    app(SettingsService::class)->set('picking_enabled', true, 'boolean');
+
+    $table = Livewire::test($page)->instance();
+
+    if (! $table instanceof ListRecords) {
+        throw new LogicException("{$page} is not a list page.");
+    }
+
+    expect($table->getTable()->getFiltersLayout())->toBe(FiltersLayout::Dropdown)
+        ->and($table->getTable()->getFiltersFormColumns())->toBe(4);
+})->with([ListPickBatches::class, ListLabelBatches::class, ListAuditLogs::class]);

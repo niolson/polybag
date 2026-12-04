@@ -169,6 +169,8 @@ class LabelBatchResource extends Resource
                         false: fn ($query) => $query->whereHas('unprintedItems'),
                     ),
                 Tables\Filters\Filter::make('created_at')
+                    ->columnSpan(2)
+                    ->columns(2)
                     ->form([
                         Forms\Components\DatePicker::make('created_from')
                             ->label('Created From'),
@@ -191,7 +193,9 @@ class LabelBatchResource extends Resource
 
                         return $indicators;
                     }),
-            ], layout: FiltersLayout::AboveContentCollapsible)
+            ], layout: FiltersLayout::Dropdown)
+            ->deferFilters(false)
+            ->filtersFormColumns(4)
             ->defaultSort('created_at', 'desc')
             ->recordActions([
                 Actions\ViewAction::make(),
