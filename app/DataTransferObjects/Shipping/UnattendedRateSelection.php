@@ -42,7 +42,9 @@ readonly class UnattendedRateSelection
      * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Guardrail rule withheld from automation. A packer can still buy them
      * @param  list<string>  $withholdingRuleNames  The Block (Automation only) or Price limit rules that withheld a rate or blind purchase, as a decline reason names them
      * @param  array<string, string>  $blindOffersStoppedByPriceLimits  Each source whose blind purchase automation would have bought but a price-limit rule withheld, as a packer reads it, with that rule's name
-     * @param  list<string>  $holdingRuleNames  The Hold for a person rules that held the shipment, as a decline reason names them
+     * @param  list<string>  $holdingRuleNames  Hold for a person rules that held the shipment, as a decline reason names them
+     * @param  string|null  $requiredRuleName  The Require routing rule that held the package because none of its targets qualified
+     * @param  string|null  $requiredRuleReason  Why the Require routing rule's targets did not qualify
      * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log
      */
     public function __construct(
@@ -65,6 +67,8 @@ readonly class UnattendedRateSelection
         public array $withholdingRuleNames = [],
         public array $blindOffersStoppedByPriceLimits = [],
         public array $holdingRuleNames = [],
+        public ?string $requiredRuleName = null,
+        public ?string $requiredRuleReason = null,
         public RuleTrace $trace = new RuleTrace,
     ) {
         if ($rate !== null && $blindOffer !== null) {
@@ -92,6 +96,15 @@ readonly class UnattendedRateSelection
     public function hasUnreadableRules(): bool
     {
         return $this->unreadableRules !== [];
+    }
+
+    /**
+     * Whether a Require Service Routing rule stopped automation because none
+     * of its targets qualified.
+     */
+    public function heldByRequiredRule(): bool
+    {
+        return $this->requiredRuleName !== null;
     }
 
     /**

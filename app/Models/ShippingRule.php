@@ -4,6 +4,9 @@ namespace App\Models;
 
 use App\Enums\ShippingRuleGroup;
 use App\Services\RuleEvaluator;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
+use App\Services\ShippingRules\Actions\PreferAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use DomainException;
@@ -71,6 +74,61 @@ class ShippingRule extends Model
     public function shippingMethods(): BelongsToMany
     {
         return $this->belongsToMany(ShippingMethod::class);
+    }
+
+    /**
+     * Sync shipping methods, refusing an empty method list on groups that
+     * require at least one shipping method (Service Routing).
+     *
+     * @param  list<int>  $methodIds
+     *
+     * @throws DomainException
+     */
+    public function syncShippingMethods(array $methodIds): void
+    {
+        $methodIds = array_values(array_unique(array_map(intval(...), array_filter($methodIds))));
+
+        if ($this->group->requiresShippingMethod() && $methodIds === []) {
+            throw new DomainException("{$this->group->getLabel()} rules must apply to at least one shipping method.");
+        }
+
+        $this->shippingMethods()->sync($methodIds);
+        $this->unsetRelation('shippingMethods');
+    }
+
+    /**
+     * Assert the rule's method scope is valid for its group.
+     *
+     * @throws DomainException
+     */
+    public function assertScopeIsValid(): void
+    {
+        if ($this->group->requiresShippingMethod() && ! $this->shippingMethods()->exists()) {
+            throw new DomainException("{$this->group->getLabel()} rules must apply to at least one shipping method.");
+        }
+    }
+
+    /**
+     * Whether this rule participates in the drag-to-reorder priority list
+     * (Prefer / Require rules).
+     */
+    public function isPrioritizedRouting(): bool
+    {
+        if ($this->group !== ShippingRuleGroup::Routing) {
+            return false;
+        }
+
+        $actions = $this->relationLoaded('actions') ? $this->actions : $this->actions()->get();
+
+        return $actions->contains(fn (ShippingRuleAction $action): bool => in_array($action->type, [PreferAction::KEY, RequireAction::KEY], true));
+    }
+
+    /**
+     * Next priority value at the bottom of the Service Routing priority list.
+     */
+    public static function nextRoutingPriority(): int
+    {
+        return ((int) self::query()->where('group', ShippingRuleGroup::Routing->value)->max('priority')) + 1;
     }
 
     /**
@@ -295,6 +353,10 @@ class ShippingRule extends Model
             return true;
         }
 
+        if (! $this->group->allowsMultipleActions() && $actions->count() > 1) {
+            return true;
+        }
+
         $registry = app(ShippingRuleActions::class);
 
         foreach ($actions as $action) {
@@ -325,6 +387,30 @@ class ShippingRule extends Model
     public function scopeInGroup(Builder $query, ShippingRuleGroup $group): void
     {
         $query->where('group', $group->value);
+    }
+
+    /**
+     * Prioritized Service Routing rules (Prefer and Require), which share one
+     * drag-to-reorder priority list.
+     *
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopePrioritizedRouting(Builder $query): void
+    {
+        $query->where('group', ShippingRuleGroup::Routing->value)
+            ->whereHas('actions', fn (Builder $actions) => $actions->whereIn('type', [PreferAction::KEY, RequireAction::KEY]));
+    }
+
+    /**
+     * Additive Service Routing rules (Also rate-shop), listed separately below
+     * the priority list and never reordered.
+     *
+     * @param  Builder<ShippingRule>  $query
+     */
+    public function scopeAlsoRateShop(Builder $query): void
+    {
+        $query->where('group', ShippingRuleGroup::Routing->value)
+            ->whereHas('actions', fn (Builder $actions) => $actions->where('type', AlsoRateShopAction::KEY));
     }
 
     /**

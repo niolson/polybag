@@ -2,9 +2,12 @@
 
 namespace App\Filament\Resources\ShippingRules\Pages;
 
+use App\Enums\ShippingRuleGroup;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Models\ShippingRule;
+use App\Services\ShippingRules\Actions\PreferAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateShippingRule extends CreateRecord
@@ -19,11 +22,26 @@ class CreateShippingRule extends CreateRecord
      */
     private array $pendingActions = [];
 
+    protected function fillForm(): void
+    {
+        parent::fillForm();
+
+        $requestedGroup = request()->query('group');
+
+        if ($requestedGroup === ShippingRuleGroup::Routing->value) {
+            $this->form->fill([
+                ...($this->data ?? []),
+                'group' => ShippingRuleGroup::Routing->value,
+            ]);
+        }
+    }
+
     protected function afterCreate(): void
     {
         /** @var ShippingRule $rule */
         $rule = $this->record;
 
+        $rule->assertScopeIsValid();
         $rule->replaceActions($this->pendingActions);
     }
 
@@ -35,6 +53,15 @@ class CreateShippingRule extends CreateRecord
     {
         $this->pendingActions = ShippingRuleForm::extractActions($data);
 
-        return ShippingRuleForm::dehydrate($data, $this->data ?? []);
+        $dehydrated = ShippingRuleForm::dehydrate($data, $this->data ?? []);
+
+        $firstType = $this->pendingActions[0]['type'] ?? null;
+
+        if (($dehydrated['group'] ?? null) === ShippingRuleGroup::Routing->value
+            && in_array($firstType, [PreferAction::KEY, RequireAction::KEY], true)) {
+            $dehydrated['priority'] = ShippingRule::nextRoutingPriority();
+        }
+
+        return $dehydrated;
     }
 }

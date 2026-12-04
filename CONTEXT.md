@@ -68,25 +68,30 @@ becomes a `CarrierService` only when a human authors one; discovery never create
 _Avoid_: Discovered service, carrier service
 
 **Allowance**:
-What a shipping method lets automation buy: a postage source the method has a row for, and a
-service the method lists, or any service where that source's row allows it. Amazon Buy
-Shipping's row says *services on this method* (the default: an Amazon offer mapped to a listed
-service) or *any service* (every Amazon offer, unmapped ones included). The connection's
-**postage setting** and shipping rules narrow it, and a deactivated service or carrier is
-never in it, whatever the row says; nothing widens it. It is the same in sandbox
-and production. With no shipping method, it is nothing: a shipment needs a method before any
-Label is bought, by a person or by automation. Human selection does not otherwise require it.
+What a shipping method lets automation buy for a given Package: its default listed services
+**plus** any active catalog services introduced by matching **Service Routing** rules for
+that Package (matching each rule's *Sold through*), sold through the postage sources the
+method has rows for, plus any service where a source row allows it (Amazon Buy Shipping
+*any service*, or Shopify's automatic choice). The connection's **postage setting** and
+**Guardrails & Options** rules narrow it, and a deactivated service or carrier is never in
+it, whatever a row or rule says. It is the same in sandbox and production. With no shipping
+method, it is nothing: a shipment needs a method before any Label is bought, by a person or
+by automation. Human selection does not otherwise require it.
 _Avoid_: Approval, service enabled, service active
 
 **Shipping rule**:
-A condition-matched instruction for automation, in five actions named for their effect,
-applied in this order: **Also compare** lets services a method lists as *Only by rules*
-compete in rate shopping; **Never use** hides offers from packers and automation; **Don't
-buy automatically** skips offers for automation only, optionally only over a price; **Hold
-for a person** stops automation; **Try first** buys the cheapest on-time offer among its
-services, else rate shops. An exclusion beats Also compare. Rules never add a service to a
-method: they act within its **allowance** and its *Bought by* setting.
-_Avoid_: Prefer, Don't offer, Don't auto-buy (the old action names)
+A condition-matched policy evaluated once per Package into a `ShippingRulePlan`, organized
+into two groups:
+- **Guardrails & Options** (cumulative; order does not matter; optional shipping method
+  scope; multi-action): **Hold for a person**, **Price limit**, **Block** (*Automation only*
+  or *Everyone*), and **Add special service**.
+- **Service Routing** (single-action; at least one shipping method required; services only,
+  never whole carriers): **Prefer** and **Require** (shared priority list; *Prefer* falls
+  through to the next matching routing rule when no on-time target qualifies, while *Require*
+  stops and holds for a person), and **Also rate-shop** (additive, priced sources only,
+  widening the rate-shopping and fallback pool).
+Guardrails always win over Service Routing, and rules never bypass postage-source consent.
+_Avoid_: Only by rules, Bought by, Try first, Also compare, Don't offer, Don't auto-buy (the old rule terms)
 
 **Postage setting**:
 A connection's consent to sell channel postage: *sells postage*, on or off. A connection that

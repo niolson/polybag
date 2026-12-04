@@ -178,12 +178,15 @@ readonly class RuleTraceEntry
 
         return match ($this->effect) {
             null => 'matched',
-            RuleTraceEffect::HeldForPerson => 'held the shipment for a person',
+            RuleTraceEffect::HeldForPerson => $this->fallback === null
+                ? 'held the shipment for a person'
+                : 'held for a person: '.$this->fallback->reason(),
             RuleTraceEffect::RemovedOffers => 'hid '.$this->offers($this->offerCount ?? 0).' from packers and automation',
             RuleTraceEffect::WithheldOffers => $this->priceLimit === null
                 ? 'kept '.$this->offers($this->offerCount ?? 0).' from automatic purchase'
                 : 'kept '.$this->offers($this->offerCount ?? 0).' over $'.number_format($this->priceLimit, 2).' from automatic purchase',
             RuleTraceEffect::Preferred => 'picked its target',
+            RuleTraceEffect::Passed => 'passed to the next routing rule: '.($this->fallback?->reason() ?? 'nothing it names could be bought'),
             RuleTraceEffect::FellBack => 'fell back to rate shopping: '.($this->fallback?->reason() ?? 'nothing it names could be bought'),
             RuleTraceEffect::DoesNothingOnMethod => 'does nothing on this method',
             RuleTraceEffect::Outranked => 'outranked by a routing rule earlier in the order',
@@ -209,7 +212,9 @@ readonly class RuleTraceEntry
         $parts = [];
 
         if ($this->heldForPerson) {
-            $parts[] = 'held the shipment for a person';
+            $parts[] = $this->fallback === null
+                ? 'held the shipment for a person'
+                : 'held for a person: '.$this->fallback->reason();
         }
 
         if ($this->removedOfferCount !== null && ($this->removedOfferCount > 0 || (! $this->heldForPerson && ($this->automationBlockedOfferCount ?? 0) === 0 && ($this->priceLimitOfferCount ?? 0) === 0))) {

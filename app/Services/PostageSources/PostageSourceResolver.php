@@ -4,9 +4,11 @@ namespace App\Services\PostageSources;
 
 use App\DataTransferObjects\PostageSources\PostageSourceCandidate;
 use App\DataTransferObjects\PostageSources\PostageSourceResolution;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\PostageSourceKind;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
+use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\ShippingMethod;
@@ -157,7 +159,7 @@ class PostageSourceResolver
      * on a resale channel's or a policy-only carrier's row, from before
      * `CarrierAccount` refused them, is never read.
      */
-    public function resolve(Package $package, ShippingMethod $shippingMethod): PostageSourceResolution
+    public function resolve(Package $package, ShippingMethod $shippingMethod, ?ShippingRulePlan $plan = null): PostageSourceResolution
     {
         /** @var Collection<int, PostageSourceCandidate> $candidates */
         $candidates = new Collection;
@@ -170,7 +172,9 @@ class PostageSourceResolver
             $candidates->push(PostageSourceCandidate::fromDataSource($channel));
         }
 
-        if ($this->sellsAmazonShippingDirectly($shippingMethod)
+        $directServiceIds = $this->directServiceIds($shippingMethod, $plan);
+
+        if ($this->sellsAmazonShippingDirectly($shippingMethod, $directServiceIds)
             && $offAmazon = $this->offAmazonShippingSourceFor($package)) {
             $candidates->push(PostageSourceCandidate::forOffAmazonShipping($offAmazon));
         }
@@ -179,7 +183,7 @@ class PostageSourceResolver
         $locationId = $package->location_id;
         $clientId = $package->shipment?->client_id;
 
-        foreach ($this->directCarriers($shippingMethod) as $carrierName => $carrierId) {
+        foreach ($this->directCarriers($shippingMethod, $directServiceIds) as $carrierName => $carrierId) {
             $account = CarrierAccount::resolveForShipment($carrierId, $locationId, $clientId)->first();
 
             $candidates->push(PostageSourceCandidate::forDirectCarrier($carrierName, $account));
@@ -189,17 +193,52 @@ class PostageSourceResolver
     }
 
     /**
-     * Whether this method would buy Amazon Shipping directly: with its
-     * `direct` row and an active Amazon Shipping service listed.
+     * Method default service IDs plus any service IDs introduced for direct
+     * sale by matching Service Routing rules in `$plan`.
+     *
+     * @return list<int>
      */
-    private function sellsAmazonShippingDirectly(ShippingMethod $shippingMethod): bool
+    private function directServiceIds(ShippingMethod $shippingMethod, ?ShippingRulePlan $plan): array
     {
-        return $shippingMethod->allowsSource(PostageSourceKind::Direct)
-            && $shippingMethod->carrierServices()
-                ->active()
-                ->withActiveCarrier()
-                ->whereHas('carrier', fn ($query) => $query->where('name', Carrier::AMAZON_SHIPPING))
-                ->exists();
+        if (! $shippingMethod->allowsSource(PostageSourceKind::Direct)) {
+            return [];
+        }
+
+        $ids = $shippingMethod->carrierServices()
+            ->pluck('carrier_services.id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+
+        if ($plan !== null) {
+            foreach ($plan->extraCarrierServiceIds as $serviceId) {
+                if ($plan->introducesServiceFor(PostageSourceKind::Direct, $serviceId)) {
+                    $ids[] = $serviceId;
+                }
+            }
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /**
+     * Whether this method would buy Amazon Shipping directly: with its
+     * `direct` row and an active Amazon Shipping service listed (or introduced
+     * by a matching Service Routing rule).
+     *
+     * @param  list<int>  $directServiceIds
+     */
+    private function sellsAmazonShippingDirectly(ShippingMethod $shippingMethod, array $directServiceIds): bool
+    {
+        if (! $shippingMethod->allowsSource(PostageSourceKind::Direct) || $directServiceIds === []) {
+            return false;
+        }
+
+        return CarrierService::query()
+            ->whereIn('id', $directServiceIds)
+            ->active()
+            ->withActiveCarrier()
+            ->whereHas('carrier', fn ($query) => $query->where('name', Carrier::AMAZON_SHIPPING))
+            ->exists();
     }
 
     /**
@@ -213,15 +252,17 @@ class PostageSourceResolver
      * connection, not a `CarrierAccount`, and is asked through the connection
      * candidate above.
      *
+     * @param  list<int>  $directServiceIds
      * @return array<string, int>
      */
-    private function directCarriers(ShippingMethod $shippingMethod): array
+    private function directCarriers(ShippingMethod $shippingMethod, array $directServiceIds): array
     {
-        if (! $shippingMethod->allowsSource(PostageSourceKind::Direct)) {
+        if (! $shippingMethod->allowsSource(PostageSourceKind::Direct) || $directServiceIds === []) {
             return [];
         }
 
-        return $shippingMethod->carrierServices()
+        return CarrierService::query()
+            ->whereIn('id', $directServiceIds)
             ->active()
             ->withActiveCarrier()
             ->with('carrier')

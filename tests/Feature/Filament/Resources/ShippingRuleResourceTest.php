@@ -17,6 +17,7 @@ use App\Filament\Resources\ShippingRules\Pages\ListShippingRules;
 use App\Filament\Resources\ShippingRules\Pages\ViewShippingRule;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
+use App\Filament\Resources\ShippingRules\Widgets\AlsoRateShopRulesTable;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
@@ -24,9 +25,12 @@ use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingRule;
 use App\Models\User;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\Testing\TestAction;
@@ -326,7 +330,10 @@ it('shows the Guardrails & Options tab with no drag-to-reorder and enforces Admi
     /** @var ListShippingRules $listPage */
     $listPage = $adminList->instance();
     expect($listPage->getTable()->isReorderable())->toBeFalse()
-        ->and(array_keys($listPage->getTabs()))->toBe([ShippingRulesTable::GUARDRAILS_TAB]);
+        ->and(array_keys($listPage->getTabs()))->toBe([
+            ShippingRulesTable::GUARDRAILS_TAB,
+            ShippingRulesTable::ROUTING_TAB,
+        ]);
 
     Livewire::test(CreateShippingRule::class)->assertSuccessful();
     Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])->assertSuccessful();
@@ -449,4 +456,225 @@ it('supports Destination shortcuts inside the IF -> THEN form', function (): voi
         ->assertHasNoFormErrors();
 
     expect(ShippingRule::sole()->conditionList()[0]['data']['regions'])->toBe(['CA-ON', 'US-AK', 'US-HI']);
+});
+
+// --- Service Routing UI & guards --------------------------------------------
+
+it('creates and edits Service Routing rules, appends new rules to bottom priority, and enforces method requirement and single-action cardinality', function (): void {
+    $ground = ShippingMethod::factory()->create(['name' => 'Ground']);
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $upsGround = CarrierService::factory()->upsGround()->create();
+
+    // Zero methods -> refused for Service Routing.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'target_service_ids' => [$priority->id],
+            ]],
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['shippingMethods']);
+
+    expect(ShippingRule::count())->toBe(0);
+
+    // >1 action -> refused for Service Routing.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$ground->id],
+            'actions' => [
+                ['type' => PreferAction::KEY, 'target_service_ids' => [$priority->id]],
+                ['type' => AlsoRateShopAction::KEY, 'target_service_ids' => [$upsGround->id]],
+            ],
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['actions']);
+
+    expect(ShippingRule::count())->toBe(0);
+
+    // First Prefer rule gets priority 1.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$ground->id],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'target_service_ids' => [$priority->id],
+            ]],
+            'name' => 'Prefer Priority',
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    // Second Require rule appends to bottom (priority 2).
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$ground->id],
+            'actions' => [[
+                'type' => RequireAction::KEY,
+                'target_service_ids' => [$upsGround->id],
+            ]],
+            'name' => 'Require UPS',
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $prefer = ShippingRule::where('name', 'Prefer Priority')->sole();
+    $require = ShippingRule::where('name', 'Require UPS')->sole();
+
+    expect($prefer->group)->toBe(ShippingRuleGroup::Routing)
+        ->and($prefer->priority)->toBe(1)
+        ->and($require->priority)->toBe(2)
+        ->and($require->actions()->sole()->type)->toBe(RequireAction::KEY);
+
+    // Switching a Guardrail rule into Prefer appends it to the bottom (priority 3).
+    $guardrail = ShippingRule::factory()->holdForPerson()->forMethods($ground)->create(['name' => 'Was Guardrail', 'priority' => 0]);
+
+    Livewire::test(EditShippingRule::class, ['record' => $guardrail->getKey()])
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$ground->id],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'target_service_ids' => [$upsGround->id],
+            ]],
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($guardrail->fresh()->group)->toBe(ShippingRuleGroup::Routing)
+        ->and($guardrail->fresh()->priority)->toBe(3);
+
+    // Deleting the last shipping method of a Routing rule is blocked.
+    Livewire::test(EditShippingMethod::class, ['record' => $ground->id])
+        ->callAction(DeleteAction::class)
+        ->assertNotified(
+            Notification::make()
+                ->title('Cannot delete shipping method')
+                ->body('The shipping rule “Prefer Priority” applies only to this method. Change the rule first.')
+                ->danger(),
+        );
+
+    expect(ShippingMethod::whereKey($ground->id)->exists())->toBeTrue();
+});
+
+it('shows explicit Shopify automatic choice only when scoped methods allow it and warns on source mismatch for mixed methods', function (): void {
+    $directOnly = ShippingMethod::factory()->create(['name' => 'Direct Ground']);
+    $shopifyAutoMethod = ShippingMethod::factory()->create(['name' => 'Shopify Economy']);
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($shopifyAutoMethod)->create();
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $upsGround = CarrierService::factory()->upsGround()->create();
+
+    // Direct-only method: Shopify's automatic choice toggle is hidden.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$directOnly->id],
+            'actions' => [['type' => PreferAction::KEY]],
+        ])
+        ->assertFormFieldHidden('actions.0.shopify_auto');
+
+    // Mixed methods (one allows Shopify auto, one does not): toggle is visible and shows inline mismatch warning naming Direct Ground.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$directOnly->id, $shopifyAutoMethod->id],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'shopify_auto' => true,
+            ]],
+            'name' => 'Mixed Shopify auto',
+        ])
+        ->assertFormFieldVisible('actions.0.shopify_auto')
+        ->assertSee("Shopify's automatic choice is not allowed on Direct Ground")
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $rule = ShippingRule::where('name', 'Mixed Shopify auto')->sole();
+    expect($rule->actions()->sole()->isShopifyAuto())->toBeTrue()
+        ->and($rule->actions()->sole()->targetServices)->toBeEmpty();
+
+    // Shopify + >1 service is refused by form validation.
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$shopifyAutoMethod->id],
+            'actions' => [[
+                'type' => RequireAction::KEY,
+                'shopify_auto' => false,
+                'sold_through' => ShippingRuleSoldThrough::Shopify->value,
+                'target_service_ids' => [$priority->id, $upsGround->id],
+            ]],
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['actions.0.type']);
+
+    // Method page warns on source mismatch for routing rules too.
+    Livewire::test(ApplicableShippingRulesRelationManager::class, [
+        'ownerRecord' => $directOnly,
+        'pageClass' => EditShippingMethod::class,
+    ])
+        ->assertTableColumnStateSet(
+            'warning',
+            "Shopify's automatic choice is not allowed on Direct Ground. This rule will have no eligible offer on that method.",
+            $rule,
+        );
+
+    // Sold through: Any on a Shopify-only method warns that neither Direct nor Amazon is allowed.
+    $shopifyOnly = ShippingMethod::factory()->create(['name' => 'Shopify Only']);
+    $shopifyOnly->postageSources()->delete();
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($shopifyOnly)->create();
+
+    Livewire::test(CreateShippingRule::class)
+        ->fillForm([
+            'group' => ShippingRuleGroup::Routing->value,
+            'shippingMethods' => [$shopifyOnly->id],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'shopify_auto' => false,
+                'sold_through' => ShippingRuleSoldThrough::Any->value,
+                'target_service_ids' => [$priority->id],
+            ]],
+        ])
+        ->assertSee('Sold through Any ranks priced offers only, and neither Direct accounts nor Amazon Buy Shipping is allowed on Shopify Only.');
+});
+
+it('shows Prefer and Require in a drag-to-reorder priority list on the Service Routing tab and Also rate-shop separated below', function (): void {
+    $ground = ShippingMethod::factory()->create(['name' => 'Ground']);
+    $priority = CarrierService::factory()->uspsPriority()->create();
+    $upsGround = CarrierService::factory()->upsGround()->create();
+
+    $guardrail = ShippingRule::factory()->holdForPerson()->create(['name' => 'Guardrail Hold', 'priority' => 0]);
+    $prefer = ShippingRule::factory()->prefer([$priority])->forMethods($ground)->priority(1)->create(['name' => 'Prefer Priority']);
+    $require = ShippingRule::factory()->require([$upsGround])->forMethods($ground)->priority(2)->create(['name' => 'Require UPS']);
+    $also = ShippingRule::factory()->alsoRateShop([$upsGround])->forMethods($ground)->priority(99)->create(['name' => 'Also UPS']);
+
+    // Service Routing tab shows Prefer and Require (reorderable), not Guardrails or Also rate-shop.
+    $routingTab = Livewire::test(ListShippingRules::class, ['activeTab' => ShippingRulesTable::ROUTING_TAB])
+        ->assertCanSeeTableRecords([$prefer, $require], inOrder: true)
+        ->assertCanNotSeeTableRecords([$guardrail, $also]);
+
+    /** @var ListShippingRules $page */
+    $page = $routingTab->instance();
+    expect($page->getTable()->isReorderable())->toBeTrue();
+
+    // Drag Require above Prefer; attempting to include Guardrail or Also rate-shop leaves their priorities untouched.
+    $routingTab->call('reorderTable', [$require->id, $prefer->id, $also->id, $guardrail->id]);
+
+    expect($require->fresh()->priority)->toBeLessThan($prefer->fresh()->priority)
+        ->and($also->fresh()->priority)->toBe(99)
+        ->and($guardrail->fresh()->priority)->toBe(0);
+
+    // Also rate-shop renders in its own non-reorderable widget table.
+    $alsoWidget = Livewire::test(AlsoRateShopRulesTable::class)
+        ->assertCanSeeTableRecords([$also])
+        ->assertCanNotSeeTableRecords([$prefer, $require, $guardrail]);
+
+    /** @var AlsoRateShopRulesTable $alsoComponent */
+    $alsoComponent = $alsoWidget->instance();
+    expect($alsoComponent->getTable()->isReorderable())->toBeFalse();
 });

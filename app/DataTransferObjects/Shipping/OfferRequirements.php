@@ -60,12 +60,12 @@ readonly class OfferRequirements
     }
 
     /**
-     * The same requirements, with on-time delivery required: what a Try first
-     * rule holds its targets to (shipping-rules PRD decision 2). It never
-     * buys a late target over an on-time alternative; rate shopping, which
-     * applies the method's own late-rate policy, is what it falls back to.
-     * With no due-by date nothing is late, so every target qualifies, except
-     * for an order that must have one.
+     * The same requirements, with on-time delivery required: what a Prefer or
+     * Require Service Routing rule holds its targets to (shipping-rules-redesign
+     * PRD decision 2). It never buys a late target over an on-time alternative;
+     * when Prefer falls through, rate shopping applies the method's own
+     * late-rate policy. With no due-by date nothing is late, so every target
+     * qualifies, except for an order that must have one.
      */
     public function requiringOnTime(): self
     {

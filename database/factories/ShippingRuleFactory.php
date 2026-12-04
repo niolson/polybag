@@ -11,9 +11,12 @@ use App\Models\Client;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\SpecialService;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -178,6 +181,72 @@ class ShippingRuleFactory extends Factory
         array $carriers = [],
     ): static {
         return $this->block(ShippingRuleBlockScope::Automation, $soldThrough, $services, $carriers);
+    }
+
+    /**
+     * @param  list<CarrierService|int>  $services
+     */
+    public function prefer(
+        array $services = [],
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        bool $shopifyAuto = false,
+    ): static {
+        return $this->routing()->withAction(
+            PreferAction::KEY,
+            config: [
+                'shopify_auto' => $shopifyAuto,
+                'sold_through' => $shopifyAuto
+                    ? ShippingRuleSoldThrough::Shopify->value
+                    : ($soldThrough ?? ShippingRuleSoldThrough::Any)->value,
+            ],
+            services: $shopifyAuto ? [] : $services,
+        );
+    }
+
+    public function preferShopifyAuto(): static
+    {
+        return $this->prefer(shopifyAuto: true);
+    }
+
+    /**
+     * @param  list<CarrierService|int>  $services
+     */
+    public function require(
+        array $services = [],
+        ?ShippingRuleSoldThrough $soldThrough = null,
+        bool $shopifyAuto = false,
+    ): static {
+        return $this->routing()->withAction(
+            RequireAction::KEY,
+            config: [
+                'shopify_auto' => $shopifyAuto,
+                'sold_through' => $shopifyAuto
+                    ? ShippingRuleSoldThrough::Shopify->value
+                    : ($soldThrough ?? ShippingRuleSoldThrough::Any)->value,
+            ],
+            services: $shopifyAuto ? [] : $services,
+        );
+    }
+
+    public function requireShopifyAuto(): static
+    {
+        return $this->require(shopifyAuto: true);
+    }
+
+    /**
+     * @param  list<CarrierService|int>  $services
+     */
+    public function alsoRateShop(
+        array $services = [],
+        ?ShippingRuleSoldThrough $soldThrough = null,
+    ): static {
+        return $this->routing()->withAction(
+            AlsoRateShopAction::KEY,
+            config: [
+                'sold_through' => ($soldThrough ?? ShippingRuleSoldThrough::Any)->value,
+            ],
+            services: $services,
+        );
     }
 
     /**

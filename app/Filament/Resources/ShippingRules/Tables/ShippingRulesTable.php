@@ -11,21 +11,26 @@ use Filament\Actions\ViewAction;
 use Filament\Tables\Columns\Column;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Columns\ToggleColumn;
+use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Guardrails & Options rules list (Service Routing tab arrives in slice 02).
+ * Guardrails & Options and Service Routing rules list
+ * (shipping-rules-redesign PRD decision 2 & 4).
  *
- * Every matching Guardrail rule applies regardless of order, so there is no
- * drag-to-reorder here. Admin edit / Manager read-only policy checks stay
- * intact.
+ * Guardrails & Options apply cumulatively regardless of order (non-reorderable).
+ * On the Service Routing tab, Prefer and Require rules share one drag-to-reorder
+ * priority list, and Also rate-shop rules render cleanly separated below as a
+ * non-reorderable additive section.
  */
 class ShippingRulesTable
 {
     public const UNREADABLE_CONDITIONS = "Can't be checked — delete or rebuild";
 
     public const GUARDRAILS_TAB = 'guardrails';
+
+    public const ROUTING_TAB = 'routing';
 
     public static function configure(Table $table): Table
     {
@@ -39,7 +44,13 @@ class ShippingRulesTable
                     'actions.targetSpecialServices',
                 ])
                 ->scopes(['inListOrder']))
-            ->description('Every matching Guardrails & Options rule applies. Order does not matter.')
+            ->reorderable('priority', fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === self::ROUTING_TAB)
+            ->heading(fn (HasTable $livewire): ?string => ($livewire->activeTab ?? null) === self::ROUTING_TAB
+                ? 'Prefer & Require (priority order)'
+                : null)
+            ->description(fn (HasTable $livewire): string => ($livewire->activeTab ?? null) === self::ROUTING_TAB
+                ? 'Matching Prefer and Require rules run top to bottom in priority order. Drag to reorder.'
+                : 'Every matching Guardrails & Options rule applies. Order does not matter.')
             ->columns(self::columns(withEnabledToggle: true))
             ->recordActions([
                 ViewAction::make(),

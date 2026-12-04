@@ -22,9 +22,12 @@ use App\Models\User;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\Conditions\DestinationCondition;
 use Closure;
 use Database\Seeders\ClientSeeder;
@@ -84,6 +87,13 @@ class DemoProvision extends Command
     public const RULE_PRICE_LIMIT = 'Price limit';
 
     public const RULE_CLIENT_CARRIER_BLOCK = 'Never OnTrac';
+
+    /** The example Service Routing rules, found again by these names. */
+    public const RULE_REMOTE_US_PRIORITY = 'Alaska, Hawaii & Puerto Rico: USPS Priority';
+
+    public const RULE_HEAVY_REQUIRE_UPS = 'Heavy packages (10+ lbs): UPS Ground';
+
+    public const RULE_MEDIUM_ALSO_UPS = 'Midweight packages (5+ lbs): also rate-shop UPS Ground';
 
     /** The customer's username when no `--customer-email` is given. */
     public const CUSTOMER_USERNAME = 'customer';
@@ -406,9 +416,9 @@ class DemoProvision extends Command
     }
 
     /**
-     * Three guardrail example rules from the shipping-rules redesign PRD, made
-     * once each and found again by name so a second run leaves changes intact.
-     * (Service Routing examples arrive in slice 02.)
+     * Guardrail and Service Routing example rules from the shipping-rules
+     * redesign PRD, made once each and found again by name so a second run
+     * leaves changes intact.
      */
     private function provisionExampleRules(): void
     {
@@ -470,6 +480,103 @@ class DemoProvision extends Command
                     'sold_through' => ShippingRuleSoldThrough::Any->value,
                 ],
                 'carrier_ids' => [$onTrac->id],
+            ]]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_REMOTE_US_PRIORITY, function (ShippingRule $rule): ?string {
+            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
+            $priority = CarrierService::query()
+                ->where('service_code', 'PRIORITY_MAIL')
+                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::USPS))
+                ->first();
+
+            if (! $method || ! $priority) {
+                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail service';
+            }
+
+            $rule->fill([
+                'group' => ShippingRuleGroup::Routing,
+                'conditions' => ShippingRule::allOf([[
+                    'type' => 'destination',
+                    'data' => [
+                        'operator' => 'in',
+                        'preset' => DestinationCondition::PRESET_COUNTRIES,
+                        'countries' => ['US', 'PR'],
+                        'regions' => ['US-AK', 'US-HI'],
+                    ],
+                ]]),
+            ])->save();
+            $rule->syncShippingMethods([$method->id]);
+            $rule->replaceActions([[
+                'type' => PreferAction::KEY,
+                'config' => [
+                    'shopify_auto' => false,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carrier_service_ids' => [$priority->id],
+            ]]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_HEAVY_REQUIRE_UPS, function (ShippingRule $rule): ?string {
+            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
+            $upsGround = CarrierService::query()
+                ->where('service_code', '03')
+                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::UPS))
+                ->first();
+
+            if (! $method || ! $upsGround) {
+                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or UPS Ground service';
+            }
+
+            $rule->fill([
+                'group' => ShippingRuleGroup::Routing,
+                'conditions' => ShippingRule::allOf([[
+                    'type' => 'weight',
+                    'data' => ['operator' => '>=', 'value' => 10],
+                ]]),
+            ])->save();
+            $rule->syncShippingMethods([$method->id]);
+            $rule->replaceActions([[
+                'type' => RequireAction::KEY,
+                'config' => [
+                    'shopify_auto' => false,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carrier_service_ids' => [$upsGround->id],
+            ]]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_MEDIUM_ALSO_UPS, function (ShippingRule $rule): ?string {
+            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
+            $upsGround = CarrierService::query()
+                ->where('service_code', '03')
+                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::UPS))
+                ->first();
+
+            if (! $method || ! $upsGround) {
+                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or UPS Ground service';
+            }
+
+            $rule->fill([
+                'group' => ShippingRuleGroup::Routing,
+                'conditions' => ShippingRule::allOf([[
+                    'type' => 'weight',
+                    'data' => ['operator' => '>=', 'value' => 5],
+                ]]),
+            ])->save();
+            $rule->syncShippingMethods([$method->id]);
+            $rule->replaceActions([[
+                'type' => AlsoRateShopAction::KEY,
+                'config' => [
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carrier_service_ids' => [$upsGround->id],
             ]]);
 
             return null;

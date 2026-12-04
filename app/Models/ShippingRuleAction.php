@@ -193,6 +193,11 @@ class ShippingRuleAction extends Model
         return is_numeric($limit) && (float) $limit > 0 ? (float) $limit : null;
     }
 
+    public function isShopifyAuto(): bool
+    {
+        return $this->configValue('shopify_auto', false) === true;
+    }
+
     /**
      * Target IDs grouped by FK kind, for handler validation.
      *

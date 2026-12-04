@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
 use App\Enums\PostageSourceKind;
+use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
@@ -11,12 +12,14 @@ use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RoutingChoiceAction;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\HtmlString;
 
 /**
@@ -77,10 +80,25 @@ class ApplicableShippingRulesRelationManager extends RelationManager
 
     /**
      * Warn when a Price limit action stops automatic Shopify Shipping on a
-     * method where Shopify postage is possible.
+     * method where Shopify postage is possible, or when a Service Routing rule
+     * targets a source this method's postage-source rows do not allow.
      */
     private function warningFor(ShippingRule $rule): ?string
     {
+        if ($rule->group === ShippingRuleGroup::Routing) {
+            $action = $rule->actions->first();
+
+            if ($action instanceof ShippingRuleAction) {
+                return RoutingChoiceAction::sourceMismatchWarningForMethods(
+                    new Collection([$this->method()->loadMissing('postageSources')]),
+                    $action->isShopifyAuto(),
+                    $action->soldThrough()->value,
+                );
+            }
+
+            return null;
+        }
+
         if (! $this->allowsShopifyPostage()) {
             return null;
         }

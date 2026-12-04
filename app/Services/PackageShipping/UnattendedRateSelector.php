@@ -3,15 +3,20 @@
 namespace App\Services\PackageShipping;
 
 use App\DataTransferObjects\PackageShipping\PackageShippingResult;
+use App\DataTransferObjects\Shipping\AlsoRateShopRule;
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\DroppedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RoutingRule;
 use App\DataTransferObjects\Shipping\RuleExclusion;
 use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
 use App\DataTransferObjects\Shipping\UnreadableRule;
+use App\Enums\PreferFallback;
+use App\Enums\RuleTraceEffect;
 use App\Models\Package;
+use App\Models\ShippingMethod;
 use App\Services\AddressReferenceService;
 use App\Services\Customs\CustomsTermsResolver;
 use App\Services\InactiveCatalog;
@@ -73,7 +78,8 @@ class UnattendedRateSelector
         return $this->decide(
             $package,
             $plan,
-            quote: fn (): Collection => $this->shippingRateService->getShippingRates($package->id),
+            quote: fn (): Collection => $this->shippingRateService->getShippingRates($package->id, $plan),
+            blindOffers: fn (): Collection => $this->shippingRateService->blindPurchaseOffersFor($package, $plan),
         );
     }
 
@@ -94,6 +100,7 @@ class UnattendedRateSelector
             $package,
             $plan,
             quote: fn (): Collection => $quoted,
+            blindOffers: fn (): Collection => $this->shippingRateService->getBlindPurchaseOffers(),
             ratesInHand: true,
         ));
     }
@@ -144,9 +151,10 @@ class UnattendedRateSelector
 
     /**
      * @param  \Closure(): Collection<int, RateResponse>  $quote
+     * @param  \Closure(): Collection<int, BlindPurchaseOffer>  $blindOffers
      * @param  bool  $ratesInHand  Whether `$quote` costs nothing (Ship page already quoted)
      */
-    private function decide(Package $package, ShippingRulePlan $plan, \Closure $quote, bool $ratesInHand = false): UnattendedRateSelection
+    private function decide(Package $package, ShippingRulePlan $plan, \Closure $quote, \Closure $blindOffers, bool $ratesInHand = false): UnattendedRateSelection
     {
         $trace = $plan->trace;
 
@@ -239,43 +247,282 @@ class UnattendedRateSelector
         $deadline = $package->shipment->getDeliverByDate();
         $requirements = $this->offerRequirementsFor($package);
 
-        // Phase 2: Hard blocks (Everyone) first, then soft blocks (Automation
-        // only) and price limits.
-        $quoted = $quote();
-        $offered = $quoted
-            ->reject(fn (RateResponse $rate): bool => $plan->excludes($rate))
-            ->values();
-        $inactive = InactiveCatalog::among($offered);
-        $trace = $trace->countingOffers($plan, $quoted, $this->shippingRateService->getBlindPurchaseOffers(), $inactive);
-        [$withheldRates, $rates] = $offered->partition(fn (RateResponse $rate): bool => ! $inactive->includes($rate)
-            && $withheld($plan->withholdingRuleFor($rate)));
-        $withheldRates = $withheldRates->values();
-        $rates = $rates->values();
+        // Phase 2 runs lazily on first need (skipped when a top-priority blind
+        // routing rule settles an unattended decision before quoting carriers).
+        /** @var Collection<int, RateResponse>|null $quoted */
+        $quoted = null;
+        /** @var Collection<int, RateResponse>|null $withheldRates */
+        $withheldRates = null;
+        /** @var Collection<int, RateResponse>|null $rates */
+        $rates = null;
 
-        // Phase 3: Rate-shop surviving offers (Service Routing arrives in slice 02).
+        $ensureQuoted = function () use (&$quoted, &$withheldRates, &$rates, &$trace, $quote, $plan, $withheld): void {
+            if ($quoted !== null) {
+                return;
+            }
+
+            $quoted = $quote();
+            $offered = $quoted
+                ->reject(fn (RateResponse $rate): bool => $plan->excludes($rate))
+                ->values();
+            $inactive = InactiveCatalog::among($offered);
+            $trace = $trace->countingOffers($plan, $quoted, $this->shippingRateService->getBlindPurchaseOffers(), $inactive);
+            [$withheldRates, $rates] = $offered->partition(fn (RateResponse $rate): bool => ! $inactive->includes($rate)
+                && $withheld($plan->withholdingRuleFor($rate)));
+            $withheldRates = $withheldRates->values();
+            $rates = $rates->values();
+        };
+
+        /** @var Collection<int, BlindPurchaseOffer>|null $cachedBlindOffers */
+        $cachedBlindOffers = null;
+        $getBlindOffers = function () use (&$cachedBlindOffers, &$quoted, $blindOffers): Collection {
+            if ($quoted !== null) {
+                return $this->shippingRateService->getBlindPurchaseOffers();
+            }
+
+            return $cachedBlindOffers ??= $blindOffers();
+        };
+
+        $markOutrankedAfter = function (int $winningIndex) use ($plan, &$trace): void {
+            for ($j = $winningIndex + 1, $total = count($plan->routingRules); $j < $total; $j++) {
+                $trace = $trace->routing($plan->routingRules[$j]->ruleId, RuleTraceEffect::Outranked);
+            }
+        };
+
+        // Phase 3a: Walk matching Prefer / Require rules in priority order.
+        $routingCount = count($plan->routingRules);
+
+        foreach ($plan->routingRules as $index => $routing) {
+            $preferMissEffect = $index + 1 < $routingCount
+                ? RuleTraceEffect::Passed
+                : RuleTraceEffect::FellBack;
+
+            if ($routing->isBlindChoice()) {
+                $blindOutcome = $this->evaluateBlindRoutingRule(
+                    $package,
+                    $method,
+                    $plan,
+                    $routing,
+                    $getBlindOffers,
+                    $withholdsBlindOffer,
+                    $holdBlind,
+                );
+
+                if ($blindOutcome instanceof BlindPurchaseOffer) {
+                    $trace = $trace->routing($routing->ruleId, RuleTraceEffect::Preferred);
+                    $markOutrankedAfter($index);
+
+                    if ($ratesInHand) {
+                        $ensureQuoted();
+                    }
+
+                    return $finish(new UnattendedRateSelection(
+                        rate: null,
+                        notAllowed: collect(),
+                        shippingMethodName: $method->name,
+                        blindOffer: $blindOutcome,
+                        trace: $trace,
+                    ));
+                }
+
+                if ($routing->required) {
+                    $fallback = $blindOutcome instanceof PreferFallback ? $blindOutcome : PreferFallback::NotAllowed;
+                    $trace = $trace->routing($routing->ruleId, RuleTraceEffect::HeldForPerson, $fallback);
+                    $markOutrankedAfter($index);
+
+                    if ($ratesInHand) {
+                        $ensureQuoted();
+                    }
+
+                    return $finish(new UnattendedRateSelection(
+                        rate: null,
+                        notAllowed: collect(),
+                        shippingMethodName: $method->name,
+                        attendedAlternativeAvailable: true,
+                        requiredRuleName: $routing->ruleName,
+                        requiredRuleReason: $fallback->reason(),
+                        trace: $trace,
+                    ));
+                }
+
+                $trace = $blindOutcome instanceof PreferFallback
+                    ? $trace->routing($routing->ruleId, $preferMissEffect, $blindOutcome)
+                    : $trace->routing($routing->ruleId, $blindOutcome);
+
+                continue;
+            }
+
+            if (! $routing->allowsForMethod($method)) {
+                if ($routing->required) {
+                    if ($ratesInHand) {
+                        $ensureQuoted();
+                    }
+
+                    $fallback = PreferFallback::NotAllowed;
+                    $trace = $trace->routing($routing->ruleId, RuleTraceEffect::HeldForPerson, $fallback);
+                    $markOutrankedAfter($index);
+
+                    return $finish(new UnattendedRateSelection(
+                        rate: null,
+                        notAllowed: collect(),
+                        shippingMethodName: $method->name,
+                        attendedAlternativeAvailable: true,
+                        requiredRuleName: $routing->ruleName,
+                        requiredRuleReason: $fallback->reason(),
+                        trace: $trace,
+                    ));
+                }
+
+                $trace = $trace->routing($routing->ruleId, RuleTraceEffect::DoesNothingOnMethod);
+
+                continue;
+            }
+
+            $ensureQuoted();
+
+            $targets = $rates->filter(fn (RateResponse $rate): bool => $routing->matchesRate($rate))->values();
+            $preferred = $targets->isEmpty()
+                ? null
+                : $this->rateSelector->selectForAutomation(
+                    $targets,
+                    $deadline,
+                    $method,
+                    $requirements->requiringOnTime(),
+                    $sourceTermsDestination,
+                    extraAllowed: [$routing],
+                );
+
+            if ($preferred?->rate !== null) {
+                $trace = $trace->routing($routing->ruleId, RuleTraceEffect::Preferred);
+                $markOutrankedAfter($index);
+
+                return $finish($preferred);
+            }
+
+            $fallback = $this->quotedRoutingFallback($routing, $quoted, $targets, $preferred);
+
+            if ($routing->required) {
+                $trace = $trace->routing($routing->ruleId, RuleTraceEffect::HeldForPerson, $fallback);
+                $markOutrankedAfter($index);
+
+                return $finish(new UnattendedRateSelection(
+                    rate: null,
+                    notAllowed: collect(),
+                    shippingMethodName: $method->name,
+                    attendedAlternativeAvailable: true,
+                    requiredRuleName: $routing->ruleName,
+                    requiredRuleReason: $fallback->reason(),
+                    trace: $trace,
+                ));
+            }
+
+            $trace = $trace->routing($routing->ruleId, $preferMissEffect, $fallback);
+            $this->log('info', 'A Prefer routing rule had no qualifying on-time target for this package; continuing', [
+                'package_id' => $package->id,
+                'quoted_targets' => $targets->count(),
+                'fallback' => $fallback->value,
+                ...$routing->toLogContext(),
+            ]);
+        }
+
+        // Phase 3b: Every matching routing rule was Prefer and fell through (or
+        // none matched) -> rate-shop method defaults plus stacked Also rate-shop
+        // services under the method's on-time / late-rate and OTDR policies.
+        $ensureQuoted();
+
+        $method->loadMissing('postageSources');
+        $methodDefaultServiceIds = $method->carrierServices()
+            ->active()
+            ->withActiveCarrier()
+            ->pluck('carrier_services.id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+
+        /** @var list<AlsoRateShopRule> $activeAlsoRateShop */
+        $activeAlsoRateShop = [];
+
+        foreach ($plan->alsoRateShopRules as $alsoRule) {
+            if (! $alsoRule->allowsForMethod($method)) {
+                $trace = $trace->comparing($alsoRule->ruleId, RuleTraceEffect::DoesNothingOnMethod);
+            } else {
+                $activeAlsoRateShop[] = $alsoRule;
+            }
+        }
+
+        // Rates quoted solely for a fallen-through Prefer rule (not on the
+        // method's default list, not on an unlisted-services source row, and
+        // not in any Also rate-shop rule) stay out of fallback rate shopping
+        // without being misreported as "not allowed by shipping method".
+        $isPreferOnly = function (RateResponse $rate) use ($plan, $method, $methodDefaultServiceIds, $activeAlsoRateShop): bool {
+            if ($plan->routingRules === []) {
+                return false;
+            }
+
+            $row = $method->postageSourceFor($rate->sourceKind());
+
+            if ($row === null || $row->allowsUnlistedServices() || in_array($rate->carrierServiceId, $methodDefaultServiceIds, true)) {
+                return false;
+            }
+
+            foreach ($activeAlsoRateShop as $alsoRule) {
+                if ($alsoRule->matchesRate($rate)) {
+                    return false;
+                }
+            }
+
+            foreach ($plan->routingRules as $routing) {
+                if ($routing->matchesRate($rate)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        [$preferOnlyRates, $rateShoppingRates] = $rates->partition($isPreferOnly);
+        $rateShoppingRates = $rateShoppingRates->values();
+
         $selection = $this->rateSelector->selectForAutomation(
-            $rates,
+            $rateShoppingRates,
             $deadline,
             $method,
             $requirements,
             $sourceTermsDestination,
             $withheldRates,
+            extraAllowed: $activeAlsoRateShop,
         );
 
+        $boughtRate = $selection->rate;
+        $boughtIsExtra = $boughtRate?->carrierServiceId !== null
+            && ! in_array($boughtRate->carrierServiceId, $methodDefaultServiceIds, true);
+
+        foreach ($activeAlsoRateShop as $alsoRule) {
+            $competed = $rateShoppingRates->contains(fn (RateResponse $rate): bool => $alsoRule->matchesRate($rate));
+
+            if ($boughtRate !== null && $boughtIsExtra && $alsoRule->matchesRate($boughtRate)) {
+                $trace = $trace->comparing($alsoRule->ruleId, RuleTraceEffect::ComparedBought);
+            } elseif ($competed) {
+                $trace = $trace->comparing($alsoRule->ruleId, RuleTraceEffect::Compared);
+            }
+        }
+
         if ($selection->rate === null) {
+            $excludePreferOnlyBlind = fn (BlindPurchaseOffer $offer): bool => $plan->excludesBlindOffer($offer)
+                || ($offer->carrierServiceId !== null && ! in_array($offer->carrierServiceId, $methodDefaultServiceIds, true));
+
             $sole = $this->shippingRateService->soleBlindPurchaseOfferForAutomation(
                 $package->id,
-                $plan->excludesBlindOffer(...),
+                $excludePreferOnlyBlind,
             );
 
             if ($sole !== null && ! $withholdsBlindOffer($sole) && ! $holdBlind($sole)) {
-                return new UnattendedRateSelection(
+                return $finish(new UnattendedRateSelection(
                     rate: null,
                     notAllowed: $selection->notAllowed,
                     shippingMethodName: $selection->shippingMethodName,
                     blindOffer: $sole,
                     trace: $trace,
-                );
+                ));
             }
         }
 
@@ -284,6 +531,7 @@ class UnattendedRateSelector
             notAllowed: $selection->notAllowed,
             shippingMethodName: $selection->shippingMethodName,
             attendedAlternativeAvailable: $selection->attendedAlternativeAvailable
+                || $preferOnlyRates->isNotEmpty()
                 || $this->shippingRateService->getBlindPurchaseOffers($plan->excludesBlindOffer(...))->isNotEmpty(),
             late: $selection->late,
             unprotected: $selection->unprotected,
@@ -299,6 +547,73 @@ class UnattendedRateSelector
         return $selection->rate === null && $selection->blindOffer === null
             ? $selection->withholdingRules(array_values($withholdingRules), $blindOffersStoppedByPriceLimits)
             : $selection;
+    }
+
+    /**
+     * Evaluate a Prefer / Require rule targeting a Shopify blind purchase
+     * (either Shopify's automatic choice or one Shopify-mapped service).
+     *
+     * @param  \Closure(): Collection<int, BlindPurchaseOffer>  $getBlindOffers
+     * @param  \Closure(BlindPurchaseOffer): bool  $withholdsBlindOffer
+     * @param  \Closure(BlindPurchaseOffer): bool  $holdBlind
+     */
+    private function evaluateBlindRoutingRule(
+        Package $package,
+        ShippingMethod $method,
+        ShippingRulePlan $plan,
+        RoutingRule $routing,
+        \Closure $getBlindOffers,
+        \Closure $withholdsBlindOffer,
+        \Closure $holdBlind,
+    ): BlindPurchaseOffer|PreferFallback|RuleTraceEffect {
+        if (! $routing->allowsForMethod($method)) {
+            $this->log('debug', 'Skipped a routing rule naming a blind purchase the shipping method does not allow', [
+                'package_id' => $package->id,
+                'shipping_method_id' => $method->id,
+                ...$routing->toLogContext(),
+            ]);
+
+            return $routing->required ? PreferFallback::NotAllowed : RuleTraceEffect::DoesNothingOnMethod;
+        }
+
+        $offer = $getBlindOffers()->first(fn (BlindPurchaseOffer $candidate): bool => $routing->matchesBlindOffer($candidate));
+
+        if ($offer === null) {
+            return PreferFallback::NotOffered;
+        }
+
+        if ($plan->excludesBlindOffer($offer) || $withholdsBlindOffer($offer)) {
+            return PreferFallback::ExcludedByRules;
+        }
+
+        if ($holdBlind($offer)) {
+            return PreferFallback::HeldForDutiesTerms;
+        }
+
+        return $offer;
+    }
+
+    /**
+     * Why a quoted Prefer / Require rule had no qualifying on-time offer.
+     *
+     * @param  Collection<int, RateResponse>  $quoted  Every rate quoted, before hard blocks
+     * @param  Collection<int, RateResponse>  $targets  Its targets among surviving rates
+     */
+    private function quotedRoutingFallback(
+        RoutingRule $routing,
+        Collection $quoted,
+        Collection $targets,
+        ?UnattendedRateSelection $preferred,
+    ): PreferFallback {
+        return match (true) {
+            ! $quoted->contains(fn (RateResponse $rate): bool => $routing->matchesRate($rate)) => PreferFallback::NotOffered,
+            $targets->isEmpty() || $preferred === null => PreferFallback::ExcludedByRules,
+            $preferred->deadlineMissing || ($preferred->late?->isNotEmpty() ?? false) => PreferFallback::NoneOnTime,
+            $preferred->unprotected?->isNotEmpty() ?? false => PreferFallback::NoneProtected,
+            $preferred->notAllowedAnything() => PreferFallback::NotAllowed,
+            $preferred->heldForSourceTermsAnything() => PreferFallback::HeldForDutiesTerms,
+            default => PreferFallback::NotBuyable,
+        };
     }
 
     /**
@@ -362,7 +677,7 @@ class UnattendedRateSelector
     {
         $refusal = $this->refusalForSelection($package, $selection);
 
-        if (! $selection->withheldByRulesAnything() || $selection->hasUnreadableRules()) {
+        if (! $selection->withheldByRulesAnything() || $selection->hasUnreadableRules() || $selection->heldByRequiredRule()) {
             return $refusal;
         }
 
@@ -397,6 +712,20 @@ class UnattendedRateSelector
                 implode(' ', array_map(fn (UnreadableRule $rule): string => $rule->message(), $selection->unreadableRules))
                 .' Automation does not buy while it can\'t tell what the rule would do. '
                 .'Fix or disable the rule, or ship this package from the Ship page, where a person chooses the rate.',
+            );
+        }
+
+        if ($selection->heldByRequiredRule()) {
+            $this->log('info', 'Declined an automated purchase because a Require routing rule had no qualifying target', [
+                'package_id' => $package->id,
+                'rule' => $selection->requiredRuleName,
+                'reason' => $selection->requiredRuleReason,
+            ]);
+
+            return PackageShippingResult::attendedSelectionRequired(
+                'Held for a Person',
+                "Held for a person by rule “{$selection->requiredRuleName}”: {$selection->requiredRuleReason}. "
+                .'A person can still buy it from the Ship page.',
             );
         }
 

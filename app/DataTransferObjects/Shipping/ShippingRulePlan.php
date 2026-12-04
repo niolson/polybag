@@ -2,6 +2,7 @@
 
 namespace App\DataTransferObjects\Shipping;
 
+use App\Enums\PostageSourceKind;
 use App\Models\ShippingOffer;
 use App\Services\RuleEvaluator;
 
@@ -22,9 +23,9 @@ readonly class ShippingRulePlan
      * @param  list<RuleExclusion>  $automationBlocks  Block (Automation only) actions — skipped by automation, visible to packers
      * @param  list<RuleExclusion>  $priceLimits  Price limit actions — skipped by automation when over limit / unknown / blind
      * @param  list<UnreadableRule>  $unreadableRules  Rules whose conditions or actions cannot be checked
-     * @param  list<mixed>  $routingRules  Ordered Prefer / Require routing rules (populated in slice 02)
-     * @param  list<mixed>  $alsoRateShopRules  Additive Also rate-shop rules (populated in slice 02)
-     * @param  list<int>  $extraCarrierServiceIds  Union of active candidate services introduced by routing rules (populated in slice 02)
+     * @param  list<RoutingRule>  $routingRules  Ordered Prefer / Require routing rules (sorted by priority, then id)
+     * @param  list<AlsoRateShopRule>  $alsoRateShopRules  Additive Also rate-shop rules
+     * @param  list<int>  $extraCarrierServiceIds  Union of active candidate services introduced by matching Service Routing rules
      * @param  list<mixed>  $specialServices  Rule-added special services (populated in slice 03)
      * @param  RuleTrace  $trace  Initial trace of every rule in scope
      */
@@ -183,5 +184,27 @@ readonly class ShippingRulePlan
     public function excludesBlindOfferFromAutomation(BlindPurchaseOffer $offer): bool
     {
         return $this->excludesBlindOffer($offer) || $this->withholdingRuleForBlindOffer($offer) !== null;
+    }
+
+    /**
+     * Whether any matching Service Routing rule introduces `$carrierServiceId`
+     * for `$sourceKind`, so quoting only asks sources that a matching rule
+     * could actually use.
+     */
+    public function introducesServiceFor(PostageSourceKind $sourceKind, int $carrierServiceId): bool
+    {
+        foreach ($this->routingRules as $routing) {
+            if ($routing->introducesServiceFor($sourceKind, $carrierServiceId)) {
+                return true;
+            }
+        }
+
+        foreach ($this->alsoRateShopRules as $also) {
+            if ($also->introducesServiceFor($sourceKind, $carrierServiceId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

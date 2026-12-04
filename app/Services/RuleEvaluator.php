@@ -2,21 +2,27 @@
 
 namespace App\Services;
 
+use App\DataTransferObjects\Shipping\AlsoRateShopRule;
+use App\DataTransferObjects\Shipping\RoutingRule;
 use App\DataTransferObjects\Shipping\RuleContext;
 use App\DataTransferObjects\Shipping\RuleExclusion;
 use App\DataTransferObjects\Shipping\RuleTrace;
 use App\DataTransferObjects\Shipping\RuleTraceEntry;
 use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\DataTransferObjects\Shipping\UnreadableRule;
+use App\Enums\PostageSourceKind;
 use App\Enums\RuleConditionOutcome;
 use App\Enums\ShippingRuleBlockScope;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 
@@ -42,6 +48,7 @@ class RuleEvaluator
             ->active()
             ->forMethod($shipment->shipping_method_id)
             ->forClient($shipment->client_id)
+            ->withCount('shippingMethods')
             ->with([
                 'actions.targetServices',
                 'actions.targetCarriers',
@@ -53,6 +60,9 @@ class RuleEvaluator
         $hardBlocks = [];
         $automationBlocks = [];
         $priceLimits = [];
+        $routingRules = [];
+        $alsoRateShopRules = [];
+        $extraCarrierServiceIds = [];
         $unreadable = [];
         $trace = [];
         $context = null;
@@ -139,6 +149,9 @@ class RuleEvaluator
                     $hardBlocks,
                     $automationBlocks,
                     $priceLimits,
+                    $routingRules,
+                    $alsoRateShopRules,
+                    $extraCarrierServiceIds,
                 );
             }
         }
@@ -149,9 +162,9 @@ class RuleEvaluator
             automationBlocks: $automationBlocks,
             priceLimits: $priceLimits,
             unreadableRules: $unreadable,
-            routingRules: [],
-            alsoRateShopRules: [],
-            extraCarrierServiceIds: [],
+            routingRules: $routingRules,
+            alsoRateShopRules: $alsoRateShopRules,
+            extraCarrierServiceIds: array_values(array_unique($extraCarrierServiceIds)),
             specialServices: [],
             trace: new RuleTrace($trace),
         );
@@ -222,6 +235,23 @@ class RuleEvaluator
             }
         }
 
+        if ($rule->group->requiresShippingMethod() && (int) ($rule->shipping_methods_count ?? 0) === 0) {
+            $firstType = (string) $rule->actions->first()->type;
+            logger()->debug('A Service Routing rule has no shipping methods and cannot be checked', [
+                'shipping_rule_id' => $rule->id,
+                'action_type' => $firstType,
+                'shipment_id' => $shipment->id,
+            ]);
+
+            return new UnreadableRule(
+                ruleId: $rule->id,
+                ruleName: $rule->name,
+                conditionType: null,
+                actionType: $firstType,
+                unreadableAction: true,
+            );
+        }
+
         return null;
     }
 
@@ -230,6 +260,9 @@ class RuleEvaluator
      * @param  list<RuleExclusion>  $hardBlocks
      * @param  list<RuleExclusion>  $automationBlocks
      * @param  list<RuleExclusion>  $priceLimits
+     * @param  list<RoutingRule>  $routingRules
+     * @param  list<AlsoRateShopRule>  $alsoRateShopRules
+     * @param  list<int>  $extraCarrierServiceIds
      */
     private function collectAction(
         ShippingRule $rule,
@@ -238,6 +271,9 @@ class RuleEvaluator
         array &$hardBlocks,
         array &$automationBlocks,
         array &$priceLimits,
+        array &$routingRules,
+        array &$alsoRateShopRules,
+        array &$extraCarrierServiceIds,
     ): void {
         $targets = $action->targetIds();
 
@@ -271,6 +307,29 @@ class RuleEvaluator
                     carrierServiceIds: $targets['carrier_service_ids'],
                     carrierIds: $targets['carrier_ids'],
                 ),
+            PreferAction::KEY, RequireAction::KEY => (function () use ($rule, $action, $targets, &$routingRules, &$extraCarrierServiceIds): void {
+                $shopifyAuto = $action->isShopifyAuto();
+                $serviceIds = $shopifyAuto ? [] : $targets['carrier_service_ids'];
+                $routingRules[] = new RoutingRule(
+                    ruleId: $rule->id,
+                    ruleName: $rule->name,
+                    required: $action->type === RequireAction::KEY,
+                    kind: $shopifyAuto ? PostageSourceKind::Shopify : $action->soldThrough()->kind(),
+                    carrierServiceIds: $serviceIds,
+                    shopifyAuto: $shopifyAuto,
+                );
+                array_push($extraCarrierServiceIds, ...$serviceIds);
+            })(),
+            AlsoRateShopAction::KEY => (function () use ($rule, $action, $targets, &$alsoRateShopRules, &$extraCarrierServiceIds): void {
+                $serviceIds = $targets['carrier_service_ids'];
+                $alsoRateShopRules[] = new AlsoRateShopRule(
+                    ruleId: $rule->id,
+                    ruleName: $rule->name,
+                    kind: $action->soldThrough()->kind(),
+                    carrierServiceIds: $serviceIds,
+                );
+                array_push($extraCarrierServiceIds, ...$serviceIds);
+            })(),
             default => null,
         };
     }

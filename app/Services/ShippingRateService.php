@@ -20,6 +20,7 @@ use App\DataTransferObjects\Shipping\PackageData;
 use App\DataTransferObjects\Shipping\PreparedRateRequest;
 use App\DataTransferObjects\Shipping\RateRequest;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Enums\ServiceCapability;
@@ -232,7 +233,7 @@ class ShippingRateService
      *
      * @throws NoActiveCarrierServicesException
      */
-    public function getShippingRates(int $packageId): Collection
+    public function getShippingRates(int $packageId, ?ShippingRulePlan $plan = null): Collection
     {
         $this->configuredSources = [];
         $this->packagingIneligibleSourceKeys = [];
@@ -249,7 +250,7 @@ class ShippingRateService
         $destination = AddressData::fromShipment($package->shipment);
         $rateRequest = RateRequest::fromPackage($package, $destination);
         $this->customsTerms = $rateRequest->customsTerms;
-        $tasks = $this->buildRatingTasks($package, $rateRequest, $destination);
+        $tasks = $this->buildRatingTasks($package, $rateRequest, $destination, $plan);
 
         // One ship date per task, read once and used twice: the source is
         // quoted for it, and the offer's window ends with it. Reading it again
@@ -541,7 +542,7 @@ class ShippingRateService
      *
      * @throws NoActiveCarrierServicesException
      */
-    public function blindPurchaseOffersFor(Package $package): Collection
+    public function blindPurchaseOffersFor(Package $package, ?ShippingRulePlan $plan = null): Collection
     {
         $this->configuredSources = [];
         $this->packagingIneligibleSourceKeys = [];
@@ -551,7 +552,7 @@ class ShippingRateService
         $destination = AddressData::fromShipment($package->shipment);
         $rateRequest = RateRequest::fromPackage($package, $destination);
         $registry = app(CarrierRegistry::class);
-        $tasks = $this->buildRatingTasks($package, $rateRequest, $destination);
+        $tasks = $this->buildRatingTasks($package, $rateRequest, $destination, $plan);
         $shipDates = $this->shipDatesFor($tasks, $rateRequest->locationId);
 
         foreach ($tasks as $task) {
@@ -638,6 +639,7 @@ class ShippingRateService
         Package $package,
         RateRequest $rateRequest,
         AddressData $destination,
+        ?ShippingRulePlan $plan = null,
     ): array {
         $package->loadMissing('shipment.shippingMethod.postageSources');
         $shipment = $package->shipment;
@@ -660,7 +662,8 @@ class ShippingRateService
         $serviceNames = SpecialService::whereIn('code', [...$requiredCodes, ...$defaultCodes])
             ->pluck('name', 'code');
 
-        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination);
+        $defaultServiceIds = $this->methodDefaultServiceIds($shippingMethod);
+        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination, $plan, $defaultServiceIds);
 
         // A method may list nothing when Shopify may choose for itself, or
         // when it asks Amazon Buy Shipping, whose services are discovered
@@ -678,11 +681,11 @@ class ShippingRateService
             'carrier_services' => $methodServices->pluck('service_code', 'name')->toArray(),
         ]);
 
-        $sources = app(PostageSourceResolver::class)->resolve($package, $shippingMethod);
+        $sources = app(PostageSourceResolver::class)->resolve($package, $shippingMethod, $plan);
         $origin = $package->location ? AddressData::fromLocation($package->location) : null;
         $tasks = [];
 
-        foreach ($this->assignServices($sources, $shippingMethod, $methodServices) as $assignment) {
+        foreach ($this->assignServices($sources, $shippingMethod, $methodServices, $defaultServiceIds, $plan) as $assignment) {
             $task = $this->buildTask(
                 $assignment['candidate'],
                 $assignment['source'],
@@ -746,12 +749,29 @@ class ShippingRateService
      * destination ({@see getActiveCarrierServices()}).
      *
      * @param  Collection<int, CarrierService>  $methodServices
+     * @param  list<int>  $defaultServiceIds
      * @return array<int, ServiceAssignment>
      */
-    private function assignServices(PostageSourceResolution $sources, ShippingMethod $shippingMethod, Collection $methodServices): array
-    {
+    private function assignServices(
+        PostageSourceResolution $sources,
+        ShippingMethod $shippingMethod,
+        Collection $methodServices,
+        array $defaultServiceIds = [],
+        ?ShippingRulePlan $plan = null,
+    ): array {
         $registry = app(CarrierRegistry::class);
         $assignments = [];
+
+        $servicesForKind = function (PostageSourceKind $kind) use ($methodServices, $defaultServiceIds, $plan): Collection {
+            if ($plan === null || $plan->extraCarrierServiceIds === []) {
+                return $methodServices;
+            }
+
+            return $methodServices
+                ->filter(fn (CarrierService $service): bool => in_array($service->id, $defaultServiceIds, true)
+                    || $plan->introducesServiceFor($kind, $service->id))
+                ->values();
+        };
 
         foreach ($sources->candidates as $candidate) {
             $sourceName = $this->registryNameFor($candidate);
@@ -761,7 +781,7 @@ class ShippingRateService
             }
 
             if ($candidate->isChannel() && $candidate->dataSourceType === ShopifySource::class) {
-                $assignment = $this->assignShopify($candidate, $sourceName, $shippingMethod, $methodServices);
+                $assignment = $this->assignShopify($candidate, $sourceName, $shippingMethod, $servicesForKind(PostageSourceKind::Shopify));
 
                 if ($assignment !== null) {
                     $assignments[] = $assignment;
@@ -780,7 +800,8 @@ class ShippingRateService
                 continue;
             }
 
-            $services = $methodServices->filter(fn (CarrierService $service): bool => $service->carrier?->name === $sourceName);
+            $services = $servicesForKind(PostageSourceKind::Direct)
+                ->filter(fn (CarrierService $service): bool => $service->carrier?->name === $sourceName);
 
             $adapter = $candidate->isDirect() ? $registry->directAdapterFor($sourceName) : null;
 
@@ -1460,7 +1481,7 @@ class ShippingRateService
      *
      * @return Collection<int, PostageOfferSource>
      */
-    public function sellersForShipment(Shipment $shipment, ?int $locationId, AddressData $destination): Collection
+    public function sellersForShipment(Shipment $shipment, ?int $locationId, AddressData $destination, ?ShippingRulePlan $plan = null): Collection
     {
         $registry = app(CarrierRegistry::class);
         $shippingMethod = $shipment->shippingMethod;
@@ -1476,10 +1497,11 @@ class ShippingRateService
             return collect();
         }
 
-        $sources = app(PostageSourceResolver::class)->resolve($package, $shippingMethod);
-        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination);
+        $sources = app(PostageSourceResolver::class)->resolve($package, $shippingMethod, $plan);
+        $defaultServiceIds = $this->methodDefaultServiceIds($shippingMethod);
+        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination, $plan, $defaultServiceIds);
 
-        return collect($this->assignServices($sources, $shippingMethod, $methodServices))
+        return collect($this->assignServices($sources, $shippingMethod, $methodServices, $defaultServiceIds, $plan))
             ->pluck('source')
             ->unique()
             ->map(fn (string $name): PostageOfferSource => $registry->get($name))
@@ -1488,14 +1510,41 @@ class ShippingRateService
     }
 
     /**
-     * Get active carrier services for a shipping method.
-     * Filters to only include services where both the carrier and the service are active.
+     * @return list<int>
+     */
+    private function methodDefaultServiceIds(ShippingMethod $shippingMethod): array
+    {
+        return $shippingMethod->carrierServices()
+            ->pluck('carrier_services.id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Get active carrier services for a shipping method plus any services
+     * introduced by matching Service Routing rules in `$plan`.
+     * Filters to only include services where both the carrier and the service
+     * are active and eligible for the destination (PO Box / military).
      *
+     * @param  list<int>|null  $defaultServiceIds
      * @return Collection<int, CarrierService>
      */
-    private function getActiveCarrierServices(ShippingMethod $shippingMethod, AddressData $destination): Collection
-    {
-        $query = $shippingMethod->carrierServices()
+    private function getActiveCarrierServices(
+        ShippingMethod $shippingMethod,
+        AddressData $destination,
+        ?ShippingRulePlan $plan = null,
+        ?array $defaultServiceIds = null,
+    ): Collection {
+        $defaultIds = $defaultServiceIds ?? $this->methodDefaultServiceIds($shippingMethod);
+        $extraIds = $plan !== null ? $plan->extraCarrierServiceIds : [];
+        $serviceIds = array_values(array_unique([...$defaultIds, ...$extraIds]));
+
+        if ($serviceIds === []) {
+            return collect();
+        }
+
+        $query = CarrierService::query()
+            ->whereIn('id', $serviceIds)
             ->active()
             ->withActiveCarrier()
             ->with('carrier');

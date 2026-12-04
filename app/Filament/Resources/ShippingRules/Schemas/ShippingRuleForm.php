@@ -14,9 +14,12 @@ use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
 use App\Models\SpecialService;
 use App\Services\SettingsService;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Forms\Components\Builder;
@@ -30,6 +33,7 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
@@ -37,9 +41,11 @@ use Illuminate\Database\Eloquent\Collection;
 /**
  * IF → THEN shipping rule authoring form (shipping-rules-redesign PRD decision 4):
  *
- * 1. When (IF): scope (shipping methods, clients), Match all / any, condition blocks.
- * 2. Then (THEN): action repeater for Guardrails & Options (1+ actions).
- * 3. Summary & Name: live plain-English sentence, auto-suggested editable name, enabled toggle.
+ * 1. Rule group: Guardrails & Options (cumulative, multi-action, optional methods)
+ *    vs. Service Routing (single-action, ≥1 shipping method required).
+ * 2. When (IF): scope (shipping methods, clients), Match all / any, condition blocks.
+ * 3. Then (THEN): action repeater for Guardrails (1+ actions) or single action for Routing.
+ * 4. Summary & Name: live plain-English sentence, auto-suggested editable name, enabled toggle.
  */
 class ShippingRuleForm
 {
@@ -47,6 +53,37 @@ class ShippingRuleForm
     {
         return $schema
             ->components([
+                Section::make('Rule Type')
+                    ->schema([
+                        ToggleButtons::make('group')
+                            ->label('Rule group')
+                            ->options(collect(ShippingRuleGroup::cases())
+                                ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getLabel()])
+                                ->all())
+                            ->default(ShippingRuleGroup::Guardrail->value)
+                            ->inline()
+                            ->live()
+                            ->required()
+                            ->helperText(fn (Get $get): string => self::groupFrom($get('group'))->getDescription())
+                            ->afterStateUpdated(function (Set $set, Get $get, ?string $state): void {
+                                $targetGroup = self::groupFrom($state);
+                                $registry = app(ShippingRuleActions::class);
+                                $current = is_array($get('actions')) ? array_values($get('actions')) : [];
+
+                                $allValidForGroup = $current !== []
+                                    && ($targetGroup->allowsMultipleActions() || count($current) === 1)
+                                    && collect($current)->every(function (mixed $item) use ($registry, $targetGroup): bool {
+                                        $type = is_array($item) ? (string) ($item['type'] ?? '') : '';
+
+                                        return $type !== '' && $registry->find($type)?->group() === $targetGroup;
+                                    });
+
+                                if (! $allValidForGroup) {
+                                    $set('actions', [['type' => null]]);
+                                }
+                            }),
+                    ])
+                    ->columnSpanFull(),
                 Section::make('When (IF)')
                     ->description('Choose which shipments and packages this rule matches.')
                     ->schema([
@@ -56,8 +93,16 @@ class ShippingRuleForm
                             ->multiple()
                             ->preload()
                             ->live()
-                            ->placeholder('All methods')
-                            ->helperText('Optional for Guardrails & Options. Leave blank to apply to every shipping method, including ones added later.'),
+                            ->required(fn (Get $get): bool => self::groupFrom($get('group'))->requiresShippingMethod())
+                            ->validationMessages([
+                                'required' => 'Service Routing rules must apply to at least one shipping method.',
+                            ])
+                            ->placeholder(fn (Get $get): string => self::groupFrom($get('group'))->requiresShippingMethod()
+                                ? 'Select at least one shipping method'
+                                : 'All methods')
+                            ->helperText(fn (Get $get): string => self::groupFrom($get('group'))->requiresShippingMethod()
+                                ? 'Required for Service Routing. Choose at least one shipping method this rule applies to.'
+                                : 'Optional for Guardrails & Options. Leave blank to apply to every shipping method, including ones added later.'),
                         Select::make('clients')
                             ->relationship('clients', 'name', fn (EloquentBuilder $query) => $query->orderBy('name'))
                             ->multiple()
@@ -98,12 +143,17 @@ class ShippingRuleForm
                     ])
                     ->columnSpanFull(),
                 Section::make('Then (THEN)')
-                    ->description('Choose one or more Guardrails & Options actions to apply when a package matches.')
+                    ->description(fn (Get $get): string => self::groupFrom($get('group'))->allowsMultipleActions()
+                        ? 'Choose one or more Guardrails & Options actions to apply when a package matches.'
+                        : 'Choose one Service Routing action to apply when a package matches.')
                     ->schema([
                         Repeater::make('actions')
-                            ->label('Actions')
+                            ->label(fn (Get $get): string => self::groupFrom($get('group'))->allowsMultipleActions() ? 'Actions' : 'Action')
                             ->addActionLabel('Add action')
                             ->minItems(1)
+                            ->maxItems(fn (Get $get): ?int => self::groupFrom($get('group'))->allowsMultipleActions() ? null : 1)
+                            ->addable(fn (Get $get): bool => self::groupFrom($get('group'))->allowsMultipleActions())
+                            ->deletable(fn (Get $get): bool => self::groupFrom($get('group'))->allowsMultipleActions())
                             ->defaultItems(1)
                             ->reorderable(false)
                             ->live()
@@ -113,12 +163,13 @@ class ShippingRuleForm
                             ->schema([
                                 Select::make('type')
                                     ->label('Action')
-                                    ->options(fn (): array => app(ShippingRuleActions::class)->optionsForGroup(ShippingRuleGroup::Guardrail))
+                                    ->options(fn (Get $get): array => app(ShippingRuleActions::class)->optionsForGroup(self::groupFrom($get('../../group'))))
                                     ->required()
                                     ->live()
                                     ->helperText(fn (Get $get): ?string => app(ShippingRuleActions::class)->find((string) $get('type'))?->description())
                                     ->rule(fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
                                         $type = (string) $value;
+                                        $expectedGroup = self::groupFrom($get('../../group'));
                                         $handler = app(ShippingRuleActions::class)->find($type);
 
                                         if ($handler === null) {
@@ -127,8 +178,8 @@ class ShippingRuleForm
                                             return;
                                         }
 
-                                        if ($handler->group() !== ShippingRuleGroup::Guardrail) {
-                                            $fail("Action “{$handler->label()}” does not belong to Guardrails & Options.");
+                                        if ($handler->group() !== $expectedGroup) {
+                                            $fail("Action “{$handler->label()}” does not belong to {$expectedGroup->getLabel()}.");
 
                                             return;
                                         }
@@ -147,6 +198,7 @@ class ShippingRuleForm
                                             'price_limit' => $get('price_limit'),
                                             'applies_to' => $get('applies_to'),
                                             'sold_through' => $get('sold_through'),
+                                            'shopify_auto' => $get('shopify_auto'),
                                             'target_service_ids' => $get('target_service_ids'),
                                             'target_carrier_ids' => $get('target_carrier_ids'),
                                             'target_special_service_ids' => $get('target_special_service_ids'),
@@ -222,6 +274,17 @@ class ShippingRuleForm
                 $item['sold_through'] = $action->configValue('sold_through', ShippingRuleSoldThrough::Any->value);
                 $item['target_service_ids'] = $action->targetServices->pluck('id')->all();
                 $item['target_carrier_ids'] = $action->targetCarriers->pluck('id')->all();
+            } elseif (in_array($action->type, [PreferAction::KEY, RequireAction::KEY], true)) {
+                $shopifyAuto = $action->isShopifyAuto();
+                $item['shopify_auto'] = $shopifyAuto;
+                $item['sold_through'] = $action->configValue(
+                    'sold_through',
+                    $shopifyAuto ? ShippingRuleSoldThrough::Shopify->value : ShippingRuleSoldThrough::Any->value,
+                );
+                $item['target_service_ids'] = $action->targetServices->pluck('id')->all();
+            } elseif ($action->type === AlsoRateShopAction::KEY) {
+                $item['sold_through'] = $action->configValue('sold_through', ShippingRuleSoldThrough::Any->value);
+                $item['target_service_ids'] = $action->targetServices->pluck('id')->all();
             }
 
             $actions[] = $item;
@@ -229,6 +292,7 @@ class ShippingRuleForm
 
         return [
             ...$data,
+            'group' => $record->group->value,
             'condition_match' => $record->conditionMatch() ?? 'all',
             'conditions' => $record->conditionList() ?? [],
             'actions' => $actions,
@@ -331,6 +395,42 @@ class ShippingRuleForm
                 ],
                 'carrier_service_ids' => self::ids($item['target_service_ids'] ?? []),
                 'carrier_ids' => self::ids($item['target_carrier_ids'] ?? []),
+                'special_service_ids' => [],
+            ];
+        }
+
+        if (in_array($type, [PreferAction::KEY, RequireAction::KEY], true)) {
+            $shopifyAuto = (bool) ($item['shopify_auto'] ?? false);
+            $soldThrough = $shopifyAuto
+                ? ShippingRuleSoldThrough::Shopify->value
+                : (is_string($item['sold_through'] ?? null) && filled($item['sold_through'])
+                    ? $item['sold_through']
+                    : ShippingRuleSoldThrough::Any->value);
+
+            return [
+                'type' => $type,
+                'config' => [
+                    'shopify_auto' => $shopifyAuto,
+                    'sold_through' => $soldThrough,
+                ],
+                'carrier_service_ids' => $shopifyAuto ? [] : self::ids($item['target_service_ids'] ?? []),
+                'carrier_ids' => [],
+                'special_service_ids' => [],
+            ];
+        }
+
+        if ($type === AlsoRateShopAction::KEY) {
+            $soldThrough = is_string($item['sold_through'] ?? null) && filled($item['sold_through'])
+                ? $item['sold_through']
+                : ShippingRuleSoldThrough::Any->value;
+
+            return [
+                'type' => $type,
+                'config' => [
+                    'sold_through' => $soldThrough,
+                ],
+                'carrier_service_ids' => self::ids($item['target_service_ids'] ?? []),
+                'carrier_ids' => [],
                 'special_service_ids' => [],
             ];
         }
@@ -475,12 +575,24 @@ class ShippingRuleForm
     private static function stateFrom(Get $get): array
     {
         return [
+            'group' => $get('group'),
             'shippingMethods' => $get('shippingMethods'),
             'clients' => $get('clients'),
             'condition_match' => $get('condition_match'),
             'conditions' => $get('conditions'),
             'actions' => $get('actions'),
         ];
+    }
+
+    private static function groupFrom(mixed $value): ShippingRuleGroup
+    {
+        if ($value instanceof ShippingRuleGroup) {
+            return $value;
+        }
+
+        return is_string($value)
+            ? (ShippingRuleGroup::tryFrom($value) ?? ShippingRuleGroup::Guardrail)
+            : ShippingRuleGroup::Guardrail;
     }
 
     /**

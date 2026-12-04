@@ -2,9 +2,11 @@
 
 namespace App\Services;
 
+use App\DataTransferObjects\Shipping\AlsoRateShopRule;
 use App\DataTransferObjects\Shipping\ClassifiedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RoutingRule;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
 use App\Enums\DeliveryEstimate;
 use App\Models\Location;
@@ -120,6 +122,7 @@ class RateSelector
      * @param  ShippingMethod  $method  The shipment's shipping method, whose postage-source rows and listed services are the allowance. A shipment with none is never rated (`carrier-catalog-reset/16`)
      * @param  string|null  $sourceTermsDestination  The destination country when source-decided duties terms are held from automation there, else null
      * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Guardrail rule withheld from automation, never a deactivated one
+     * @param  list<RoutingRule|AlsoRateShopRule>  $extraAllowed  Matching Service Routing rules introducing extra services into this selection's allowance
      */
     public function selectForAutomation(
         Collection $rates,
@@ -128,6 +131,7 @@ class RateSelector
         ?OfferRequirements $requirements = null,
         ?string $sourceTermsDestination = null,
         ?Collection $withheldByRules = null,
+        array $extraAllowed = [],
     ): UnattendedRateSelection {
         $requirements ??= OfferRequirements::none();
         $withheldByRules = $withheldByRules?->values() ?? collect();
@@ -142,7 +146,7 @@ class RateSelector
         // inactive, not as held for the destination.
         [$heldForSourceTerms, $unrestricted] = $this->partitionBySourceTerms($unrestricted->values(), $sourceTermsDestination);
 
-        [$eligible, $notAllowed] = $this->partitionByAllowance($unrestricted->values(), $method);
+        [$eligible, $notAllowed] = $this->partitionByAllowance($unrestricted->values(), $method, $extraAllowed);
 
         $classified = $this->classify(
             $eligible->reject(fn (RateResponse $rate): bool => $rate->priceUnknown),
@@ -211,8 +215,9 @@ class RateSelector
      * and the ones it does not.
      *
      * One check for every source kind. A rate passes when the method has a
-     * postage-source row for its kind, and its service is one the method lists
-     * or that row allows unlisted services. A connection that does not sell
+     * postage-source row for its kind, and its service is one the method lists,
+     * one introduced by a matching Service Routing rule (`$extraAllowed`), or
+     * that row allows unlisted services. A connection that does not sell
      * postage was never asked, so none of its rates arrive here. A Shopify blind
      * purchase is not a rate and never arrives here: the explicit-choice rule
      * governs it (`carrier-catalog-reset/09`).
@@ -224,9 +229,10 @@ class RateSelector
      * on the batch-ship path for every package.
      *
      * @param  Collection<int, RateResponse>  $rates
+     * @param  list<RoutingRule|AlsoRateShopRule>  $extraAllowed
      * @return array{0: Collection<int, RateResponse>, 1: Collection<int, RateResponse>} allowed, then not
      */
-    private function partitionByAllowance(Collection $rates, ShippingMethod $method): array
+    private function partitionByAllowance(Collection $rates, ShippingMethod $method, array $extraAllowed = []): array
     {
         $method->loadMissing('postageSources');
         $listed = $method->carrierServices()
@@ -236,11 +242,24 @@ class RateSelector
             ->map(fn (mixed $id): int => (int) $id)
             ->all();
 
-        [$allowed, $notAllowed] = $rates->partition(function (RateResponse $rate) use ($method, $listed): bool {
+        [$allowed, $notAllowed] = $rates->partition(function (RateResponse $rate) use ($method, $listed, $extraAllowed): bool {
             $row = $method->postageSourceFor($rate->sourceKind());
 
-            return $row !== null
-                && ($row->allowsUnlistedServices() || in_array($rate->carrierServiceId, $listed, true));
+            if ($row === null) {
+                return false;
+            }
+
+            if ($row->allowsUnlistedServices() || in_array($rate->carrierServiceId, $listed, true)) {
+                return true;
+            }
+
+            foreach ($extraAllowed as $rule) {
+                if ($rule->matchesRate($rate)) {
+                    return true;
+                }
+            }
+
+            return false;
         });
 
         return [$allowed->values(), $notAllowed->values()];

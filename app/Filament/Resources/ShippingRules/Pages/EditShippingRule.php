@@ -2,9 +2,12 @@
 
 namespace App\Filament\Resources\ShippingRules\Pages;
 
+use App\Enums\ShippingRuleGroup;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Models\ShippingRule;
+use App\Services\ShippingRules\Actions\PreferAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\ViewAction;
 use Filament\Resources\Pages\EditRecord;
@@ -26,6 +29,7 @@ class EditShippingRule extends EditRecord
 
     protected function afterSave(): void
     {
+        $this->record->assertScopeIsValid();
         $this->record->replaceActions($this->pendingActions);
     }
 
@@ -52,8 +56,19 @@ class EditShippingRule extends EditRecord
      */
     protected function mutateFormDataBeforeSave(array $data): array
     {
+        $wasPrioritized = $this->record->isPrioritizedRouting();
         $this->pendingActions = ShippingRuleForm::extractActions($data);
 
-        return ShippingRuleForm::dehydrate($data, $this->data ?? [], $this->record);
+        $dehydrated = ShippingRuleForm::dehydrate($data, $this->data ?? [], $this->record);
+
+        $firstType = $this->pendingActions[0]['type'] ?? null;
+        $nowPrioritized = ($dehydrated['group'] ?? null) === ShippingRuleGroup::Routing->value
+            && in_array($firstType, [PreferAction::KEY, RequireAction::KEY], true);
+
+        if ($nowPrioritized && ! $wasPrioritized) {
+            $dehydrated['priority'] = ShippingRule::nextRoutingPriority();
+        }
+
+        return $dehydrated;
     }
 }
