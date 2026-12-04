@@ -74,6 +74,11 @@ seeds examples.
 > in its scope that don't list it, as *Only by rules*, in the same save. A service no
 > enabled rule buys any more gets a warning and a **Remove** action on the method's
 > Services tab.*
+>
+> *Revisited again in [`09`](issues/09-plain-action-names-and-also-compare.md) Part 2,
+> built 2026-12-04: an **Also compare** rule is a rule that buys too. It lets an *Only by
+> rules* service compete in rate shopping for the shipments it matches, so the save offer,
+> the Services tab's rules and its **Remove** count it as they count Try first.*
 
 Each service on a method gets an **Exclude from rate shopping** checkbox. Automation buys
 a flagged service only when a Prefer rule picks it; packers can still choose it. The flag
@@ -89,14 +94,20 @@ and if someone forgets the second, Priority wins rate shopping everywhere.
 
 This amends ADR-0006 decision 7.
 
-### 2. Three actions, applied in a fixed order
+### 2. Five actions, applied in a fixed order
 
-> *Revisited 2026-12-02 in [`09`](issues/09-plain-action-names-and-also-compare.md), whose
-> Part 1 was built 2026-12-03: the actions are named for their effect. Don't offer is Never
-> use, Prefer is Try first, and Don't auto-buy is Don't buy automatically (with an optional
-> price within its targets) or Hold for a person. The target kind is gone. Also compare
-> comes in Part 2.*
+> *Revisited 2026-12-02 in [`09`](issues/09-plain-action-names-and-also-compare.md), built
+> 2026-12-03 (Part 1) and 2026-12-04 (Part 2): the actions are named for their effect.
+> Don't offer is Never use, Prefer is Try first, and Don't auto-buy is Don't buy
+> automatically (with an optional price within its targets) or Hold for a person. The
+> target kind is gone. **Also compare** is new.*
 
+0. **Also compare** (every match applies): marks the services it names that the method
+   lists as *Only by rules* (decision 1) as compared, so rate shopping in step 5 considers
+   them for the shipments it matches, through the sources its *Sold through* allows (Any,
+   Direct or Amazon Buy Shipping, never Shopify). On a *Rate shopping* service, which
+   already competes, or an unlisted one, which is never quoted, it does nothing, and the
+   editor and method page say so.
 1. **Never use** (every match applies): removes offers from packers and automation, at
    display **and at purchase**.
 2. **Don't buy automatically** (every match applies): removes offers from automation only.
@@ -109,8 +120,12 @@ This amends ADR-0006 decision 7.
    it. When none of its targets is on time (or quoted at all, or allowed), it falls back to
    rate shopping, which applies the method's late-rate policy. A Try first rule never buys
    a late target over an on-time alternative.
-5. **Rate shopping**, skipping flagged services.
+5. **Rate shopping**, skipping flagged services except those a matching Also compare rule
+   marked as compared. A Try first rule that falls back rate-shops over that wider set.
 
+- An exclusion and a hold beat Also compare: what steps 1–3 remove never reaches rate
+  shopping. "For Hawaii, let Priority compete" is Priority listed as *Only by rules* plus
+  one Also compare rule, and Ground Advantage still wins when it is cheaper and on time.
 - Priority orders Try first rules only, and only they can be reordered. The other rules
   sort by action, then name. A rule that becomes Try first goes to the bottom of their
   order. A low-ranked exclusion still applies.
@@ -191,6 +206,9 @@ A percentage of order value is a later option.
   is listed. A carrier matches every offer it carries, including unmapped Amazon services.
 - **Try first:** **Services** only. Carriers would make "the cheapest UPS" a preference,
   which rate shopping within an exclusion already expresses.
+- **Also compare:** **Services** only, at least one, like Try first: a carrier target would
+  also pull in unmapped Amazon services. *Sold through* is Any, Direct or Amazon Buy
+  Shipping; never Shopify, because a blind purchase has no price to compare (`09`).
 - **Sold through:** Any (the default) / Direct / Shopify / Amazon Buy Shipping. Shown only
   when a rule's methods allow Shopify or Amazon postage. A Try first rule sold through Shopify
   or Amazon with **no services** means Shopify's own choice, or any Amazon offer.
@@ -200,6 +218,8 @@ A percentage of order value is a later option.
 - **A rule must name something:** at least one service or carrier, or a Sold through
   narrower than Any, or for Don't buy automatically a price. Hold for a person names
   nothing (`09`). This replaces `ShippingRule::assertCoherent()`.
+- An Also compare target **does nothing on a method** unless the method lists it as *Only
+  by rules* and its *Sold through* can sell it there (`09`).
 - A Try first target **does nothing on a method** when the method's allowance doesn't permit
   it. That is decided by `MethodSourceAllowance` (listed services, plus source rows that
   allow unlisted services), not by the services list alone.
