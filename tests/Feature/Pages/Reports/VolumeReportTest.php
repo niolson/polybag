@@ -240,9 +240,9 @@ it('links a row to the Packages list showing exactly the packages it counts', fu
     expect($url)->toStartWith(PackageResource::getUrl('index'))
         ->and($query['filters']['channel']['value'])->toBe((string) $channel->id)
         ->and($query['filters']['ship_date']['ship_date_from'])->toBe(LocalDateRange::now()->subDays(30)->format('Y-m-d'))
-        ->and($query['filters']['status']['value'])->toBe('shipped');
+        ->and($query['status_tab'])->toBe('shipped');
 
-    Livewire::withQueryParams(['filters' => $query['filters']])
+    Livewire::withQueryParams(['status_tab' => $query['status_tab'], 'filters' => $query['filters']])
         ->test(ListPackages::class)
         ->assertCanSeeTableRecords([$counted])
         ->assertCanNotSeeTableRecords([$outOfRange, $otherChannel]);

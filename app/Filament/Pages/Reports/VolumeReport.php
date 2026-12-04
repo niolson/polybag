@@ -512,7 +512,6 @@ class VolumeReport extends Page implements HasTable
         }
 
         $filters = [
-            'status' => ['value' => PackageStatus::Shipped->value],
             'ship_date' => array_filter([
                 'ship_date_from' => $range['from'],
                 'ship_date_until' => $range['until'],
@@ -536,7 +535,7 @@ class VolumeReport extends Page implements HasTable
             default => null,
         };
 
-        return PackageResource::getUrl('index', ['filters' => $filters]);
+        return PackageResource::getUrl('index', ['status_tab' => PackageStatus::Shipped->value, 'filters' => $filters]);
     }
 
     /**
