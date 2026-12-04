@@ -116,6 +116,8 @@ class AuditLogResource extends Resource
                         ->toArray()
                     ),
                 Tables\Filters\Filter::make('created_at')
+                    ->columnSpan(2)
+                    ->columns(2)
                     ->form([
                         Forms\Components\DatePicker::make('from')
                             ->label('From'),
@@ -138,7 +140,9 @@ class AuditLogResource extends Resource
 
                         return $indicators;
                     }),
-            ], layout: FiltersLayout::AboveContentCollapsible)
+            ], layout: FiltersLayout::Dropdown)
+            ->deferFilters(false)
+            ->filtersFormColumns(4)
             ->defaultSort('created_at', 'desc')
             ->recordActions([
                 Actions\ViewAction::make(),

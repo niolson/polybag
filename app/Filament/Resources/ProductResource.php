@@ -5,6 +5,7 @@ namespace App\Filament\Resources;
 use App\Enums\HazmatClass;
 use App\Filament\Concerns\InteractsWithScoutSearch;
 use App\Filament\Resources\ProductResource\Pages;
+use App\Filament\Support\FilterSection;
 use App\Models\Client;
 use App\Models\Location;
 use App\Models\Product;
@@ -22,6 +23,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Tables;
+use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -277,26 +279,40 @@ class ProductResource extends Resource
                     ->label('Active')
                     ->trueLabel('Active')
                     ->falseLabel('Inactive'),
-                Tables\Filters\Filter::make('has_weight')
-                    ->label('Has Weight')
-                    ->query(fn ($query) => $query->whereNotNull('weight')->where('weight', '>', 0)),
-                Tables\Filters\Filter::make('missing_weight')
-                    ->label('Missing Weight')
-                    ->query(fn ($query) => $query->whereNull('weight')->orWhere('weight', '<=', 0)),
-                Tables\Filters\Filter::make('missing_customs_data')
-                    ->label('Missing Customs Data')
-                    ->query(fn (Builder $query) => $query->scopes('missingCustomsData')),
-                Tables\Filters\Filter::make('incomplete_customs_data')
-                    ->label('Incomplete Customs Data')
-                    ->query(fn (Builder $query) => $query->scopes('incompleteCustomsData')),
+                Tables\Filters\SelectFilter::make('hazmat_class')
+                    ->label('Hazmat Class')
+                    ->options(HazmatClass::class),
                 Tables\Filters\TernaryFilter::make('contains_alcohol')
                     ->label('Contains Alcohol'),
                 Tables\Filters\TernaryFilter::make('is_media')
                     ->label('Media'),
-                Tables\Filters\SelectFilter::make('hazmat_class')
-                    ->label('Hazmat Class')
-                    ->options(HazmatClass::class),
-            ])
+                Tables\Filters\Filter::make('has_weight')
+                    ->label('Has Weight')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->whereNotNull('weight')->where('weight', '>', 0)),
+                // Grouped: Filament puts every filter in one shared where group,
+                // so a bare orWhere would escape the other filters.
+                Tables\Filters\Filter::make('missing_weight')
+                    ->label('Missing Weight')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->where(
+                        fn (Builder $query): Builder => $query->whereNull('weight')->orWhere('weight', '<=', 0),
+                    )),
+                Tables\Filters\Filter::make('missing_customs_data')
+                    ->label('Missing Customs Data')
+                    ->toggle()
+                    ->query(fn (Builder $query) => $query->scopes('missingCustomsData')),
+                Tables\Filters\Filter::make('incomplete_customs_data')
+                    ->label('Incomplete Customs Data')
+                    ->toggle()
+                    ->query(fn (Builder $query) => $query->scopes('incompleteCustomsData')),
+            ], layout: FiltersLayout::Dropdown)
+            ->deferFilters(false)
+            ->filtersFormColumns(4)
+            ->filtersFormSchema(fn (array $filters): array => array_values(array_filter([
+                FilterSection::make('Product', $filters, ['client', 'active', 'hazmat_class', 'contains_alcohol', 'is_media']),
+                FilterSection::make('Weight and customs', $filters, ['has_weight', 'missing_weight', 'missing_customs_data', 'incomplete_customs_data']),
+            ])))
             ->recordActions([
                 Actions\EditAction::make(),
             ])

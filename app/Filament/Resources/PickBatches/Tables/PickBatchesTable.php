@@ -43,6 +43,8 @@ class PickBatchesTable
                     ->relationship('user', 'name')
                     ->preload(),
                 Tables\Filters\Filter::make('created_at')
+                    ->columnSpan(2)
+                    ->columns(2)
                     ->form([
                         Forms\Components\DatePicker::make('created_from')->label('Created From'),
                         Forms\Components\DatePicker::make('created_until')->label('Created Until'),
@@ -51,7 +53,9 @@ class PickBatchesTable
                         ->when($data['created_from'], fn ($q, $d) => $q->whereDate('created_at', '>=', $d))
                         ->when($data['created_until'], fn ($q, $d) => $q->whereDate('created_at', '<=', $d))
                     ),
-            ], layout: FiltersLayout::AboveContentCollapsible)
+            ], layout: FiltersLayout::Dropdown)
+            ->deferFilters(false)
+            ->filtersFormColumns(4)
             ->defaultSort('created_at', 'desc')
             ->recordActions([
                 ViewAction::make(),
