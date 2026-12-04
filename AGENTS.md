@@ -112,14 +112,23 @@ Server-operations tooling for our own hosted deployment lives in a separate priv
   operator-owned relabel, else `name`); use the `Carrier::USPS`/`UPS`/`FEDEX` constants
 - **ObservedService** — Amazon-reported service identity; a `SourceServiceMapping` names the
   `CarrierService` it is
-- **ShippingRule** — Condition-matched automation policy, scoped to methods and clients.
-  Five actions, applied in order: Also compare (lets an *Only by rules* service compete in
-  rate shopping), Never use, Don't buy automatically, Hold for a person, Try first. An
-  exclusion beats Also compare; priority orders Try first rules only. Rules never add a
-  service to a method (ADR-0006 decision 7)
+- **ShippingRule** — Condition-matched policy evaluated once per Package into an immutable
+  `ShippingRulePlan`, in two groups:
+  - **Guardrails & Options** (cumulative, order-independent, optional methods, multi-action):
+    **Hold for a person**, **Price limit**, **Block** (*Automation only* or *Everyone*), and
+    **Add special service**.
+  - **Service Routing** (single-action, ≥1 shipping method required, services only — never
+    carriers): **Prefer** and **Require** (shared priority list; *Prefer* falls through to the
+    next matching routing rule when no on-time target qualifies, *Require* stops and holds for
+    a person), and **Also rate-shop** (additive, priced sources only, widening the
+    rate-shopping and fallback pool).
+  Guardrails always win over Service Routing. Matching Service Routing rules may introduce
+  active catalog services not on the method's default list, quoted for that matching package
+  only through the method's allowed postage sources (ADR-0006 decision 7)
 - **ShippingMethodPostageSource** — One postage-source kind a `ShippingMethod` allows (direct,
-  Shopify, Amazon Buy Shipping), and whether it may sell unlisted services. With the method's
-  services, it is the **allowance**: what automation may buy
+  Shopify, Amazon Buy Shipping), and whether it may sell unlisted services. Together with the
+  method's default services and active services introduced by matching Service Routing rules,
+  it defines the Package's **allowance**: what automation may buy
 - **CarrierAccount** — Per-carrier API credentials; supports multiple accounts per carrier with OAuth
 - **CarrierAccountScope** — Routes a `CarrierAccount`, or an Amazon Shipping connection
   account, to a `Location` and/or `Client` combination with priority-based resolution

@@ -143,7 +143,8 @@ class BatchLabelService
             return false;
         }
 
-        $sellers = app(ShippingRateService::class)->sellersForShipment($shipment, $origin->id, $to);
+        $plan = app(RuleEvaluator::class)->planFor($shipment);
+        $sellers = app(ShippingRateService::class)->sellersForShipment($shipment, $origin->id, $to, $plan);
 
         return $sellers->isNotEmpty()
             && $sellers->every(fn (PostageOfferSource $seller): bool => $seller->customsDocumentDelivery($from, $to)->needsReportPrinter());

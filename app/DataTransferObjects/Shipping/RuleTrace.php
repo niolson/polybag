@@ -2,6 +2,7 @@
 
 namespace App\DataTransferObjects\Shipping;
 
+use App\Enums\PreferFallback;
 use App\Enums\RuleConditionOutcome;
 use App\Enums\RuleTraceEffect;
 use App\Services\InactiveCatalog;
@@ -104,6 +105,26 @@ readonly class RuleTrace
                 priceLimit: $priceLimitAmount,
             );
         });
+    }
+
+    /**
+     * Record the effect of one Prefer or Require Service Routing rule.
+     */
+    public function routing(int $ruleId, RuleTraceEffect $effect, ?PreferFallback $fallback = null): self
+    {
+        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => $entry->ruleId === $ruleId && $entry->outcome === RuleConditionOutcome::Matched
+            ? $entry->withEffect($effect, fallback: $fallback)
+            : $entry);
+    }
+
+    /**
+     * Record the effect of one Also rate-shop Service Routing rule.
+     */
+    public function comparing(int $ruleId, RuleTraceEffect $effect): self
+    {
+        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => $entry->ruleId === $ruleId && $entry->outcome === RuleConditionOutcome::Matched
+            ? $entry->withEffect($effect)
+            : $entry);
     }
 
     /**

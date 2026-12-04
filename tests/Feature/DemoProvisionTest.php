@@ -12,6 +12,7 @@ use App\Models\Channel;
 use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Location;
+use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodAlias;
@@ -22,9 +23,12 @@ use App\Services\RuleEvaluator;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use Database\Seeders\StoreChannelSeeder;
 use Illuminate\Support\Facades\DB;
 
@@ -423,7 +427,7 @@ function demoRuleSnapshot(): array
         ->all();
 }
 
-it('seeds the three guardrail example rules, with synthetic values', function (): void {
+it('seeds the guardrail and service routing example rules, with synthetic values', function (): void {
     $this->artisan('demo:provision')->assertSuccessful();
 
     expect(demoRuleSnapshot())->toBe([
@@ -469,10 +473,68 @@ it('seeds the three guardrail example rules, with synthetic values', function ()
                 'services' => [],
             ]],
         ],
+        DemoProvision::RULE_REMOTE_US_PRIORITY => [
+            'group' => ShippingRuleGroup::Routing,
+            'conditions' => [[
+                'type' => 'destination',
+                'data' => [
+                    'operator' => 'in',
+                    'preset' => 'countries',
+                    'countries' => ['US', 'PR'],
+                    'regions' => ['US-AK', 'US-HI'],
+                ],
+            ]],
+            'methods' => [DemoProvision::AMAZON_SHIPPING_METHOD],
+            'clients' => [],
+            'actions' => [[
+                'type' => PreferAction::KEY,
+                'config' => [
+                    'shopify_auto' => false,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carriers' => [],
+                'services' => ['PRIORITY_MAIL'],
+            ]],
+        ],
+        DemoProvision::RULE_HEAVY_REQUIRE_UPS => [
+            'group' => ShippingRuleGroup::Routing,
+            'conditions' => [[
+                'type' => 'weight',
+                'data' => ['operator' => '>=', 'value' => 10],
+            ]],
+            'methods' => [DemoProvision::AMAZON_SHIPPING_METHOD],
+            'clients' => [],
+            'actions' => [[
+                'type' => RequireAction::KEY,
+                'config' => [
+                    'shopify_auto' => false,
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carriers' => [],
+                'services' => ['03'],
+            ]],
+        ],
+        DemoProvision::RULE_MEDIUM_ALSO_UPS => [
+            'group' => ShippingRuleGroup::Routing,
+            'conditions' => [[
+                'type' => 'weight',
+                'data' => ['operator' => '>=', 'value' => 5],
+            ]],
+            'methods' => [DemoProvision::AMAZON_SHIPPING_METHOD],
+            'clients' => [],
+            'actions' => [[
+                'type' => AlsoRateShopAction::KEY,
+                'config' => [
+                    'sold_through' => ShippingRuleSoldThrough::Any->value,
+                ],
+                'carriers' => [],
+                'services' => ['03'],
+            ]],
+        ],
     ]);
 });
 
-it('applies the example guardrail rules to the shipments they describe', function (): void {
+it('applies the example guardrail and routing rules to the shipments they describe', function (): void {
     $this->artisan('demo:provision')->assertSuccessful();
 
     $ground = ShippingMethod::where('name', 'Standard Ground')->sole();
@@ -487,15 +549,27 @@ it('applies the example guardrail rules to the shipments they describe', functio
     ]);
 
     $toronto = app(RuleEvaluator::class)->planFor($shipment($international, ['country' => 'CA', 'state_or_province' => 'ON', 'postal_code' => 'M5H 2N2']));
-    $ohio = app(RuleEvaluator::class)->planFor($shipment($ground, ['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004']));
+    $ohioShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004']);
+    $ohioLight = Package::factory()->for($ohioShipment)->create(['weight' => 2.0]);
+    $ohioPlan = app(RuleEvaluator::class)->planFor($ohioShipment, $ohioLight);
+
+    $hawaiiShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'HI', 'postal_code' => '96813']);
+    $hawaiiHeavy = Package::factory()->for($hawaiiShipment)->create(['weight' => 12.0]);
+    $hawaiiPlan = app(RuleEvaluator::class)->planFor($hawaiiShipment, $hawaiiHeavy);
 
     expect($toronto->holdingRuleNames())->toBe([DemoProvision::RULE_INTERNATIONAL_REVIEW])
         ->and(array_map(fn ($e): string => $e->ruleName, $toronto->priceLimits))->toBe([DemoProvision::RULE_PRICE_LIMIT])
         ->and(array_map(fn ($e): string => $e->ruleName, $toronto->hardBlocks))->toBe([DemoProvision::RULE_CLIENT_CARRIER_BLOCK])
-        ->and($ohio->isHeld())->toBeFalse()
-        ->and(array_map(fn ($e): string => $e->ruleName, $ohio->priceLimits))->toBe([DemoProvision::RULE_PRICE_LIMIT])
-        ->and(array_map(fn ($e): string => $e->ruleName, $ohio->hardBlocks))->toBe([DemoProvision::RULE_CLIENT_CARRIER_BLOCK])
-        ->and([$toronto, $ohio])->each(fn ($plan) => $plan->hasUnreadableRules()->toBeFalse());
+        ->and($ohioPlan->isHeld())->toBeFalse()
+        ->and($ohioPlan->routingRules)->toBeEmpty()
+        ->and($ohioPlan->alsoRateShopRules)->toBeEmpty()
+        ->and(array_map(fn ($e): string => $e->ruleName, $ohioPlan->priceLimits))->toBe([DemoProvision::RULE_PRICE_LIMIT])
+        ->and(array_map(fn ($e): string => $e->ruleName, $ohioPlan->hardBlocks))->toBe([DemoProvision::RULE_CLIENT_CARRIER_BLOCK])
+        ->and(array_map(fn ($r): string => $r->ruleName, $hawaiiPlan->routingRules))
+        ->toBe([DemoProvision::RULE_REMOTE_US_PRIORITY, DemoProvision::RULE_HEAVY_REQUIRE_UPS])
+        ->and(array_map(fn ($r): string => $r->ruleName, $hawaiiPlan->alsoRateShopRules))
+        ->toBe([DemoProvision::RULE_MEDIUM_ALSO_UPS])
+        ->and([$toronto, $ohioPlan, $hawaiiPlan])->each(fn ($plan) => $plan->hasUnreadableRules()->toBeFalse());
 });
 
 it('leaves each example rule once, unchanged, when run again', function (): void {
@@ -506,9 +580,9 @@ it('leaves each example rule once, unchanged, when run again', function (): void
         ->expectsOutputToContain('exists, unchanged')
         ->assertSuccessful();
 
-    expect(ShippingRule::count())->toBe(3)
+    expect(ShippingRule::count())->toBe(6)
         ->and(demoRuleSnapshot())->toBe($first)
-        ->and(DB::table('shipping_method_shipping_rule')->count())->toBe(1)
+        ->and(DB::table('shipping_method_shipping_rule')->count())->toBe(4)
         ->and(DB::table('client_shipping_rule')->count())->toBe(1);
 });
 

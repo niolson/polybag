@@ -1,6 +1,6 @@
 # Service Routing (Prefer, Require, Also rate-shop) and new allowance
 
-Status: ready-for-agent
+Status: done
 
 > *Implements [PRD](../PRD.md) decisions 1 (routing & allowance half), 2 (Group B), and 3
 > (Phase 1 extra services & Phase 3 routing selection). Depends on
@@ -99,3 +99,21 @@ documentation.
   - interaction coverage: `excludes_late_rates` both ways, Amazon OTDR protection,
     source-terms holds, Batch Ship (`GenerateLabelJob`), and Manual Ship auto-ship.
 - `ADR-0006`, `CONTEXT.md`, and `AGENTS.md` reflect the new allowance and rule model.
+
+## Comments
+
+### 2026-12-04 — Implemented
+
+- Added the three Service Routing action handlers (`PreferAction`, `RequireAction` via shared `RoutingChoiceAction`, and `AlsoRateShopAction`), registered them in `ShippingRuleActions`, and added model scope guards (`ShippingRule::syncShippingMethods()`, `assertScopeIsValid()`, `scopePrioritizedRouting()`, `scopeAlsoRateShop()`, `nextRoutingPriority()`) and `ShippingRuleFactory` helpers.
+- Added `RoutingRule` and `AlsoRateShopRule` DTOs and updated `RuleEvaluator::planFor()` to populate `routingRules` (priority-ordered), `alsoRateShopRules`, and `extraCarrierServiceIds` while failing safe as unreadable if a Routing rule has zero shipping methods.
+- Wired Phase 1 `ShippingRulePlan` into `PostageSourceResolver::resolve()`, `ShippingRateService` (`getShippingRates()`, `blindPurchaseOffersFor()`, `getActiveCarrierServices()`, `assignServices()`, `sellersForShipment()`), `EloquentPackageShippingWorkflow`, `BatchLabelService`, and `RateSelector::selectForAutomation()` allowance checks so rule-introduced active services are quoted and allowed only for matching packages while enforcing active, PO Box/military, address-length, and postage-source consent gates.
+- Implemented Phase 3 routing selection in `UnattendedRateSelector` (`Prefer` priority fall-through to the next matching routing rule, `Require` stop-and-decline `Held for a Person` naming the rule and reason, explicit Shopify automatic choice and Shopify single-service blind routing, `Also rate-shop` fallback expansion, OTDR protection via `PreferFallback::NoneProtected`, and `RuleTrace` recording).
+- Updated `ShippingRuleForm` with rule-group switching, dynamic method requirement, single-action Routing UI, explicit *Shopify's automatic choice* toggle, and inline source-mismatch warnings; added the **Service Routing** tab on `ListShippingRules` / `ShippingRulesTable` with drag-to-reorder `Prefer`/`Require` and the non-reorderable `AlsoRateShopRulesTable` widget separated below; surfaced routing source-mismatch warnings in `ApplicableShippingRulesRelationManager`; and added Service Routing examples to `demo:provision`.
+- Rewrote ADR-0006 decision 7, `CONTEXT.md`, and `AGENTS.md` for the new package-level allowance and two-group rule model.
+- Verified with PHPStan (0 errors), Pint, and Pest across new `ServiceRoutingTest`, `ShippingRuleResourceTest`, `ShippingRuleTest`, `DemoProvisionTest`, and the full test suite.
+
+### 2026-12-04 — Review follow-ups
+
+- Added `RuleTraceEffect::Passed` (`"passed to the next routing rule: <reason>"`) so a `Prefer` rule falling through to another matching `Prefer`/`Require` rule no longer reports `"fell back to rate shopping"`; `RuleTraceEffect::FellBack` is recorded only on the final matching `Prefer` before rate shopping.
+- Extended `RoutingChoiceAction::sourceMismatchWarningForMethods()` to warn when `Sold through: Any` targets a method allowing neither Direct nor Amazon Buy Shipping (e.g., Shopify-only), and reused it with the already-loaded `ShippingMethod` in `ApplicableShippingRulesRelationManager` to avoid an extra query per row.
+- Updated stale doc comments on `RuleTraceEffect` and `OfferRequirements::requiringOnTime()`.

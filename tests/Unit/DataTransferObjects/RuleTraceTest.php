@@ -67,3 +67,13 @@ it('has no short form when no rule applied', function (): void {
     expect((new RuleTrace)->shortForm())->toBeNull()
         ->and((new RuleTrace([traceEntry('Heavy', ShippingRuleGroup::Guardrail, RuleConditionOutcome::NotMatched)]))->shortForm())->toBeNull();
 });
+
+it('distinguishes passing to the next routing rule from falling back to rate shopping', function (): void {
+    $passed = traceEntry('Hawaii Priority', ShippingRuleGroup::Routing)
+        ->withEffect(RuleTraceEffect::Passed, fallback: PreferFallback::NoneOnTime);
+    $fellBack = traceEntry('Fallback Prefer', ShippingRuleGroup::Routing)
+        ->withEffect(RuleTraceEffect::FellBack, fallback: PreferFallback::NotOffered);
+
+    expect($passed->summary())->toBe("passed to the next routing rule: none of its targets meets the method's on-time requirement")
+        ->and($fellBack->summary())->toBe('fell back to rate shopping: none of its targets was offered');
+});

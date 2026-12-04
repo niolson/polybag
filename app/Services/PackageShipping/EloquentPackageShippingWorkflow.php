@@ -103,7 +103,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
         $plan = $this->ruleEvaluator->planFor($package->shipment, $package);
 
-        $rates = $this->shippingRateService->getShippingRates($package->id);
+        $rates = $this->shippingRateService->getShippingRates($package->id, $plan);
 
         $exclusions = $this->shippingRateService->getExclusions();
 
@@ -985,9 +985,8 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
 
         try {
-            $advertised = $this->shippingRateService->blindPurchaseOffersFor($package);
-
             $effectivePlan = $plan ?? $this->ruleEvaluator->planFor($package->shipment, $package);
+            $advertised = $this->shippingRateService->blindPurchaseOffersFor($package, $effectivePlan);
             $advertised = $advertised->reject($effectivePlan->excludesBlindOffer(...));
         } catch (\Exception $e) {
             logger()->error('Could not re-derive blind purchase offers before buying', [

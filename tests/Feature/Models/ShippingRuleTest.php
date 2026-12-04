@@ -11,9 +11,12 @@ use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
 use App\Models\ShippingRuleActionTarget;
 use App\Models\SpecialService;
+use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
+use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\PriceLimitAction;
+use App\Services\ShippingRules\Actions\RequireAction;
 use App\Services\ShippingRules\ShippingRuleActions;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -260,4 +263,52 @@ it('reads each guardrail action and match mode as one plain-English sentence', f
         ->toBe('On Ground, for Acme: when the order value is at least $500 or the destination is not domestic, hold for a person.')
         ->and($anyRule->sentence(withScope: false))
         ->toBe('When the order value is at least $500 or the destination is not domestic, hold for a person.');
+});
+
+it('validates Service Routing action handlers and enforces single-action and method-scope model guards', function (): void {
+    $registry = app(ShippingRuleActions::class);
+    $prefer = $registry->find(PreferAction::KEY);
+    $require = $registry->find(RequireAction::KEY);
+    $also = $registry->find(AlsoRateShopAction::KEY);
+
+    expect($prefer)->not->toBeNull()
+        ->and($require)->not->toBeNull()
+        ->and($also)->not->toBeNull()
+        ->and($prefer->validate(['shopify_auto' => false, 'sold_through' => 'any'], ['carrier_service_ids' => [1]]))->toBeNull()
+        ->and($prefer->validate(['shopify_auto' => true, 'sold_through' => 'shopify'], []))->toBeNull()
+        ->and($prefer->validate(['shopify_auto' => true, 'sold_through' => 'shopify'], ['carrier_service_ids' => [1]]))->toContain('cannot be combined')
+        ->and($prefer->validate(['shopify_auto' => true, 'sold_through' => 'direct'], []))->toContain('Shopify Shipping')
+        ->and($prefer->validate(['shopify_auto' => false, 'sold_through' => 'shopify'], ['carrier_service_ids' => [1, 2]]))->toContain('at most one service')
+        ->and($prefer->validate(['shopify_auto' => false, 'sold_through' => 'any'], ['carrier_ids' => [1]]))->toContain('services only')
+        ->and($require->validate(['shopify_auto' => false, 'sold_through' => 'any'], []))->toContain('at least one service')
+        ->and($also->validate(['sold_through' => 'shopify'], ['carrier_service_ids' => [1]]))->toContain('priced sources only')
+        ->and($also->validate(['sold_through' => 'amazon'], ['carrier_service_ids' => [1]]))->toBeNull()
+        ->and($also->validate(['sold_through' => 'any'], ['carrier_ids' => [1]]))->toContain('services only');
+
+    $method = ShippingMethod::factory()->create(['name' => 'Ground']);
+    $usps = Carrier::factory()->create(['name' => Carrier::USPS]);
+    $ups = Carrier::factory()->create(['name' => Carrier::UPS]);
+    $serviceA = CarrierService::factory()->for($usps)->create(['name' => 'Priority Mail', 'service_code' => 'PRIORITY_MAIL']);
+    $serviceB = CarrierService::factory()->for($ups)->create(['name' => 'Ground', 'service_code' => '03']);
+
+    $routing = ShippingRule::factory()->prefer([$serviceA])->forMethods($method)->create();
+
+    expect(fn () => $routing->syncShippingMethods([]))
+        ->toThrow(DomainException::class, 'at least one shipping method')
+        ->and(fn () => $routing->replaceActions([
+            ['type' => PreferAction::KEY, 'config' => ['shopify_auto' => false, 'sold_through' => 'any'], 'carrier_service_ids' => [$serviceA->id]],
+            ['type' => AlsoRateShopAction::KEY, 'config' => ['sold_through' => 'any'], 'carrier_service_ids' => [$serviceB->id]],
+        ]))->toThrow(DomainException::class, 'allow exactly one action')
+        ->and(fn () => ShippingRuleAction::create([
+            'shipping_rule_id' => $routing->id,
+            'type' => RequireAction::KEY,
+            'config' => ['shopify_auto' => true, 'sold_through' => 'shopify'],
+        ]))->toThrow(DomainException::class, 'allow exactly one action');
+
+    expect($routing->fresh()->sentence())
+        ->toBe('On Ground: for every shipment, prefer USPS Priority Mail.')
+        ->and(ShippingRule::factory()->requireShopifyAuto()->forMethods($method)->create()->sentence())
+        ->toBe("On Ground: for every shipment, require Shopify's automatic choice.")
+        ->and(ShippingRule::factory()->alsoRateShop([$serviceB], ShippingRuleSoldThrough::Amazon)->forMethods($method)->create()->sentence())
+        ->toBe('On Ground: for every shipment, also rate-shop UPS Ground sold through Amazon Buy Shipping.');
 });

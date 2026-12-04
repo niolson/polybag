@@ -60,6 +60,13 @@ within a price rule's targets whatever they name, unless its Sold through rules 
 Shopify (decisions 7 and 8). *Also compare* is stored but not
 yet offered or applied (Part 2).
 
+Amended 2026-12-04 (`shipping-rules-redesign/01`, `/02`): drops *Only by rules*
+(`excluded_from_rate_shopping`) and rewrites decision 7 into the two-group shipping-rule
+model (**Guardrails & Options** and **Service Routing**) and the updated package-level
+allowance definition (*method default services + active services introduced by matching
+Service Routing rules, through the method's allowed postage sources*). See
+[the shipping rules redesign PRD](../issues/shipping-rules-redesign/PRD.md).
+
 Supersedes in part:
 
 - **ADR-0002.** The 2026-09-22 amendment's choice of the `Amazon` postage-source row as the
@@ -294,53 +301,56 @@ Per-client default-deny holds without a permission table. Channel postage bought
 client's own account goes through that client's connection. A client's own Amazon
 Shipping account can only be scoped to that client (ADR-0002).
 
-**7. Shipping rules pick within the allowance and never add to it.** *Amended
-2026-12-01 (`shipping-rules/04`), 2026-12-03 (`shipping-rules/08`) and 2026-12-04
-(`shipping-rules/09`); the rules themselves are in
-[the shipping rules PRD](../issues/archive/shipping-rules/PRD.md), decisions 1, 2 and 7.*
+**7. Shipping rules use two groups and Service Routing rules may introduce active services
+within the method's allowed postage sources.** *Rewritten 2026-12-04
+(`shipping-rules-redesign/01`, `/02`); see
+[the shipping rules redesign PRD](../issues/shipping-rules-redesign/PRD.md), decisions 1–3.*
 
-- A rule's targets are services or carriers, and its *Sold through* is a source kind
-  (*direct*, *Shopify*, *Amazon Buy Shipping*) or *Any*. *Any* covers priced offers only:
-  a blind purchase is reached only by naming Shopify.
-- **Rules never add a service.** The method's services and postage-source rows still
-  answer "what does this method buy?". A listed service can instead be **reserved for
-  rules**: the method's service row says it is **Bought by** *Only by rules* rather than
-  *Rate shopping* (stored as `excluded_from_rate_shopping`), so rate shopping skips it
-  while a Try first rule can still buy it, an Also compare rule can let it compete, and
-  a packer can still choose it. The flag belongs to the catalog service, whichever source sells it: a direct rate,
-  a mapped Amazon offer, a Shopify sole-choice blind purchase requesting it. An unmapped
-  Amazon service and Shopify's own choice name no catalog service, so no flag reaches
-  them. "Ship Hawaii by USPS Priority" is Priority listed as *Only by rules*, plus one Try
-  first rule.
-- **The listing is set up from the rule, not by it.** Saving a rule that buys a service
-  offers to list it as *Only by rules* on the active methods in its scope that don't list
-  it and could then sell it, in the same save; the admin can untick any. Nothing records
-  which rule listed a service: the method page reads the rules when it renders, warns on
-  an *Only by rules* service no enabled rule buys, and offers to remove it.
-- **Two exclusion strengths.** *Never use* removes an offer from packers and automation
-  alike. *Don't buy automatically* removes it from automation only, optionally only above
-  a price, and a decline it causes names the rule and says a packer can still buy. *Hold
-  for a person* stops automation for the shipments it matches, and its decline says "held
-  for a person by" the rule. Every matching one applies, in that order. A carrier target matches every offer the
-  carrier carries, mapped or not, so excluding OnTrac excludes every OnTrac service
-  Amazon offers, including ones first offered later.
-- **Never use applies at purchase as well as display.** A packer's purchase of an offer
-  a Never use rule removes is refused, so a stale or forged selection can't buy it.
-- **Try first buys only an on-time target.** The highest-priority matching Try first rule buys
-  the cheapest of its targets that survived the exclusions and is on time, judged as rate
-  shopping judges it. With none on time, quoted or allowed, rate shopping decides under
-  the method's own late-rate policy. Try first rules never merge, and an exclusion beats
-  one. Priority orders only Try first rules.
-- **Also compare widens rate shopping, not the allowance.** Every matching Also compare
-  rule lets the *Only by rules* services it names compete in rate shopping for the
-  shipments it matches, sold through Any, Direct or Amazon Buy Shipping (never Shopify: a
-  blind purchase has no price to compare). On a *Rate shopping* or unlisted service it
-  does nothing, and says so.
-- **Five actions, in a fixed order.** Also compare marks its services as compared; Never
-  use and Don't buy automatically remove what they match, so an exclusion beats Also
-  compare; Hold for a person stops automation; the highest-priority Try first rule picks;
-  rate shopping compares what is left, compared services included. A Try first rule that
-  falls back rate-shops over that wider set.
+- **Updated package-level allowance:** For a given Package, a shipping method's unattended
+  allowance is:
+  1. the method's **default listed services** (`shipping_method.carrierServices`), **plus**
+  2. any active catalog services **introduced by matching Service Routing rules** for that
+     Package (matching each rule's `sold_through`),
+  sold through the method's allowed **Postage Sources** (and connections that sell postage),
+  plus any service on an Amazon Buy Shipping row configured for *any service*, and Shopify's
+  own choice when the Shopify row allows it.
+- **No *Only by rules* split:** `excluded_from_rate_shopping` is removed. The method's
+  Services list is a flat default rate-shopping list. When a matching Service Routing rule
+  names an active service not on the method's default list, `ShippingRateService` quotes it
+  for that matching package only, enforcing active-service, active-carrier, PO Box/military,
+  address-length, and postage-source consent gates. A rule never enables a postage source the
+  method does not allow, nor a connection that does not sell postage.
+- **Two rule groups:**
+  - **Guardrails & Options** (cumulative; order does not matter; optional shipping method
+    scope; one or more actions per rule):
+    - **Hold for a person** — automation buys nothing for matching packages, naming the rule.
+    - **Price limit** — automation skips rates whose quoted total exceeds the USD cap (and
+      unknown-price rates or blind purchases in scope; Shopify's own choice is always matched
+      unless *Sold through* excludes Shopify). Packers can still buy them.
+    - **Block** — excludes matching services, carriers, and/or *Sold through* source for
+      **Automation only** (default — packers can still buy) or **Everyone** (hidden on the
+      Ship page and refused at purchase). A carrier target matches every offer that carrier
+      carries, mapped or not.
+    - **Add special service** *(slice `03`)* — adds a delivery special service to rate and
+      label requests.
+  - **Service Routing** (exactly one action per rule; **at least one shipping method
+    required**; targets are **services only**, never whole carriers, so unmapped Amazon
+    services remain unroutable and compete only under *any service*):
+    - **Prefer** *(priority-ordered with Require)* — buys the cheapest **on-time** surviving
+      offer among its target services (or explicit *Shopify's automatic choice*, which is
+      undated and bought regardless of due-by, subject to duties-terms hold and price
+      limits). When none qualifies, records the fallback reason and **continues to the next
+      matching Prefer/Require rule in priority order**.
+    - **Require** *(priority-ordered with Prefer)* — buys the cheapest **on-time** surviving
+      offer among its targets (or explicit *Shopify's automatic choice*). When none qualifies,
+      **stops and holds for a person** naming the rule and why — never falls through to
+      lower-priority routing rules or rate shopping; packers can still buy on Ship.
+    - **Also rate-shop** *(additive; no priority order)* — quotes and includes its services
+      in the method's rate-shopping pool (and in the fallback pool if every matching *Prefer*
+      falls through), from priced sources only (never Shopify).
+- **Guardrails always win over Service Routing:** Holds, Blocks, and Price limits apply
+  before routing selection. Rules are evaluated once per Package per operation into an
+  immutable `ShippingRulePlan`.
 - A shipment with no method allows nothing, so no rule picks for it (decision 12).
 
 **8. Automation approval is removed.** *Amended 2026-12-01 (`shipping-rules/05`).* The
@@ -356,9 +366,10 @@ Shipping account can only be scoped to that client (ADR-0002).
   from other channels buy Amazon Shipping directly. A rule's channel condition can narrow
   either.
 - Blind purchase keeps ADR-0003's explicit-choice rule, generalized: automation buys one
-  only when a rule names it, or when Shopify is the method's only eligible source for the
-  package and yields exactly one offer, **and no Don't buy automatically price rule matches
-  it**. A price compares a quoted total, and a blind purchase has none, so a matching
+  only when a Service Routing rule names it (explicit *Shopify's automatic choice* or one
+  Shopify-mapped service), or when Shopify is the method's only eligible source for the
+  package and yields exactly one offer, **and no Price limit rule matches
+  it**. A price limit compares a quoted total, and a blind purchase has none, so a matching
   price rule blocks one within its targets either way, and Shopify's own choice, which
   names no service until bought, unless the rule's Sold through rules out Shopify. A packer can still buy it.
 
@@ -439,7 +450,7 @@ alias.
 
 | Term | Means |
 |---|---|
-| **Allowance** | What a shipping method lets automation buy: its services, the sources that may sell them, Shopify `auto`, and Amazon Buy Shipping *any service*. With no method, nothing (decision 12) |
+| **Allowance** | What a shipping method lets automation buy for a Package: its default listed services plus active services introduced by matching Service Routing rules, sold through the method's allowed postage sources (and connections that sell postage), Shopify `auto`, and Amazon Buy Shipping *any service*. With no method, nothing (decisions 7 and 12) |
 | **Direct sale** | Postage bought from the carrier's own integration: a carrier account for USPS, UPS and FedEx, a scoped Amazon connection for Amazon Shipping |
 | **Postage setting** | A connection's consent to sell channel postage, *sells postage* on or off. Covers Shopify and Amazon Buy Shipping, not Amazon Shipping |
 | **Source mapping** | One row naming a `CarrierService` for a source's own code. Inward for Amazon Buy Shipping, outward for Shopify |
