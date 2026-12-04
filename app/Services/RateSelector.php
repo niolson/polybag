@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DataTransferObjects\Shipping\ClassifiedRate;
 use App\DataTransferObjects\Shipping\OfferRequirements;
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\RuleComparison;
 use App\DataTransferObjects\Shipping\UnattendedRateSelection;
 use App\Enums\AutomationSelectionMode;
 use App\Enums\DeliveryEstimate;
@@ -126,7 +127,11 @@ class RateSelector
      * A skipped service is still a packer's to buy, so it is kept and named
      * in the result. It is checked after the allowance: a Try first rule could
      * not buy a service the allowance refuses either, so that is the honest
-     * reason for one.
+     * reason for one. A matching Also compare rule lets a skipped service
+     * back into the comparison, for a rate sold through a source its Sold
+     * through allows (`shipping-rules/09` decision 6). What a Never use or
+     * Don't buy automatically rule removed never arrives here, so an
+     * exclusion still beats it.
      *
      * @param  Collection<int, RateResponse>  $rates
      * @param  ShippingMethod  $method  The shipment's shipping method, whose postage-source rows are the allowance. A shipment with none is never rated (`carrier-catalog-reset/16`)
@@ -137,6 +142,7 @@ class RateSelector
      * @param  string|null  $sourceTermsDestination  The destination country when source-decided duties terms are held from automation there, else null
      * @param  Collection<int, RateResponse>|null  $withheldByRules  Rates a Don't buy automatically rule withheld from automation, never a deactivated one
      * @param  AutomationSelectionMode  $mode  Rate shopping, or a Try first rule choosing among its targets
+     * @param  list<RuleComparison>  $comparisons  The matching Also compare rules, which only rate shopping reads
      */
     public function selectForAutomation(
         Collection $rates,
@@ -146,6 +152,7 @@ class RateSelector
         ?string $sourceTermsDestination = null,
         ?Collection $withheldByRules = null,
         AutomationSelectionMode $mode = AutomationSelectionMode::RateShopping,
+        array $comparisons = [],
     ): UnattendedRateSelection {
         $requirements ??= OfferRequirements::none();
         $withheldByRules = $withheldByRules?->values() ?? collect();
@@ -162,7 +169,7 @@ class RateSelector
 
         [$eligible, $notAllowed, $excludedFromRateShopping] = $this->partitionByAllowance($unrestricted->values(), $method);
 
-        [$reservedForRules, $eligible] = $this->partitionByRateShoppingExclusion($eligible, $excludedFromRateShopping, $mode);
+        [$reservedForRules, $eligible] = $this->partitionByRateShoppingExclusion($eligible, $excludedFromRateShopping, $mode, $comparisons);
 
         $classified = $this->classify(
             $eligible->reject(fn (RateResponse $rate): bool => $rate->priceUnknown),
@@ -211,21 +218,24 @@ class RateSelector
 
     /**
      * Split off the allowed rates for a service this method excludes from
-     * rate shopping, when rate shopping is choosing. A Try first rule's choice
-     * splits off nothing.
+     * rate shopping, when rate shopping is choosing, unless a matching Also
+     * compare rule lets the rate compete. A Try first rule's choice splits
+     * off nothing.
      *
      * @param  Collection<int, RateResponse>  $rates
      * @param  list<int>  $excluded  The listed services the method excludes from rate shopping
+     * @param  list<RuleComparison>  $comparisons
      * @return array{0: Collection<int, RateResponse>, 1: Collection<int, RateResponse>} reserved for rules, then the rest
      */
-    private function partitionByRateShoppingExclusion(Collection $rates, array $excluded, AutomationSelectionMode $mode): array
+    private function partitionByRateShoppingExclusion(Collection $rates, array $excluded, AutomationSelectionMode $mode, array $comparisons): array
     {
         if (! $mode->skipsServicesExcludedFromRateShopping() || $excluded === []) {
             return [collect(), $rates];
         }
 
         [$reserved, $rest] = $rates->partition(fn (RateResponse $rate): bool => $rate->carrierServiceId !== null
-            && in_array($rate->carrierServiceId, $excluded, true));
+            && in_array($rate->carrierServiceId, $excluded, true)
+            && ! collect($comparisons)->contains(fn (RuleComparison $comparison): bool => $comparison->matchesRate($rate)));
 
         return [$reserved->values(), $rest->values()];
     }

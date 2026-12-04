@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\DataTransferObjects\Shipping\RuleComparison;
 use App\DataTransferObjects\Shipping\RuleContext;
 use App\DataTransferObjects\Shipping\RuleEvaluationResult;
 use App\DataTransferObjects\Shipping\RuleExclusion;
@@ -29,8 +30,10 @@ use App\Services\ShippingRules\ShippingRuleConditions;
  * Try first rules, only the highest-priority one counts: they never merge.
  * Whether the method's allowance permits what a Try first rule names is
  * decided where it is bought, not here, so a rule that permits nothing falls
- * back to rate shopping rather than to the next Try first rule. Also compare
- * does nothing yet (`shipping-rules/09` Part 2).
+ * back to rate shopping rather than to the next Try first rule. Every
+ * matching Also compare rule applies too, whatever its priority: its
+ * services, by Sold through, compete in rate shopping where the method lists
+ * them as *Only by rules* (`shipping-rules/09` decisions 6 and 7).
  *
  * It also records the trace (PRD decision 10): each rule in scope, whether it
  * matched, the condition that decided it, and whatever effect is known before
@@ -56,6 +59,7 @@ class RuleEvaluator
         $automationExclusions = [];
         $unreadable = [];
         $preference = null;
+        $comparisons = [];
         $trace = [];
         $context = null;
         $contextFor = function () use (&$context, $shipment, $package): RuleContext {
@@ -98,7 +102,7 @@ class RuleEvaluator
                 ShippingRuleAction::DontBuyAutomatically,
                 ShippingRuleAction::HoldForPerson => $automationExclusions[] = $this->exclusionFor($rule),
                 ShippingRuleAction::TryFirst => $preference ??= $this->preferenceFor($rule),
-                ShippingRuleAction::AlsoCompare => null,
+                ShippingRuleAction::AlsoCompare => $comparisons[] = $this->comparisonFor($rule),
             };
         }
 
@@ -122,6 +126,7 @@ class RuleEvaluator
             exclusions: $exclusions,
             automationExclusions: $automationExclusions,
             unreadableRules: $unreadable,
+            comparisons: $comparisons,
             trace: $trace,
         );
     }
@@ -142,6 +147,16 @@ class RuleEvaluator
     private function preferenceFor(ShippingRule $rule): RulePreference
     {
         return new RulePreference(
+            ruleId: $rule->id,
+            ruleName: $rule->name,
+            kind: $rule->sold_through->kind(),
+            carrierServiceIds: $rule->targetServices->map(fn (CarrierService $service): int => $service->id)->values()->all(),
+        );
+    }
+
+    private function comparisonFor(ShippingRule $rule): RuleComparison
+    {
+        return new RuleComparison(
             ruleId: $rule->id,
             ruleName: $rule->name,
             kind: $rule->sold_through->kind(),

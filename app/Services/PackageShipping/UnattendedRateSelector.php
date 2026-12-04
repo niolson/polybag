@@ -209,6 +209,21 @@ class UnattendedRateSelector
 
         $method = $package->shipment->shippingMethod
             ?? throw new \LogicException('autoShip() refuses a shipment with no shipping method before selecting a rate.');
+
+        // An Also compare rule acts only on services the method lists as
+        // *Only by rules*, so one naming none of them does nothing here
+        // (`shipping-rules/09` decision 6). Read once, and only when one
+        // matched.
+        $onlyByRules = $ruleResult->comparisons === [] ? [] : $method->serviceIdsExcludedFromRateShopping();
+        $comparing = [];
+
+        foreach ($ruleResult->comparisons as $comparison) {
+            if (array_intersect($comparison->carrierServiceIds, $onlyByRules) === []) {
+                $trace = $trace->comparing($comparison->ruleId, RuleTraceEffect::DoesNothingOnMethod);
+            } else {
+                $comparing[] = $comparison;
+            }
+        }
         $sourceTermsDestination = $this->customsTerms->unverifiedSourceTermsDestination($package);
 
         /** @var Collection<int, BlindPurchaseOffer> $heldForSourceTerms */
@@ -392,7 +407,20 @@ class UnattendedRateSelector
             $sourceTermsDestination,
             $withheldRates,
             AutomationSelectionMode::RateShopping,
+            $comparing,
         );
+
+        // Every Also compare rule that acted here let its services compete.
+        // One whose service won is named as what brought it in.
+        $boughtRate = $selection->rate;
+        $boughtOnlyByRules = $boughtRate?->carrierServiceId !== null && in_array($boughtRate->carrierServiceId, $onlyByRules, true);
+
+        foreach ($comparing as $comparison) {
+            $trace = $trace->comparing(
+                $comparison->ruleId,
+                $boughtOnlyByRules && $comparison->matchesRate($boughtRate) ? RuleTraceEffect::ComparedBought : RuleTraceEffect::Compared,
+            );
+        }
 
         /** @var Collection<int, BlindPurchaseOffer> $blindOffersReservedForRules */
         $blindOffersReservedForRules = collect();
@@ -776,9 +804,9 @@ class UnattendedRateSelector
             return PackageShippingResult::attendedSelectionRequired(
                 'Reserved for Shipping Rules',
                 'This package was offered '.$selection->reservedForRulesSummary().', but '.$this->methodPhrase($selection)
-                .' excludes it from rate shopping, so automation buys it only when a Try first shipping rule picks it. '
+                .' excludes it from rate shopping, so automation buys it only when a shipping rule picks it (Try first) or lets it compete (Also compare). '
                 .$this->deactivatedNote($selection)
-                .'Ship this package from the Ship page, where a person chooses the rate, or add a Try first rule for the service.',
+                .'Ship this package from the Ship page, where a person chooses the rate, or add a Try first or Also compare rule for the service.',
             );
         }
 
@@ -846,13 +874,13 @@ class UnattendedRateSelector
     /**
      * A sentence naming the services rate shopping skipped beside another
      * refusal, so an operator does not expect fixing that one alone to have
-     * automation buy them. Only a Try first rule would.
+     * automation buy them. Only a Try first or Also compare rule would.
      */
     private function reservedForRulesNote(UnattendedRateSelection $selection): string
     {
         return $selection->reservedForRulesAnything()
             ? 'Automation buys '.$selection->reservedForRulesSummary()
-                .' only when a Try first shipping rule picks it, because the shipping method excludes it from rate shopping. '
+                .' only when a shipping rule picks it (Try first) or lets it compete (Also compare), because the shipping method excludes it from rate shopping. '
             : '';
     }
 

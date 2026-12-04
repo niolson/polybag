@@ -3,7 +3,6 @@
 namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
 use App\Enums\PostageSourceKind;
-use App\Enums\ShippingRuleAction;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
@@ -77,17 +76,17 @@ class ApplicableShippingRulesRelationManager extends RelationManager
 
     /**
      * How the rules combine, then a warning for each service the method buys
-     * only by rules that no enabled Try first rule here buys. The warning is
+     * only by rules that no enabled rule here buys. The warning is
      * about a service, not a rule, so it has no row; the Services tab offers
      * to remove it.
      */
     private function description(): Htmlable
     {
-        $text = e('Change these on the Shipping Rules page. Every matching Never use, Don\'t buy automatically and Hold for a person rule applies; of the matching Try first rules, only the first in their order counts.');
+        $text = e('Change these on the Shipping Rules page. Every matching Never use, Don\'t buy automatically, Hold for a person and Also compare rule applies; of the matching Try first rules, only the first in their order counts.');
 
         foreach (app(MethodSourceAllowance::class)->servicesNoRuleBuys($this->method()) as $service) {
             $text .= '<br><span class="text-warning-600 dark:text-warning-400">'
-                .e("Automation never buys {$service} on this method: it is bought only by rules, and no enabled Try first rule here picks it. Remove it on the Services tab if nothing should.")
+                .e("Automation never buys {$service} on this method: it is bought only by rules, and no enabled rule here buys it. Remove it on the Services tab if nothing should.")
                 .'</span>';
         }
 
@@ -96,7 +95,8 @@ class ApplicableShippingRulesRelationManager extends RelationManager
 
     /**
      * What a rule does here that its own page doesn't show: a Try first target
-     * this method's allowance doesn't permit does nothing, and a price limit
+     * this method's allowance doesn't permit does nothing, and so does an Also
+     * compare target this method doesn't list as *Only by rules*, and a price limit
      * stops automatic Shopify Shipping where it could be bought: every
      * Shopify purchase when the rule names nothing else, and Shopify's own
      * choice always.
@@ -117,11 +117,11 @@ class ApplicableShippingRulesRelationManager extends RelationManager
                 : "Stops automatic Shopify Shipping where Shopify chooses the service: that label has no price or service until it is bought, so automation never buys Shopify's own choice while this rule matches.";
         }
 
-        if ($rule->action !== ShippingRuleAction::TryFirst) {
+        if (! $rule->action->buysServices()) {
             return null;
         }
 
-        $unpermitted = app(MethodSourceAllowance::class)->unpermittedTryFirstTargets($rule, $this->method());
+        $unpermitted = app(MethodSourceAllowance::class)->unpermittedTargets($rule, $this->method());
 
         return $unpermitted === []
             ? null

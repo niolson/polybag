@@ -72,7 +72,8 @@ readonly class RuleTraceEntry
     /**
      * What happened, as it follows the rule's name: "hid 2 offers from
      * packers and automation", "held the shipment for a person", "fell back
-     * to rate shopping: none of its targets was offered".
+     * to rate shopping: none of its targets was offered", "let its services
+     * compete in rate shopping".
      */
     public function summary(): string
     {
@@ -100,6 +101,8 @@ readonly class RuleTraceEntry
             RuleTraceEffect::FellBack => 'fell back to rate shopping: '.($this->fallback?->reason() ?? 'nothing it names could be bought'),
             RuleTraceEffect::DoesNothingOnMethod => 'does nothing on this method',
             RuleTraceEffect::Outranked => 'outranked by a Try first rule earlier in the order',
+            RuleTraceEffect::Compared => 'let its services compete in rate shopping',
+            RuleTraceEffect::ComparedBought => 'let the service automation bought compete in rate shopping',
         };
     }
 

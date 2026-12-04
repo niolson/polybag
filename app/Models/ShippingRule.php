@@ -463,7 +463,9 @@ class ShippingRule extends Model
      * narrower than Any, and a Don't buy automatically rule may name a price
      * instead. A price must be positive. Hold for a person names nothing. A
      * Try first rule names services only, and since blind purchases can't be
-     * compared, one sold through Shopify names one service at most.
+     * compared, one sold through Shopify names one service at most. An Also
+     * compare rule names at least one service and is never sold through
+     * Shopify (`shipping-rules/09` decision 1).
      *
      * @param  Collection<int, int>|array<int, int>  $serviceIds
      * @param  Collection<int, int>|array<int, int>  $carrierIds
@@ -494,13 +496,21 @@ class ShippingRule extends Model
             return "A {$action->getLabel()} rule names services, not carriers. To name every service of a carrier, list them.";
         }
 
+        if ($action === ShippingRuleAction::AlsoCompare && $soldThrough === ShippingRuleSoldThrough::Shopify) {
+            return "An Also compare rule can't be sold through Shopify: a Shopify Shipping label has no price until it is bought, so there is nothing to compare.";
+        }
+
+        if ($action === ShippingRuleAction::AlsoCompare && $serviceCount === 0) {
+            return 'Name at least one service to compare.';
+        }
+
         if ($action === ShippingRuleAction::TryFirst && $soldThrough === ShippingRuleSoldThrough::Shopify && $serviceCount > 1) {
             return 'A Try first rule sold through Shopify names one service at most: Shopify Shipping quotes no prices, so there is nothing to choose between them by.';
         }
 
         if ($serviceCount === 0 && $carrierCount === 0 && $soldThrough === ShippingRuleSoldThrough::Any) {
             return match ($action) {
-                ShippingRuleAction::TryFirst, ShippingRuleAction::AlsoCompare => 'Name at least one service, or a source to sell it.',
+                ShippingRuleAction::TryFirst => 'Name at least one service, or a source to sell it.',
                 ShippingRuleAction::DontBuyAutomatically => 'Name at least one service or carrier, a source that sells it, or a price.',
                 default => 'Name at least one service or carrier, or a source that sells it.',
             };

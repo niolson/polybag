@@ -22,6 +22,7 @@ use Filament\Forms\Components\Toggle;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
@@ -68,6 +69,16 @@ class ShippingRuleForm
                             ->options(fn (?ShippingRule $record): array => self::actionOptions($record))
                             ->required()
                             ->live()
+                            // Also compare is never sold through Shopify, which
+                            // its Sold through select no longer offers.
+                            ->afterStateUpdated(function (Get $get, Set $set): void {
+                                $soldThrough = $get('sold_through');
+
+                                if (self::actionFrom($get) === ShippingRuleAction::AlsoCompare
+                                    && self::asSoldThrough($soldThrough) === ShippingRuleSoldThrough::Shopify) {
+                                    $set('sold_through', ShippingRuleSoldThrough::Any->value);
+                                }
+                            })
                             ->helperText(fn (Get $get): ?string => self::actionFrom($get)?->getDescription())
                             ->rule(fn (Get $get, ?ShippingRule $record): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get, $record): void {
                                 $action = self::asAction($value);
@@ -99,9 +110,11 @@ class ShippingRuleForm
                             ->searchable()
                             ->preload()
                             ->live()
-                            ->helperText(fn (Get $get): string => self::actionFrom($get) === ShippingRuleAction::TryFirst
-                                ? 'Automation buys the cheapest on-time offer among these. To try every service of a carrier first, list them.'
-                                : 'Matches an offer for any of these services.')
+                            ->helperText(fn (Get $get): string => match (self::actionFrom($get)) {
+                                ShippingRuleAction::TryFirst => 'Automation buys the cheapest on-time offer among these. To try every service of a carrier first, list them.',
+                                ShippingRuleAction::AlsoCompare => 'These compete in rate shopping where the method lists them as Only by rules. A service rate shopping already compares, or one the method doesn\'t list, does nothing.',
+                                default => 'Matches an offer for any of these services.',
+                            })
                             ->visible(fn (Get $get): bool => self::targetsShown($get)),
                         Select::make('targetCarriers')
                             ->label('Carriers')
@@ -115,7 +128,7 @@ class ShippingRuleForm
                             ->visible(fn (Get $get): bool => self::carriersShown($get)),
                         Select::make('sold_through')
                             ->label('Sold through')
-                            ->options(ShippingRuleSoldThrough::class)
+                            ->options(fn (Get $get): array => self::soldThroughOptions(self::actionFrom($get)))
                             ->default(ShippingRuleSoldThrough::Any->value)
                             ->selectablePlaceholder(false)
                             ->live()
@@ -197,6 +210,12 @@ class ShippingRuleForm
         $data['conditions'] = ShippingRule::allOf(is_array($data['conditions'] ?? null) ? $data['conditions'] : []);
         $data['sold_through'] ??= ($record->sold_through ?? ShippingRuleSoldThrough::Any)->value;
 
+        // Kept from a hidden field, Shopify would make an Also compare rule
+        // the validation already refused to save.
+        if (self::asAction($data['action'] ?? null) === ShippingRuleAction::AlsoCompare && self::asSoldThrough($data['sold_through']) === ShippingRuleSoldThrough::Shopify) {
+            $data['sold_through'] = ShippingRuleSoldThrough::Any->value;
+        }
+
         if (array_key_exists('price_limit', $data) && blank($data['price_limit'])) {
             $data['price_limit'] = null;
         }
@@ -267,7 +286,7 @@ class ShippingRuleForm
             ->orderBy('name')
             ->get()
             ->map(function (ShippingMethod $method) use ($allowance, $rule): ?string {
-                $targets = $allowance->unpermittedTryFirstTargets($rule, $method);
+                $targets = $allowance->unpermittedTargets($rule, $method);
 
                 if ($targets === []) {
                     return null;
@@ -360,7 +379,8 @@ class ShippingRuleForm
     }
 
     /**
-     * Try first targets are services only (shipping-rules PRD decision 7).
+     * Try first and Also compare targets are services only (shipping-rules
+     * PRD decision 7).
      */
     private static function carriersShown(Get $get): bool
     {
@@ -374,6 +394,10 @@ class ShippingRuleForm
      */
     private static function soldThroughHelp(Get $get, ?ShippingRule $record): string
     {
+        if (self::actionFrom($get) === ShippingRuleAction::AlsoCompare) {
+            return 'Its services compete only through this source. Shopify Shipping is never compared: its label has no price until it is bought.';
+        }
+
         if (self::actionFrom($get) !== ShippingRuleAction::TryFirst) {
             return 'An offer must also be sold through this. With no services or carriers, this alone is the match.';
         }
@@ -383,6 +407,20 @@ class ShippingRuleForm
         }
 
         return "Any compares priced offers only, so never a Shopify blind purchase. Shopify with no service is Shopify's own choice; Amazon Buy Shipping with no service is any Amazon offer.";
+    }
+
+    /**
+     * Every source, except Shopify for Also compare: a blind purchase has no
+     * price to compare (`shipping-rules/09` decision 6).
+     *
+     * @return array<string, string>
+     */
+    private static function soldThroughOptions(?ShippingRuleAction $action): array
+    {
+        return collect(ShippingRuleSoldThrough::cases())
+            ->reject(fn (ShippingRuleSoldThrough $soldThrough): bool => $action === ShippingRuleAction::AlsoCompare && $soldThrough === ShippingRuleSoldThrough::Shopify)
+            ->mapWithKeys(fn (ShippingRuleSoldThrough $soldThrough): array => [$soldThrough->value => $soldThrough->getLabel()])
+            ->all();
     }
 
     /**
@@ -415,6 +453,11 @@ class ShippingRuleForm
         return self::asAction($get('action'));
     }
 
+    private static function asSoldThrough(mixed $soldThrough): ?ShippingRuleSoldThrough
+    {
+        return $soldThrough instanceof ShippingRuleSoldThrough ? $soldThrough : ShippingRuleSoldThrough::tryFrom((string) $soldThrough);
+    }
+
     private static function asAction(mixed $action): ?ShippingRuleAction
     {
         return $action instanceof ShippingRuleAction ? $action : ShippingRuleAction::tryFrom((string) $action);
@@ -435,7 +478,13 @@ class ShippingRuleForm
     private static function soldThroughFromState(?ShippingRuleAction $action, array $methodIds, mixed $soldThrough, ?ShippingRule $record): ShippingRuleSoldThrough
     {
         if (! self::soldThroughShownFor($action, $methodIds)) {
-            return $record->sold_through ?? ShippingRuleSoldThrough::Any;
+            $kept = $record->sold_through ?? ShippingRuleSoldThrough::Any;
+
+            // Also compare is never sold through Shopify, and a hidden field
+            // can't be changed to fix that.
+            return $action === ShippingRuleAction::AlsoCompare && $kept === ShippingRuleSoldThrough::Shopify
+                ? ShippingRuleSoldThrough::Any
+                : $kept;
         }
 
         return $soldThrough instanceof ShippingRuleSoldThrough ? $soldThrough : (ShippingRuleSoldThrough::tryFrom((string) $soldThrough) ?? ShippingRuleSoldThrough::Any);

@@ -95,6 +95,17 @@ readonly class RuleTrace
     }
 
     /**
+     * An Also compare rule's effect, once rate shopping has run
+     * (`shipping-rules/09` decision 6).
+     */
+    public function comparing(int $ruleId, RuleTraceEffect $effect): self
+    {
+        return $this->mapping(fn (RuleTraceEntry $entry): RuleTraceEntry => $entry->ruleId === $ruleId && $entry->action === ShippingRuleAction::AlsoCompare
+            ? $entry->withEffect($effect)
+            : $entry);
+    }
+
+    /**
      * One sentence naming each rule that matched or couldn't be checked, for a
      * decline reason, leaving out an exclusion that matched no offer. Null
      * when there is none to name.

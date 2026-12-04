@@ -74,7 +74,7 @@ it('creates a rule for two methods and one client, with its targets and conditio
         ->and($rule->conditions)->toBe(['match' => 'all', 'conditions' => [['type' => 'amazon_program', 'data' => ['program' => 'prime']]]]);
 });
 
-it('offers four actions, each described, and no target kind', function (): void {
+it('offers five actions, each described, and no target kind', function (): void {
     $form = Livewire::test(CreateShippingRule::class);
 
     $form->assertFormFieldExists('action', function (Select $field): bool {
@@ -83,6 +83,7 @@ it('offers four actions, each described, and no target kind', function (): void 
             'dont_buy_automatically' => "Don't buy automatically",
             'hold_for_person' => 'Hold for a person',
             'try_first' => 'Try first',
+            'also_compare' => 'Also compare',
         ];
     })->assertFormFieldDoesNotExist('target_kind');
 
@@ -110,6 +111,7 @@ it('shows each action only its fields', function (ShippingRuleAction $action, ar
     'Don\'t buy automatically' => [ShippingRuleAction::DontBuyAutomatically, ['targetServices', 'targetCarriers', 'sold_through', 'price_limit'], []],
     'Hold for a person' => [ShippingRuleAction::HoldForPerson, [], ['targetServices', 'targetCarriers', 'sold_through', 'price_limit']],
     'Try first' => [ShippingRuleAction::TryFirst, ['targetServices', 'sold_through'], ['targetCarriers', 'price_limit']],
+    'Also compare' => [ShippingRuleAction::AlsoCompare, ['targetServices', 'sold_through'], ['targetCarriers', 'price_limit']],
 ]);
 
 it('creates Hold for a person with no targets, for every method', function (): void {
@@ -159,6 +161,27 @@ it('moves a rule edited into Try first to the bottom of the Try first order', fu
 
     expect($rule->fresh()->priority)->toBe(5)
         ->and(ShippingRule::query()->where('action', ShippingRuleAction::TryFirst)->orderByDesc('priority')->value('id'))->toBe($rule->id);
+});
+
+it('keeps an Also compare rule out of the Try first order, though it buys', function (): void {
+    $service = CarrierService::factory()->create();
+    ShippingRule::factory()->tryFirst($service)->create(['priority' => 1]);
+    $rule = ShippingRule::factory()->tryFirst($service)->create(['priority' => 4]);
+    $compare = ShippingRule::factory()->alsoCompare($service)->create(['priority' => 30]);
+
+    Livewire::test(EditShippingRule::class, ['record' => $rule->getKey()])
+        ->fillForm(['action' => ShippingRuleAction::AlsoCompare->value])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    // Edited from Try first into Also compare, it keeps its priority, which
+    // nothing reads, and a high one on Also compare moves no Try first rule.
+    expect($rule->fresh()->priority)->toBe(4)
+        ->and(ShippingRule::nextTryFirstPriority())->toBe(2);
+
+    Livewire::test(ListShippingRules::class)
+        ->set('activeTab', 'try_first')
+        ->assertCanNotSeeTableRecords([$rule, $compare]);
 });
 
 it('refuses a rule that names nothing, and Try first carriers', function (array $data, string $error): void {
