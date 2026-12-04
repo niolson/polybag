@@ -17,27 +17,15 @@ beforeEach(function (): void {
     $this->actingAs(User::factory()->create(['role' => Role::Admin]));
 });
 
-it('filters packages by whether their label has been printed', function (): void {
+it('lists only shipped packages whose label was never printed', function (): void {
     $printed = Package::factory()->shipped()->create(['label_printed_at' => now()]);
     $unprinted = Package::factory()->shipped()->create(['label_printed_at' => null]);
-
-    Livewire::test(ListPackages::class)
-        ->filterTable('label_printed', true)
-        ->assertCanSeeTableRecords([$printed])
-        ->assertCanNotSeeTableRecords([$unprinted])
-        ->filterTable('label_printed', false)
-        ->assertCanSeeTableRecords([$unprinted])
-        ->assertCanNotSeeTableRecords([$printed]);
-});
-
-it('excludes unshipped packages from the not-printed filter', function (): void {
     $unshipped = Package::factory()->create(['label_printed_at' => null]);
-    $shippedUnprinted = Package::factory()->shipped()->create(['label_printed_at' => null]);
 
     Livewire::test(ListPackages::class)
-        ->filterTable('label_printed', false)
-        ->assertCanSeeTableRecords([$shippedUnprinted])
-        ->assertCanNotSeeTableRecords([$unshipped]);
+        ->filterTable('label_not_printed')
+        ->assertCanSeeTableRecords([$unprinted])
+        ->assertCanNotSeeTableRecords([$printed, $unshipped]);
 });
 
 it('sends only unprinted labels when printing a batch', function (): void {

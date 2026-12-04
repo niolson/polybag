@@ -22,6 +22,7 @@ use App\Filament\Resources\ShipmentResource\Pages;
 use App\Filament\Resources\ShipmentResource\RelationManagers\PackagesRelationManager;
 use App\Filament\Resources\ShipmentResource\RelationManagers\ShipmentItemsRelationManager;
 use App\Filament\Support\AddressForm;
+use App\Filament\Support\FilterSection;
 use App\Models\BoxSize;
 use App\Models\Location;
 use App\Models\Product;
@@ -702,6 +703,7 @@ class ShipmentResource extends Resource
                             ->label('Created Until'),
                     ])
                     ->columns(2)
+                    ->columnSpan(2)
                     ->query(function ($query, array $data) {
                         return $query
                             ->when($data['created_from'], fn ($query, $date) => $query->whereDate('created_at', '>=', $date))
@@ -722,17 +724,13 @@ class ShipmentResource extends Resource
             ], layout: FiltersLayout::Dropdown)
             ->deferFilters(false)
             ->filtersFormColumns(4)
+            // Status and Deliverability are the tab groups above the table, so
+            // their filters are reached only from a URL; Contents is set from
+            // the Contents summary. Hidden filters drop out of their group.
             ->filtersFormSchema(fn (array $filters): array => array_values(array_filter([
-                app(SettingsService::class)->get('picking_enabled', false) ? $filters['picking_status'] : null,
-                app(SettingsService::class)->get('multi_client_enabled', false) ? $filters['client'] : null,
-                $filters['channel'],
-                $filters['shipping_method'],
-                $filters['product'] ?? null,
-                $filters['units'] ?? null,
-                $filters['line_items'] ?? null,
-                app(SettingsService::class)->packSlipsEnabled() ? $filters['pack_slip'] : null,
-                $filters['needs_shipping_method'],
-                $filters['created_at'],
+                FilterSection::make('Contents', $filters, ['product', 'units', 'line_items']),
+                FilterSection::make('Fulfillment', $filters, ['ship_by_due', 'needs_shipping_method', 'picking_status', 'pack_slip']),
+                FilterSection::make('Order', $filters, ['client', 'location', 'channel', 'shipping_method', 'created_at']),
             ])))
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)

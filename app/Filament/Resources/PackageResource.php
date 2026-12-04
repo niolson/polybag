@@ -8,13 +8,12 @@ use App\Enums\PackageDraftState;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\ShipmentStatus;
-use App\Enums\TrackingStatus;
 use App\Filament\Concerns\InteractsWithScoutSearch;
 use App\Filament\Resources\PackageResource\Pages;
 use App\Filament\Resources\PackageResource\RelationManagers\PackageItemsRelationManager;
 use App\Filament\Support\CarrierLogoColumn;
+use App\Filament\Support\FilterSection;
 use App\Filament\Support\LabelVoidNotification;
-use App\Filament\Support\LocalDateRange;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Channel;
@@ -446,27 +445,9 @@ class PackageResource extends Resource
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
+            // Package status and tracking status are the tab groups above the
+            // table, so neither repeats here.
             ->filters([
-                Tables\Filters\SelectFilter::make('client')
-                    ->label('Client')
-                    ->options(fn () => Client::orderBy('name')->pluck('name', 'id'))
-                    ->query(fn (Builder $query, array $data) => $query->when(
-                        $data['value'] ?? null,
-                        fn ($q, $value) => $q->whereHas('shipment', fn ($q) => $q->where('client_id', $value))
-                    ))
-                    ->visible(fn () => app(SettingsService::class)->get('multi_client_enabled', false)),
-                Tables\Filters\SelectFilter::make('location')
-                    ->relationship('location', 'name')
-                    ->label('Location')
-                    ->preload()
-                    ->visible(fn () => app(SettingsService::class)->get('multi_location_enabled', false)),
-                // A void returns the Package to unshipped, so no row is ever
-                // Void.
-                Tables\Filters\SelectFilter::make('status')
-                    ->options([
-                        PackageStatus::Unshipped->value => PackageStatus::Unshipped->getLabel(),
-                        PackageStatus::Shipped->value => PackageStatus::Shipped->getLabel(),
-                    ]),
                 // `postage-source-split/16`: packages that cannot be bought for
                 // until a person settles an earlier purchase.
                 Tables\Filters\Filter::make('unresolved_purchase')
@@ -476,6 +457,60 @@ class PackageResource extends Resource
                         'packages.id',
                         app(UnresolvedPurchaseResolver::class)->needingAPerson()->select('package_id'),
                     )),
+                // Set at pack time when the scale disagreed with the products'
+                // catalog weights.
+                Tables\Filters\Filter::make('weight_mismatch')
+                    ->label('Weight Mismatch')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->where('packages.weight_mismatch', true)),
+                Tables\Filters\Filter::make('address_not_confirmed')
+                    ->label('Address Not Confirmed')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->whereHas(
+                        'shipment',
+                        fn (Builder $query): Builder => $query->whereNotIn('deliverability', Deliverability::confirmed()),
+                    )),
+                // Shipped only: an unshipped package has no label to print.
+                Tables\Filters\Filter::make('label_not_printed')
+                    ->label('Label Not Printed')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query
+                        ->whereNull('label_printed_at')
+                        ->where('status', PackageStatus::Shipped)),
+                // Shipped only: an unshipped package has nothing to export.
+                Tables\Filters\Filter::make('not_exported')
+                    ->label('Not Exported')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query
+                        ->where('packages.exported', false)
+                        ->where('status', PackageStatus::Shipped)),
+                Tables\Filters\SelectFilter::make('client')
+                    ->label('Client')
+                    ->options(fn () => Client::orderBy('name')->pluck('name', 'id'))
+                    ->query(fn (Builder $query, array $data) => $query->when(
+                        $data['value'] ?? null,
+                        fn ($q, $value) => $q->whereHas('shipment', fn ($q) => $q->where('client_id', $value))
+                    ))
+                    ->visible(fn () => app(SettingsService::class)->get('multi_client_enabled', false)),
+                Tables\Filters\SelectFilter::make('channel')
+                    ->label('Channel')
+                    ->options(fn (): array => Channel::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->query(fn (Builder $query, array $data): Builder => $query->when(
+                        $data['value'] ?? null,
+                        fn (Builder $query, $value): Builder => $query->whereHas('shipment', fn (Builder $query): Builder => $query->where('channel_id', $value)),
+                    )),
+                Tables\Filters\SelectFilter::make('shipping_method')
+                    ->label('Shipping Method')
+                    ->options(fn (): array => ShippingMethod::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->query(fn (Builder $query, array $data): Builder => $query->when(
+                        $data['value'] ?? null,
+                        fn (Builder $query, $value): Builder => $query->whereHas('shipment', fn (Builder $query): Builder => $query->where('shipping_method_id', $value)),
+                    )),
+                Tables\Filters\SelectFilter::make('location')
+                    ->relationship('location', 'name')
+                    ->label('Location')
+                    ->preload()
+                    ->visible(fn () => app(SettingsService::class)->get('multi_location_enabled', false)),
                 Tables\Filters\SelectFilter::make('draft_state')
                     ->label('Packing Progress')
                     ->options(PackageDraftState::class)
@@ -483,9 +518,6 @@ class PackageResource extends Resource
                         PackageDraftState::tryFrom((string) ($data['value'] ?? '')),
                         fn (Builder $query, PackageDraftState $state): Builder => $query->whereDraftState($state),
                     )),
-                Tables\Filters\SelectFilter::make('tracking_status')
-                    ->options(TrackingStatus::class)
-                    ->label('Tracking Status'),
                 Tables\Filters\SelectFilter::make('carrier')
                     ->label('Carrier or Postage Source')
                     // Every carrier that has shipped, from the rollup's small
@@ -520,37 +552,6 @@ class PackageResource extends Resource
 
                         return $query->when($value, fn (Builder $query, string $value): Builder => $query->where('carrier', $value));
                     }),
-                Tables\Filters\SelectFilter::make('channel')
-                    ->label('Channel')
-                    ->options(fn (): array => Channel::query()->orderBy('name')->pluck('name', 'id')->all())
-                    ->query(fn (Builder $query, array $data): Builder => $query->when(
-                        $data['value'] ?? null,
-                        fn (Builder $query, $value): Builder => $query->whereHas('shipment', fn (Builder $query): Builder => $query->where('channel_id', $value)),
-                    )),
-                Tables\Filters\SelectFilter::make('shipping_method')
-                    ->label('Shipping Method')
-                    ->options(fn (): array => ShippingMethod::query()->orderBy('name')->pluck('name', 'id')->all())
-                    ->query(fn (Builder $query, array $data): Builder => $query->when(
-                        $data['value'] ?? null,
-                        fn (Builder $query, $value): Builder => $query->whereHas('shipment', fn (Builder $query): Builder => $query->where('shipping_method_id', $value)),
-                    )),
-                // Set at pack time when the scale disagreed with the products'
-                // catalog weights.
-                Tables\Filters\Filter::make('weight_mismatch')
-                    ->label('Weight Mismatch')
-                    ->toggle()
-                    ->query(fn (Builder $query): Builder => $query->where('packages.weight_mismatch', true)),
-                Tables\Filters\Filter::make('address_not_confirmed')
-                    ->label('Address Not Confirmed')
-                    ->toggle()
-                    ->query(fn (Builder $query): Builder => $query->whereHas(
-                        'shipment',
-                        fn (Builder $query): Builder => $query->whereNotIn('deliverability', Deliverability::confirmed()),
-                    )),
-                Tables\Filters\TernaryFilter::make('exported')
-                    ->label('Exported')
-                    ->trueLabel('Exported')
-                    ->falseLabel('Not Exported'),
                 // By the catalog service the active Label was bought as, so one
                 // choice finds a service whatever each source called it.
                 Tables\Filters\SelectFilter::make('service')
@@ -575,32 +576,6 @@ class PackageResource extends Resource
                         ),
                     })
                     ->searchable(),
-                Tables\Filters\TernaryFilter::make('manifested')
-                    ->label('Manifested')
-                    ->trueLabel('Manifested')
-                    ->falseLabel('Not Manifested')
-                    ->queries(
-                        true: fn ($query) => $query->whereNotNull('manifest_id'),
-                        false: fn ($query) => $query->whereNull('manifest_id'),
-                    ),
-                Tables\Filters\TernaryFilter::make('label_printed')
-                    ->label('Label Printed')
-                    ->trueLabel('Printed')
-                    ->falseLabel('Not Printed')
-                    ->queries(
-                        // "Not printed" is scoped to shipped packages — an unshipped
-                        // package has no label to print, so listing it is just noise.
-                        true: fn ($query) => $query->whereNotNull('label_printed_at'),
-                        false: fn ($query) => $query->whereNull('label_printed_at')
-                            ->where('status', PackageStatus::Shipped),
-                    ),
-                Tables\Filters\SelectFilter::make('label_format')
-                    ->label('Label Format')
-                    ->options([
-                        'pdf' => 'PDF',
-                        'zpl' => 'ZPL',
-                        'image' => 'Image',
-                    ]),
                 // By the Label's ship date, the Location's calendar day the
                 // rollup and Volume count by, so a Volume drill-down lists
                 // exactly the packages it counted.
@@ -627,58 +602,12 @@ class PackageResource extends Resource
 
                         return $indicators;
                     }),
-                // When the Label was bought, in the Location's calendar days;
-                // Ship Date above is the day it is dated for, which after the
-                // carrier cutoff is the next pickup day.
-                Tables\Filters\Filter::make('shipped_at')
-                    ->columnSpan(2)
-                    ->columns(2)
-                    ->form([
-                        DatePicker::make('shipped_from')
-                            ->label('Bought From'),
-                        DatePicker::make('shipped_until')
-                            ->label('Bought Until'),
-                    ])
-                    ->query(fn (Builder $query, array $data): Builder => LocalDateRange::apply($query, 'packages.shipped_at', $data['shipped_from'] ?? null, $data['shipped_until'] ?? null))
-                    ->indicateUsing(function (array $data): array {
-                        $indicators = [];
-                        if ($data['shipped_from'] ?? null) {
-                            $indicators['shipped_from'] = 'Bought from '.$data['shipped_from'];
-                        }
-                        if ($data['shipped_until'] ?? null) {
-                            $indicators['shipped_until'] = 'Bought until '.$data['shipped_until'];
-                        }
-
-                        return $indicators;
-                    }),
-                Tables\Filters\Filter::make('cost_range')
-                    ->columnSpan(2)
-                    ->columns(2)
-                    ->form([
-                        TextInput::make('cost_from')
-                            ->label('Min Cost ($)')
-                            ->numeric(),
-                        TextInput::make('cost_to')
-                            ->label('Max Cost ($)')
-                            ->numeric(),
-                    ])
-                    ->query(function ($query, array $data) {
-                        return $query
-                            ->when($data['cost_from'], fn ($query, $val) => $query->where('cost', '>=', $val))
-                            ->when($data['cost_to'], fn ($query, $val) => $query->where('cost', '<=', $val));
-                    })
-                    ->indicateUsing(function (array $data): array {
-                        $indicators = [];
-                        if ($data['cost_from'] ?? null) {
-                            $indicators['cost_from'] = 'Cost ≥ $'.$data['cost_from'];
-                        }
-                        if ($data['cost_to'] ?? null) {
-                            $indicators['cost_to'] = 'Cost ≤ $'.$data['cost_to'];
-                        }
-
-                        return $indicators;
-                    }),
             ], layout: FiltersLayout::Dropdown)
+            ->filtersFormSchema(fn (array $filters): array => array_values(array_filter([
+                FilterSection::make('Shipment', $filters, ['client', 'channel', 'shipping_method']),
+                FilterSection::make('Package', $filters, ['location', 'draft_state', 'carrier', 'service', 'ship_date']),
+                FilterSection::make('Needs attention', $filters, ['unresolved_purchase', 'weight_mismatch', 'address_not_confirmed', 'label_not_printed', 'not_exported']),
+            ])))
             ->deferFilters(false)
             ->filtersFormColumns(4)
             // Track and Print are the everyday clicks, so they stay one tap away
