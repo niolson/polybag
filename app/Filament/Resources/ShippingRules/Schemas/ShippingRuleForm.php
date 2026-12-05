@@ -43,12 +43,12 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * IF → THEN shipping rule authoring form (shipping-rules-redesign PRD decision 4):
+ * When → Then shipping rule authoring form (shipping-rules-redesign PRD decision 4):
  *
- * 1. Rule group: Guardrails & Options (cumulative, multi-action, optional methods)
+ * 1. Rule type: Policies (cumulative, multi-action, optional methods)
  *    vs. Service Routing (single-action, ≥1 shipping method required).
- * 2. When (IF): scope (shipping methods, clients), Match all / any, condition blocks.
- * 3. Then (THEN): action repeater for Guardrails (1+ actions) or single action for Routing.
+ * 2. When: scope (shipping methods, clients), Match all / any, condition blocks.
+ * 3. Then: action repeater for Policies (1+ actions) or single action for Routing.
  * 4. Summary & Name: live plain-English sentence, auto-suggested editable name, enabled toggle.
  */
 class ShippingRuleForm
@@ -63,12 +63,16 @@ class ShippingRuleForm
                 $lockedGroup !== null
                     ? Hidden::make('group')
                         ->default($lockedGroup->value)
-                    : Section::make('Rule Type')
+                    : Section::make('Rule type')
                         ->schema([
                             ToggleButtons::make('group')
-                                ->label('Rule group')
+                                ->label('Rule type')
+                                ->hiddenLabel()
                                 ->options(collect(ShippingRuleGroup::cases())
                                     ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getLabel()])
+                                    ->all())
+                                ->tooltips(collect(ShippingRuleGroup::cases())
+                                    ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getDescription()])
                                     ->all())
                                 ->default(ShippingRuleGroup::Guardrail->value)
                                 ->inline()
@@ -94,8 +98,8 @@ class ShippingRuleForm
                                 }),
                         ])
                         ->columnSpanFull(),
-                Section::make('When (IF)')
-                    ->description('Choose which shipments and packages this rule matches.')
+                Section::make('When')
+                    ->description('Choose which packages this rule applies to.')
                     ->schema([
                         Select::make('shippingMethods')
                             ->label('Shipping methods')
@@ -116,7 +120,7 @@ class ShippingRuleForm
                                 : 'All methods')
                             ->helperText(fn (Get $get): string => self::groupFrom($get('group'))->requiresShippingMethod()
                                 ? 'Required for Service Routing. Choose at least one shipping method this rule applies to.'
-                                : 'Optional for Guardrails & Options. Leave blank to apply to every shipping method, including ones added later.'),
+                                : 'Optional for policies. Leave blank to apply to every shipping method, including ones added later.'),
                         Select::make('clients')
                             ->relationship('clients', 'name', fn (EloquentBuilder $query) => $query->orderBy('name'))
                             ->multiple()
@@ -126,10 +130,10 @@ class ShippingRuleForm
                             ->helperText('Leave blank to apply to every client.')
                             ->visible(fn (): bool => self::multiClientEnabled()),
                         ToggleButtons::make('condition_match')
-                            ->label('Match mode')
+                            ->label('Match')
                             ->options([
-                                'all' => 'Match all conditions (AND)',
-                                'any' => 'Match any condition (OR)',
+                                'all' => 'All conditions',
+                                'any' => 'Any condition',
                             ])
                             ->default('all')
                             ->inline()
@@ -156,9 +160,9 @@ class ShippingRuleForm
                             ->columnSpanFull(),
                     ])
                     ->columnSpanFull(),
-                Section::make('Then (THEN)')
+                Section::make('Then')
                     ->description(fn (Get $get): string => self::groupFrom($get('group'))->allowsMultipleActions()
-                        ? 'Choose one or more Guardrails & Options actions to apply when a package matches.'
+                        ? 'Choose one or more policy actions to apply when a package matches.'
                         : 'Choose one Service Routing action to apply when a package matches.')
                     ->schema([
                         Repeater::make('actions')
@@ -180,6 +184,13 @@ class ShippingRuleForm
                                     ->options(fn (Get $get): array => app(ShippingRuleActions::class)->optionsForGroup(self::groupFrom($get('../../group'))))
                                     ->required()
                                     ->live()
+                                    ->afterStateUpdated(function (Select $component): void {
+                                        foreach ($component->getContainer()->getComponents(withHidden: true) as $sibling) {
+                                            if ($sibling instanceof Group) {
+                                                $sibling->getChildSchema()->fill();
+                                            }
+                                        }
+                                    })
                                     ->helperText(fn (Get $get): ?string => app(ShippingRuleActions::class)->find((string) $get('type'))?->description())
                                     ->rule(fn (Get $get): \Closure => function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
                                         $type = (string) $value;
@@ -193,7 +204,7 @@ class ShippingRuleForm
                                         }
 
                                         if ($handler->group() !== $expectedGroup) {
-                                            $fail("Action “{$handler->label()}” does not belong to {$expectedGroup->getLabel()}.");
+                                            $fail("“{$handler->label()}” is not a {$expectedGroup->getLabel()} action.");
 
                                             return;
                                         }

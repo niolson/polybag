@@ -105,7 +105,7 @@ class AlsoRateShopAction implements ShippingRuleActionHandler
 
     public function phrase(ShippingRuleAction $action): string
     {
-        return "also rate-shop {$action->describeTargets()}";
+        return "also rate-shop {$action->describeTargets('(choose a service)')}";
     }
 
     /**

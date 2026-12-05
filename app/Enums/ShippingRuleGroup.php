@@ -6,21 +6,22 @@ use Filament\Support\Contracts\HasDescription;
 use Filament\Support\Contracts\HasLabel;
 
 /**
- * The two shipping-rule groups (shipping-rules-redesign PRD decision 2).
+ * The two shipping-rule types (shipping-rules-redesign PRD decision 2).
  *
- * Guardrails & Options are cumulative (every matching rule applies, order does
+ * Policies are cumulative (every matching policy applies, order does
  * not matter) and may carry multiple actions. Service Routing rules carry
  * exactly one action and must scope to at least one shipping method.
  */
 enum ShippingRuleGroup: string implements HasDescription, HasLabel
 {
+    /** Shown as "Policy"; the case name and stored value predate the rename. */
     case Guardrail = 'guardrail';
     case Routing = 'routing';
 
     public function getLabel(): string
     {
         return match ($this) {
-            self::Guardrail => 'Guardrails & Options',
+            self::Guardrail => 'Policy',
             self::Routing => 'Service Routing',
         };
     }
@@ -28,7 +29,7 @@ enum ShippingRuleGroup: string implements HasDescription, HasLabel
     public function getDescription(): string
     {
         return match ($this) {
-            self::Guardrail => 'Every matching rule applies. Order does not matter.',
+            self::Guardrail => 'Every matching policy applies. Order does not matter.',
             self::Routing => 'Prefer, require, or widen rate shopping for matching packages.',
         };
     }

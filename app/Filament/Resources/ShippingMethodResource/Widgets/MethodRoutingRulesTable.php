@@ -20,7 +20,7 @@ class MethodRoutingRulesTable extends AbstractMethodRuleTable
     public function table(Table $table): Table
     {
         return $table
-            ->heading('2. Service Routing — Prefer & Require (priority order)')
+            ->heading('2. Service Routing — Prefer & Require')
             ->description(fn (): string => $this->canReorderRules()
                 ? 'Matching Prefer and Require rules run top to bottom in priority order. Drag to reorder, or add an Also rate-shop rule to widen rate shopping.'
                 : 'Matching Prefer and Require rules run top to bottom in priority order.')
@@ -42,7 +42,8 @@ class MethodRoutingRulesTable extends AbstractMethodRuleTable
             ->paginated(false)
             ->columns(array_filter([
                 TextColumn::make('name')
-                    ->searchable(),
+                    ->searchable()
+                    ->wrap(),
                 TextColumn::make('scope')
                     ->label('Scope')
                     ->badge()

@@ -41,6 +41,7 @@ use Filament\Actions\DeleteAction;
 use Filament\Actions\Testing\TestAction;
 use Filament\Forms\Components\Builder\Block;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
@@ -326,10 +327,10 @@ it('preserves an existing rule\'s group when dehydrating form state without a gr
     expect($dehydrated['group'])->toBe(ShippingRuleGroup::Routing->value);
 });
 
-it('shows the Guardrails & Options tab with no drag-to-reorder and enforces Admin vs Manager permissions', function (): void {
+it('shows the Policies tab with no drag-to-reorder and enforces Admin vs Manager permissions', function (): void {
     $rule = ShippingRule::factory()->holdForPerson()->create(['name' => 'Review', 'enabled' => true]);
 
-    // Admin sees Guardrails & Options tab and can edit/create.
+    // Admin sees the Policies tab and can edit/create.
     $adminList = Livewire::test(ListShippingRules::class)
         ->assertCanSeeTableRecords([$rule])
         ->assertTableActionExists('edit');
@@ -337,7 +338,7 @@ it('shows the Guardrails & Options tab with no drag-to-reorder and enforces Admi
     $listPage = $adminList->instance();
     expect($listPage->getTable()->isReorderable())->toBeFalse()
         ->and(array_keys($listPage->getTabs()))->toBe([
-            ShippingRulesTable::GUARDRAILS_TAB,
+            ShippingRulesTable::POLICIES_TAB,
             ShippingRulesTable::ROUTING_TAB,
         ]);
 
@@ -786,4 +787,42 @@ it('creates and edits a multi-action Add special service rule and excludes compl
     expect($updated->actions)->toHaveCount(1)
         ->and($updated->actions[0]->specialServiceMode())->toBe(SpecialServiceMode::Default)
         ->and($updated->actions[0]->phrase())->toBe('add Signature Required when supported');
+});
+
+it('initializes dynamic action fields in Livewire state when an action type is selected and updates the live summary', function (): void {
+    $ground = ShippingMethod::factory()->create(['name' => 'Standard Ground']);
+    $usps = Carrier::factory()->usps()->create();
+    $priority = CarrierService::factory()->uspsPriority()->for($usps)->create();
+
+    $component = Livewire::test(CreateShippingRule::class)
+        ->set('data.group', ShippingRuleGroup::Routing->value)
+        ->set('data.shippingMethods', [$ground->id]);
+
+    $key = array_key_first($component->get('data.actions'));
+
+    $component
+        ->set("data.actions.{$key}.type", PreferAction::KEY)
+        ->assertSee('On Standard Ground: for every shipment, prefer (choose a service).');
+
+    $actionState = $component->get("data.actions.{$key}");
+    expect($actionState)
+        ->toHaveKeys(['target_service_ids', 'sold_through', 'shopify_auto'])
+        ->and($actionState['target_service_ids'])->toBe([])
+        ->and($actionState['sold_through'])->toBe(ShippingRuleSoldThrough::Any->value)
+        ->and($actionState['shopify_auto'])->toBeFalse();
+
+    $component
+        ->set("data.actions.{$key}.target_service_ids", [(string) $priority->id])
+        ->assertSee('On Standard Ground: for every shipment, prefer USPS Priority Mail.')
+        ->assertSee('Prefer USPS Priority Mail (Standard Ground)');
+});
+
+it('labels a single rule as a Policy and explains each rule type in a tooltip', function (): void {
+    Livewire::test(CreateShippingRule::class)
+        ->assertFormFieldExists('group', fn (ToggleButtons $field): bool => $field->getOptions() === [
+            ShippingRuleGroup::Guardrail->value => 'Policy',
+            ShippingRuleGroup::Routing->value => 'Service Routing',
+        ]
+            && $field->getTooltip(ShippingRuleGroup::Guardrail->value) === 'Every matching policy applies. Order does not matter.'
+            && $field->getTooltip(ShippingRuleGroup::Routing->value) === 'Prefer, require, or widen rate shopping for matching packages.');
 });

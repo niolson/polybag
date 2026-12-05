@@ -24,7 +24,7 @@ interface ShippingRuleActionHandler
     public function key(): string;
 
     /**
-     * Which rule group this action belongs to (Guardrails & Options or Service Routing).
+     * Which rule type this action belongs to (Policy or Service Routing).
      */
     public function group(): ShippingRuleGroup;
 

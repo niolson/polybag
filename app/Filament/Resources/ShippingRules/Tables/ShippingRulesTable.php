@@ -16,10 +16,10 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Guardrails & Options and Service Routing rules list
+ * Policies and Service Routing rules list
  * (shipping-rules-redesign PRD decision 2 & 4).
  *
- * Guardrails & Options apply cumulatively regardless of order (non-reorderable).
+ * Policies apply cumulatively regardless of order (non-reorderable).
  * On the Service Routing tab, Prefer and Require rules share one drag-to-reorder
  * priority list, and Also rate-shop rules render cleanly separated below as a
  * non-reorderable additive section.
@@ -28,7 +28,7 @@ class ShippingRulesTable
 {
     public const UNREADABLE_CONDITIONS = "Can't be checked — delete or rebuild";
 
-    public const GUARDRAILS_TAB = 'guardrails';
+    public const POLICIES_TAB = 'policies';
 
     public const ROUTING_TAB = 'routing';
 
@@ -46,11 +46,11 @@ class ShippingRulesTable
                 ->scopes(['inListOrder']))
             ->reorderable('priority', fn (HasTable $livewire): bool => ($livewire->activeTab ?? null) === self::ROUTING_TAB)
             ->heading(fn (HasTable $livewire): ?string => ($livewire->activeTab ?? null) === self::ROUTING_TAB
-                ? 'Prefer & Require (priority order)'
+                ? 'Prefer & Require'
                 : null)
             ->description(fn (HasTable $livewire): string => ($livewire->activeTab ?? null) === self::ROUTING_TAB
                 ? 'Matching Prefer and Require rules run top to bottom in priority order. Drag to reorder.'
-                : 'Every matching Guardrails & Options rule applies. Order does not matter.')
+                : 'Every matching policy applies. Order does not matter.')
             ->columns(self::columns(withEnabledToggle: true))
             ->recordActions([
                 ViewAction::make(),
@@ -76,7 +76,8 @@ class ShippingRulesTable
 
         return array_filter([
             TextColumn::make('name')
-                ->searchable(),
+                ->searchable()
+                ->wrap(),
             TextColumn::make('sentence')
                 ->label('Rule')
                 ->state(fn (ShippingRule $record): string => $record->sentence($withScope))

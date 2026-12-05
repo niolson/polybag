@@ -28,9 +28,9 @@ use Livewire\Attributes\On;
 /**
  * Single-place automation view on a Shipping Method (`shipping-rules-redesign/04`):
  *
- * 1. Guardrails & Options applying to this method (method-scoped inline edit + all-method link-out).
+ * 1. Policies applying to this method (method-scoped inline edit + all-method link-out).
  * 2. Service Routing (Prefer / Require in priority order with drag-to-reorder, plus additive Also rate-shop).
- * 3. Baseline Policy summary (default rate-shopped services, postage sources / OTDR, commitment & late-rate fallback).
+ * 3. Method Defaults summary (default rate-shopped services, postage sources / OTDR, commitment & late-rate fallback).
  *
  * Respects {@see ShippingRulePolicy} throughout: Admins have full
  * inline management on the Edit page; Managers see the full Playbook read-only.

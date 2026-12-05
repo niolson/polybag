@@ -1,10 +1,10 @@
 <x-filament::section compact>
     <x-slot name="heading">
-        3. Baseline Policy
+        3. Method Defaults
     </x-slot>
 
     <x-slot name="description">
-        Read-only recap of this method's rate-shopping defaults when no guardrail holds the package and no Prefer or Require rule buys a label first.
+        Read-only recap of this method's rate-shopping defaults when no policy holds the package and no Prefer or Require rule buys a label first.
     </x-slot>
 
     <dl class="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">

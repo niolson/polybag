@@ -11,9 +11,9 @@ use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
 /**
- * Guardrails & Options section of a Shipping Method's Automation Playbook.
+ * Policies section of a Shipping Method's Automation Playbook.
  *
- * Lists both method-scoped and all-method Guardrails & Options rules.
+ * Lists both method-scoped and all-method Policies.
  * All-method rules are badged "All methods" and link out to Shipping Rules so
  * an admin never accidentally edits a global rule from a method modal.
  */
@@ -22,8 +22,8 @@ class MethodGuardrailRulesTable extends AbstractMethodRuleTable
     public function table(Table $table): Table
     {
         return $table
-            ->heading('1. Guardrails & Options')
-            ->description('Every matching guardrail applies first (holds, price limits, blocks, and special services). Order does not matter.')
+            ->heading('1. Policies')
+            ->description('Every matching policy applies first (holds, price limits, blocks, and special services). Order does not matter.')
             ->query(
                 ShippingRule::query()
                     ->inGroup(ShippingRuleGroup::Guardrail)
@@ -40,7 +40,8 @@ class MethodGuardrailRulesTable extends AbstractMethodRuleTable
             ->paginated(false)
             ->columns(array_filter([
                 TextColumn::make('name')
-                    ->searchable(),
+                    ->searchable()
+                    ->wrap(),
                 TextColumn::make('scope')
                     ->label('Scope')
                     ->badge()
@@ -59,7 +60,7 @@ class MethodGuardrailRulesTable extends AbstractMethodRuleTable
                 $this->makeInlineCreateAction(
                     ShippingRuleGroup::Guardrail,
                     'add_guardrail',
-                    'Add guardrail',
+                    'Add policy',
                 ),
             ])
             ->recordActions([
@@ -79,7 +80,7 @@ class MethodGuardrailRulesTable extends AbstractMethodRuleTable
                         && $this->canUpdateRule($record)),
                 $this->makeReadOnlyViewAction(),
             ])
-            ->emptyStateHeading('No Guardrails & Options')
-            ->emptyStateDescription('No guardrails currently apply to this shipping method.');
+            ->emptyStateHeading('No policies')
+            ->emptyStateDescription('No policies currently apply to this shipping method.');
     }
 }

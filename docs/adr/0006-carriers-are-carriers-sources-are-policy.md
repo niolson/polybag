@@ -61,8 +61,8 @@ Shopify (decisions 7 and 8). *Also compare* is stored but not
 yet offered or applied (Part 2).
 
 Amended 2026-12-04 (`shipping-rules-redesign/01`, `/02`): drops *Only by rules*
-(`excluded_from_rate_shopping`) and rewrites decision 7 into the two-group shipping-rule
-model (**Guardrails & Options** and **Service Routing**) and the updated package-level
+(`excluded_from_rate_shopping`) and rewrites decision 7 into the two-type shipping-rule
+model (**Policies** and **Service Routing**) and the updated package-level
 allowance definition (*method default services + active services introduced by matching
 Service Routing rules, through the method's allowed postage sources*). See
 [the shipping rules redesign PRD](../issues/shipping-rules-redesign/PRD.md).
@@ -320,8 +320,8 @@ within the method's allowed postage sources.** *Rewritten 2026-12-04
   for that matching package only, enforcing active-service, active-carrier, PO Box/military,
   address-length, and postage-source consent gates. A rule never enables a postage source the
   method does not allow, nor a connection that does not sell postage.
-- **Two rule groups:**
-  - **Guardrails & Options** (cumulative; order does not matter; optional shipping method
+- **Two rule types:**
+  - **Policies** (cumulative; order does not matter; optional shipping method
     scope; one or more actions per rule):
     - **Hold for a person** — automation buys nothing for matching packages, naming the rule.
     - **Price limit** — automation skips rates whose quoted total exceeds the USD cap (and
@@ -345,10 +345,10 @@ within the method's allowed postage sources.** *Rewritten 2026-12-04
       offer among its targets (or explicit *Shopify's automatic choice*). When none qualifies,
       **stops and holds for a person** naming the rule and why — never falls through to
       lower-priority routing rules or rate shopping; packers can still buy on Ship.
-    - **Also rate-shop** *(additive; no priority order)* — quotes and includes its services
+    - **Also rate-shop** *(stacks; not priority-ordered)* — quotes and includes its services
       in the method's rate-shopping pool (and in the fallback pool if every matching *Prefer*
       falls through), from priced sources only (never Shopify).
-- **Guardrails always win over Service Routing:** Holds, Blocks, and Price limits apply
+- **Policies always win over Service Routing:** Holds, Blocks, and Price limits apply
   before routing selection. Rules are evaluated once per Package per operation into an
   immutable `ShippingRulePlan`.
 - A shipment with no method allows nothing, so no rule picks for it (decision 12).

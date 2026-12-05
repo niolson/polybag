@@ -472,7 +472,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
     /**
      * Resolve package-level special services and rule attribution for any
-     * service added or upgraded by a matching Guardrails & Options rule.
+     * service added or upgraded by a matching Policy.
      *
      * @param  array{required: array<int, string>, default: array<int, string>, requested: array<int, string>, methodByMode: array{required: array<int, string>, default: array<int, string>}, productRequired: Collection<string, int>}  $details
      * @param  Collection<string, string>  $serviceNames

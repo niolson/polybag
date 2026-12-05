@@ -19,7 +19,7 @@ use Illuminate\Support\Collection;
 /**
  * Resolves which special service codes apply to a package, combining
  * shipping-method policy (the shipping_method_special_service pivot),
- * matching Guardrails & Options shipping rules, and product-compliance
+ * matching Policies, and product-compliance
  * requirements (contains_alcohol / hazmat_class).
  */
 class SpecialServiceResolver

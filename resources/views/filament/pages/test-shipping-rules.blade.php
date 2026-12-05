@@ -82,7 +82,7 @@
                 </dl>
             </x-filament::section>
 
-            {{-- Guardrails & Options summary: Special services, Blocked, Price caps --}}
+            {{-- Policies summary: Special services, Blocked, Price limits --}}
             <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
                 {{-- Special services added --}}
                 <x-filament::section compact>
@@ -173,10 +173,10 @@
                     @endif
                 </x-filament::section>
 
-                {{-- Price caps --}}
+                {{-- Price limits --}}
                 <x-filament::section compact>
                     <x-slot name="heading">
-                        Price Caps ({{ count($result['priceCaps']) }})
+                        Price Limits ({{ count($result['priceCaps']) }})
                     </x-slot>
 
                     @if ($result['priceCaps'] === [])
@@ -396,7 +396,7 @@
                             <thead>
                                 <tr class="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
                                     <th class="py-2 pr-4">Rule</th>
-                                    <th class="py-2 pr-4">Group</th>
+                                    <th class="py-2 pr-4">Type</th>
                                     <th class="py-2 pr-4">Outcome</th>
                                     <th class="py-2">Detail</th>
                                 </tr>
