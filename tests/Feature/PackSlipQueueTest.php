@@ -91,40 +91,38 @@ it('does not list a shipped Shipment', function (): void {
     expect(queuedIds())->toBe([]);
 });
 
-it('orders expedited first, then oldest first, counting no shipping method as standard', function (): void {
-    $expedited = ShippingMethod::factory()->create(['is_expedited' => true]);
-    $standard = ShippingMethod::factory()->create(['is_expedited' => false]);
+it('orders oldest first, including shipments without a shipping method', function (): void {
+    $method = ShippingMethod::factory()->create();
 
-    $oldStandard = Shipment::factory()->create(['shipping_method_id' => $standard->id, 'created_at' => now()->subDays(3)]);
+    $oldest = Shipment::factory()->create(['shipping_method_id' => $method->id, 'created_at' => now()->subDays(3)]);
     $noMethod = Shipment::factory()->withoutShippingMethod()->create(['created_at' => now()->subDays(2)]);
-    $newExpedited = Shipment::factory()->create(['shipping_method_id' => $expedited->id, 'created_at' => now()->subDay()]);
-    $newStandard = Shipment::factory()->create(['shipping_method_id' => $standard->id, 'created_at' => now()]);
+    $newest = Shipment::factory()->create(['shipping_method_id' => $method->id, 'created_at' => now()]);
 
-    expect(queuedIds())->toBe([$newExpedited->id, $oldStandard->id, $noMethod->id, $newStandard->id]);
+    expect(queuedIds())->toBe([$oldest->id, $noMethod->id, $newest->id]);
 });
 
-it('takes the next N by urgency whichever Client they belong to', function (): void {
+it('takes the next N oldest shipments whichever Client they belong to', function (): void {
     $clientA = Client::factory()->create(['name' => 'Acme']);
     $clientB = Client::factory()->create(['name' => 'Bolt']);
-    $standard = ShippingMethod::factory()->create(['is_expedited' => false]);
-    $expedited = ShippingMethod::factory()->create(['is_expedited' => true]);
 
-    $backlog = collect(range(1, 4))->map(fn (int $days): Shipment => Shipment::factory()->create([
-        'client_id' => $clientA->id,
-        'shipping_method_id' => $standard->id,
-        'created_at' => now()->subDays(10 + $days),
-    ]));
-    $rush = Shipment::factory()->create([
+    $oldestB = Shipment::factory()->create([
         'client_id' => $clientB->id,
-        'shipping_method_id' => $expedited->id,
+        'created_at' => now()->subDays(20),
+    ]);
+    $olderA = Shipment::factory()->create([
+        'client_id' => $clientA->id,
+        'created_at' => now()->subDays(15),
+    ]);
+    $middleA = Shipment::factory()->create([
+        'client_id' => $clientA->id,
+        'created_at' => now()->subDays(10),
+    ]);
+    Shipment::factory()->create([
+        'client_id' => $clientA->id,
         'created_at' => now(),
     ]);
 
-    $next = app(PackSlipQueue::class)->next(3);
-
-    expect($next)->toHaveCount(3)
-        ->and($next[0])->toBe($rush->id)
-        ->and($backlog->pluck('id')->all())->toContain($next[1], $next[2]);
+    expect(app(PackSlipQueue::class)->next(3))->toBe([$oldestB->id, $olderA->id, $middleA->id]);
 });
 
 it('takes the next N within the filters, and fewer when fewer are waiting', function (): void {
@@ -150,19 +148,18 @@ it('filters by Client, Channel and Shipping Method', function (): void {
         ->and(queuedIds(new PackSlipQueueFilters(shippingMethodId: $method->id)))->toBe([$byMethod->id]);
 });
 
-it('groups a run by Client name, keeping urgency order within each Client', function (): void {
+it('groups a run by Client name, keeping oldest-first order within each Client', function (): void {
     $zulu = Client::factory()->create(['name' => 'Zulu']);
     $alpha = Client::factory()->create(['name' => 'Alpha']);
-    $expedited = ShippingMethod::factory()->create(['is_expedited' => true]);
 
-    $zuluRush = Shipment::factory()->create(['client_id' => $zulu->id, 'shipping_method_id' => $expedited->id, 'created_at' => now()]);
+    $zuluNew = Shipment::factory()->create(['client_id' => $zulu->id, 'created_at' => now()]);
     $alphaOld = Shipment::factory()->create(['client_id' => $alpha->id, 'created_at' => now()->subDays(5)]);
     $zuluOld = Shipment::factory()->create(['client_id' => $zulu->id, 'created_at' => now()->subDays(4)]);
     $alphaNew = Shipment::factory()->create(['client_id' => $alpha->id, 'created_at' => now()->subDay()]);
 
-    $run = app(PackSlipQueue::class)->run([$zuluOld->id, $alphaNew->id, $zuluRush->id, $alphaOld->id]);
+    $run = app(PackSlipQueue::class)->run([$zuluOld->id, $alphaNew->id, $zuluNew->id, $alphaOld->id]);
 
-    expect($run->shipmentIds)->toBe([$alphaOld->id, $alphaNew->id, $zuluRush->id, $zuluOld->id]);
+    expect($run->shipmentIds)->toBe([$alphaOld->id, $alphaNew->id, $zuluOld->id, $zuluNew->id]);
 });
 
 it('drops Shipments no longer open from a run', function (): void {

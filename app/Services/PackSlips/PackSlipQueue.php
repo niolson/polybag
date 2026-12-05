@@ -10,7 +10,6 @@ use App\Enums\ShipmentStatus;
 use App\Models\PickBatch;
 use App\Models\PickBatchShipment;
 use App\Models\Shipment;
-use App\Models\ShippingMethod;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
@@ -18,16 +17,15 @@ use Illuminate\Support\Collection;
 /**
  * Which open Shipments still need a pack slip, and in what order.
  *
- * Selection is by urgency alone: expedited first, then oldest. Client plays no part,
- * so one Client's backlog never holds back another's expedited orders. Once chosen, a
- * run is grouped by Client for the paper. The Print Pack Slips page, "Print next N",
+ * Selection is oldest first across all Clients. Once chosen, a run is grouped
+ * by Client for the paper. The Print Pack Slips page, "Print next N",
  * "Print selected", Reprint and View all go through here, so they cannot disagree.
  */
 class PackSlipQueue
 {
     /**
      * Open Shipments never printed or whose slip is out of date, outside any
-     * in-progress pick batch, most urgent first.
+     * in-progress pick batch, oldest first.
      *
      * @return Builder<Shipment>
      */
@@ -58,13 +56,13 @@ class PackSlipQueue
             ->whereDoesntHave('pickBatchShipments', $this->inActiveBatch(...));
 
         return match ($tab) {
-            PackSlipQueueTab::NotPrinted => $this->inUrgencyOrder($query),
+            PackSlipQueueTab::NotPrinted => $this->inQueueOrder($query),
             PackSlipQueueTab::Printed => $this->inPrintedOrder($query),
         };
     }
 
     /**
-     * The IDs of the top N Shipments waiting, in urgency order.
+     * The IDs of the top N Shipments waiting, oldest first.
      *
      * @return list<int>
      */
@@ -102,13 +100,13 @@ class PackSlipQueue
 
     /**
      * The given Shipments as a run for the paper: grouped by Client in name order,
-     * urgency order kept within each Client. Shipments no longer open are dropped.
+     * oldest first within each Client. Shipments no longer open are dropped.
      *
      * @param  array<int, int>  $shipmentIds
      */
     public function run(array $shipmentIds): PackSlipRun
     {
-        $shipments = $this->inUrgencyOrder(
+        $shipments = $this->inQueueOrder(
             Shipment::query()
                 ->whereKey($shipmentIds)
                 ->where('status', ShipmentStatus::Open)
@@ -151,18 +149,14 @@ class PackSlipQueue
     }
 
     /**
-     * Expedited first (a Shipment with no shipping method counts as standard),
-     * then oldest first.
+     * Oldest first, with ID as a stable tie-breaker.
      *
      * @param  Builder<Shipment>  $query
      * @return Builder<Shipment>
      */
-    private function inUrgencyOrder(Builder $query): Builder
+    private function inQueueOrder(Builder $query): Builder
     {
         return $query
-            ->orderByDesc(ShippingMethod::query()
-                ->selectRaw('COALESCE(MAX(is_expedited), 0)')
-                ->whereColumn('shipping_methods.id', 'shipments.shipping_method_id'))
             ->orderBy('shipments.created_at')
             ->orderBy('shipments.id');
     }

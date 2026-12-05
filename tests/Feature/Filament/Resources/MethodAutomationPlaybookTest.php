@@ -70,7 +70,7 @@ it('shows "Also used by rules" on the Method Services tab for active routing tar
         ->create(['name' => 'Hawaii Priority', 'enabled' => true]);
 
     $alsoRule = ShippingRule::factory()
-        ->alsoRateShop([$extraService])
+        ->alsoRateShop([$extraService, $upsExtra = CarrierService::factory()->for($ups)->create(['name' => 'UPS Worldwide Saver', 'service_code' => '65'])])
         ->forMethods($method)
         ->create(['name' => 'Heavy Priority', 'enabled' => true]);
 
@@ -87,6 +87,8 @@ it('shows "Also used by rules" on the Method Services tab for active routing tar
     ])
         ->assertSee('Also used by rules')
         ->assertSee('USPS Priority Mail')
+        ->assertSee('UPS Worldwide Saver')
+        ->assertDontSee('UPS UPS Worldwide Saver')
         ->assertSee('Hawaii Priority')
         ->assertSee('(Acme Co)')
         ->assertSee('Heavy Priority')
@@ -98,9 +100,12 @@ it('shows "Also used by rules" on the Method Services tab for active routing tar
     /** @var CarrierServicesRelationManager $instance */
     $instance = $component->instance();
     $entries = $instance->alsoUsedByRules();
-    expect($entries)->toHaveCount(1)
-        ->and($entries[0]['service_id'])->toBe($extraService->id)
-        ->and(array_column($entries[0]['rules'], 'name'))->toBe(['Hawaii Priority', 'Heavy Priority']);
+    expect($entries)->toHaveCount(2)
+        ->and($entries[0]['service_id'])->toBe($upsExtra->id)
+        ->and($entries[0]['display_name'])->toBe('UPS Worldwide Saver')
+        ->and($entries[1]['service_id'])->toBe($extraService->id)
+        ->and($entries[1]['display_name'])->toBe('USPS Priority Mail')
+        ->and(array_column($entries[1]['rules'], 'name'))->toBe(['Hawaii Priority', 'Heavy Priority']);
 
     // Disable one rule -> only the remaining enabled rule shows.
     $preferRule->update(['enabled' => false]);
@@ -377,11 +382,16 @@ it('renders the Method Defaults summary with default services, postage sources, 
         ->assertSuccessful()
         ->assertSee('3. Method Defaults')
         ->assertSee('Default rate-shopped services (2)')
-        ->assertSee('USPS USPS Ground Advantage')
-        ->assertSee('UPS UPS Ground')
+        ->assertSee('USPS Ground Advantage')
+        ->assertDontSee('USPS USPS Ground Advantage')
+        ->assertSee('UPS Ground')
+        ->assertDontSee('UPS UPS Ground')
         ->assertSee('Amazon Buy Shipping')
         ->assertSee('OTDR protection required for:')
+        ->assertSee('Delivery Deadline')
+        ->assertSee('Default delivery commitment:')
         ->assertSee('3 business days')
+        ->assertSee('If no rate arrives on time (automation):')
         ->assertSee('Leave for a person to ship');
 });
 

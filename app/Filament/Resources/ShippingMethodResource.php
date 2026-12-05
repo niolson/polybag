@@ -39,44 +39,43 @@ class ShippingMethodResource extends Resource
                 Forms\Components\TextInput::make('name')
                     ->required()
                     ->maxLength(255),
-                Forms\Components\TextInput::make('commitment_days')
-                    ->label('Delivery Commitment (Business Days)')
-                    ->numeric()
-                    ->minValue(1)
-                    ->live(onBlur: true)
-                    ->helperText('Sets the due-by date for shipments whose order does not give a deliver-by date, counted in business days from when the label is bought. Automated purchases buy the cheapest rate that arrives by the due-by date. Leave blank for no due-by date beyond what the order gives.'),
                 Forms\Components\Toggle::make('active')
+                    ->inline(false)
                     ->default(true),
-                Forms\Components\Toggle::make('is_expedited')
-                    ->label('Expedited')
-                    ->helperText('When enabled, shipments with this method are prioritized in auto-generated pick batches.')
-                    ->default(false),
-                Section::make('Automated Purchases')
-                    ->description('What batch ship, auto-ship and shipping rules insist on before buying a label for an order on this method. A person on the Ship page sees every rate, marked, and can still choose any of them.')
+                Section::make('Delivery Deadline')
+                    ->description('Used to mark on-time rates on the Ship page and guide automated purchases (batch ship, auto-ship, and rules).')
+                    ->columns(2)
                     ->schema([
-                        // `project-review/20`: a rule naming Shopify, or Shopify
-                        // being the method's only choice, is the operator's
-                        // consent to a blind purchase, and it wins over the
-                        // on-time requirement. Say so where the requirement is set.
-                        Callout::make('Shopify Shipping is bought without a delivery date')
-                            ->key('shopify_due_by_notice')
-                            ->warning()
-                            ->description('When a shipping rule names Shopify Shipping, or it is this method\'s only choice, automated purchases buy it even for an order with a due-by date, and Shopify may choose a service that arrives late. Shopify keeps the buyer\'s checkout delivery method where it can, then the shop\'s preferred carrier and service, so set those in the Shopify admin.')
-                            ->visible(fn (?ShippingMethod $record, Get $get): bool => self::warnsOfUndatedShopifyPurchases($record, $get)),
+                        Forms\Components\TextInput::make('commitment_days')
+                            ->label('Default delivery commitment')
+                            ->numeric()
+                            ->minValue(1)
+                            ->suffix('business days')
+                            ->placeholder('None')
+                            ->live(onBlur: true)
+                            ->helperText('Used when an order has no deliver-by date, counted from label purchase. Automation buys the cheapest on-time rate.'),
                         // `excludes_late_rates` only decides the fallback: an
                         // on-time rate always outranks a late one whenever
                         // there is a due-by date (RateSelector::classify()).
                         Forms\Components\Radio::make('excludes_late_rates')
-                            ->label('When no rate arrives by the due-by date')
+                            ->label('If no rate arrives on time (automation)')
                             ->boolean(
-                                trueLabel: 'Leave it for a person to ship',
+                                trueLabel: 'Leave for a person to ship',
                                 falseLabel: 'Buy the cheapest late rate',
                             )
                             ->default(true)
                             ->live()
-                            ->helperText(fn (Get $get): string => 'Applies only to a shipment with a due-by date, from the order or from the delivery commitment above. Rates that give no delivery date count as late. '
-                                .'Amazon orders with no due-by date are always left for a person under the first choice.'
-                                .(filled($get('commitment_days')) ? '' : ' With no delivery commitment, this applies only to orders that give their own deliver-by date.')),
+                            ->helperText('Rates without a delivery date count as late. With "Leave for a person to ship", Amazon orders with no due-by date are also held. On the Ship page, people still see every rate.'),
+                        // `project-review/20`: a rule naming Shopify, or Shopify
+                        // being the method's only choice, is the operator's
+                        // consent to a blind purchase, and it wins over the
+                        // on-time requirement. Say so where the requirement is set.
+                        Callout::make('Shopify Shipping has no delivery date')
+                            ->key('shopify_due_by_notice')
+                            ->warning()
+                            ->description('If a rule chooses Shopify Shipping, or it is the method\'s only postage source, automation buys it even when the order has a due-by date, and Shopify may pick a service that arrives late. Set preferred carriers and services in the Shopify admin.')
+                            ->visible(fn (?ShippingMethod $record, Get $get): bool => self::warnsOfUndatedShopifyPurchases($record, $get))
+                            ->columnSpanFull(),
                     ])
                     ->columnSpanFull(),
             ]);
@@ -102,15 +101,11 @@ class ShippingMethodResource extends Resource
                 Tables\Columns\TextColumn::make('name')
                     ->searchable(),
                 Tables\Columns\TextColumn::make('commitment_days')
-                    ->label('Delivery Commitment (Days)')
+                    ->label('Delivery commitment (business days)')
                     ->numeric()
                     ->sortable(),
                 Tables\Columns\IconColumn::make('active')
                     ->boolean(),
-                Tables\Columns\IconColumn::make('is_expedited')
-                    ->label('Expedited')
-                    ->boolean()
-                    ->toggleable(isToggledHiddenByDefault: true),
                 Tables\Columns\TextColumn::make('created_at')
                     ->dateTime('M j, Y g:i A', timezone: Location::timezone())
                     ->sortable()

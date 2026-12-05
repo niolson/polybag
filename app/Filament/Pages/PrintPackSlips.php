@@ -146,9 +146,7 @@ class PrintPackSlips extends Page implements HasTable
                 Tables\Columns\TextColumn::make('channel.name')
                     ->label('Channel'),
                 Tables\Columns\TextColumn::make('shippingMethod.name')
-                    ->label('Shipping Method')
-                    ->badge(fn (Shipment $record): bool => (bool) $record->shippingMethod?->is_expedited)
-                    ->color(fn (Shipment $record): ?string => $record->shippingMethod?->is_expedited ? 'warning' : null),
+                    ->label('Shipping Method'),
                 Tables\Columns\TextColumn::make('full_name')
                     ->label('Name')
                     ->state(fn (Shipment $record): string => trim("{$record->first_name} {$record->last_name}")),

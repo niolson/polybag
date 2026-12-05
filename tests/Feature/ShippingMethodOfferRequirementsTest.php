@@ -374,14 +374,17 @@ it('saves the on-time requirement from the shipping method form, which no longer
     Livewire::test(EditShippingMethod::class, ['record' => $method->id])
         ->assertFormSet(['excludes_late_rates' => true])
         ->assertFormFieldDoesNotExist('otdr_protection_orders')
-        ->assertSeeText('When no rate arrives by the due-by date')
+        ->assertFormFieldDoesNotExist('is_expedited')
+        ->assertSeeText('Delivery Deadline')
+        ->assertSeeText('If no rate arrives on time (automation)')
         ->assertSeeText('Buy the cheapest late rate')
         ->fillForm(['excludes_late_rates' => 0])
         ->call('save')
         ->assertHasNoFormErrors();
 
     expect($method->refresh()->excludes_late_rates)->toBeFalse()
-        ->and(Schema::hasColumn('shipping_methods', 'otdr_protection_orders'))->toBeFalse();
+        ->and(Schema::hasColumn('shipping_methods', 'otdr_protection_orders'))->toBeFalse()
+        ->and(Schema::hasColumn('shipping_methods', 'is_expedited'))->toBeFalse();
 });
 
 it('offers OTDR protection on the Amazon Buy Shipping row only, and saves it there', function (): void {
@@ -461,27 +464,18 @@ it('refuses OTDR protection on a source other than Amazon Buy Shipping', functio
     ShippingMethodPostageSource::factory()->shopify()->create(['otdr_protection_orders' => [OtdrProtectedOrders::Prime]]);
 })->throws(DomainException::class, 'Only Amazon Buy Shipping offers can be OTDR-protected');
 
-it('warns that Shopify Shipping is bought without a delivery date when the method allows it and orders can have a due-by date', function (): void {
+it('warns that Shopify Shipping has no delivery date when the method allows it and orders can have a due-by date', function (): void {
     $this->actingAs(User::factory()->admin()->create());
     $method = ShippingMethod::factory()->create(['commitment_days' => null, 'excludes_late_rates' => true]);
     ShippingMethodPostageSource::factory()->shopify()->for($method)->create();
 
     Livewire::test(EditShippingMethod::class, ['record' => $method->id])
-        ->assertSeeText('Shopify Shipping is bought without a delivery date')
+        ->assertSeeText('Shopify Shipping has no delivery date')
+        ->assertSeeText('Shopify may pick a service that arrives late')
         ->fillForm(['excludes_late_rates' => 0])
-        ->assertDontSeeText('Shopify Shipping is bought without a delivery date')
+        ->assertDontSeeText('Shopify Shipping has no delivery date')
         ->fillForm(['commitment_days' => 3])
-        ->assertSeeText('Shopify Shipping is bought without a delivery date');
-});
-
-it('says the late-rate fallback reaches only orders with their own deliver-by date when the method has no commitment', function (): void {
-    $this->actingAs(User::factory()->admin()->create());
-    $method = ShippingMethod::factory()->create(['commitment_days' => null]);
-
-    Livewire::test(EditShippingMethod::class, ['record' => $method->id])
-        ->assertSeeText('this applies only to orders that give their own deliver-by date')
-        ->fillForm(['commitment_days' => 3])
-        ->assertDontSeeText('this applies only to orders that give their own deliver-by date');
+        ->assertSeeText('Shopify Shipping has no delivery date');
 });
 
 it('does not warn about Shopify Shipping on a method that does not allow it', function (): void {
@@ -489,7 +483,7 @@ it('does not warn about Shopify Shipping on a method that does not allow it', fu
     $method = ShippingMethod::factory()->create(['commitment_days' => 3, 'excludes_late_rates' => true]);
 
     Livewire::test(EditShippingMethod::class, ['record' => $method->id])
-        ->assertDontSeeText('Shopify Shipping is bought without a delivery date');
+        ->assertDontSeeText('Shopify Shipping has no delivery date');
 });
 
 it('no longer keeps the requirements on the Amazon connection', function (): void {

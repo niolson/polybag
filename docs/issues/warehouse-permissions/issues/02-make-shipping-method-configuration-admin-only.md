@@ -15,7 +15,7 @@ policies on 2026-11-11:
 
 | Part of the method | Manager today | Enforced by |
 |---|---|---|
-| The method form: name, delivery commitment, active, expedited, due-by exclusion; creating and deleting methods | Edits | `ShippingMethodPolicy`, Manager for everything |
+| The method form: name, delivery commitment, active, due-by exclusion; creating and deleting methods | Edits | `ShippingMethodPolicy`, Manager for everything |
 | Aliases tab | Adds, edits, deletes | Nothing: `ShippingMethodAlias` has no policy |
 | Shipping Rules tab | Adds, edits, deletes | Nothing: `ShippingRule` has no policy |
 | Postage Sources tab, including OTDR protection | Sees, cannot change | `ShippingMethodPostageSourcePolicy` |

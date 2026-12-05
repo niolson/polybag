@@ -16,13 +16,11 @@ class ShippingMethod extends Model
         'name',
         'commitment_days',
         'active',
-        'is_expedited',
         'excludes_late_rates',
     ];
 
     protected $casts = [
         'active' => 'boolean',
-        'is_expedited' => 'boolean',
         'excludes_late_rates' => 'boolean',
     ];
 

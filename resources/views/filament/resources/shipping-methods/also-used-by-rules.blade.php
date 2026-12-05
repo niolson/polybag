@@ -17,7 +17,7 @@
                     >
                         <div class="flex flex-wrap items-baseline gap-2">
                             <span class="font-medium text-gray-950 dark:text-white">
-                                {{ $entry['carrier_label'] }} {{ $entry['service_name'] }}
+                                {{ $entry['display_name'] }}
                             </span>
                             <span class="font-mono text-xs text-gray-500 dark:text-gray-400">
                                 {{ $entry['service_code'] }}
