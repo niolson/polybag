@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Contracts\AsyncRateQuoting;
 use App\Contracts\BlindPurchaseSource;
 use App\Contracts\CarrierAdapterInterface;
-use App\Contracts\DeclaresSellableServices;
 use App\Contracts\LimitsAddressFieldLengths;
 use App\Contracts\PostageOfferSource;
 use App\DataTransferObjects\Customs\ResolvedCustomsTerms;
@@ -37,7 +36,6 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
-use App\Models\SourceServiceMapping;
 use App\Models\SpecialService;
 use App\Services\Carriers\AmazonBuyShippingAdapter;
 use App\Services\Carriers\CarrierRegistry;
@@ -46,6 +44,7 @@ use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\PostageSourceResolver;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
+use App\Services\Shipping\CandidateServiceResolver;
 use App\Services\Shipping\ContentsFilter;
 use App\Services\Shipping\DutiesTermsFilter;
 use App\Services\Shipping\PackagingFilter;
@@ -670,8 +669,9 @@ class ShippingRateService
         $serviceNames = SpecialService::whereIn('code', [...$requiredCodes, ...$defaultCodes])
             ->pluck('name', 'code');
 
-        $defaultServiceIds = $this->methodDefaultServiceIds($shippingMethod);
-        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination, $plan, $defaultServiceIds);
+        $candidateResolver = app(CandidateServiceResolver::class);
+        $defaultServiceIds = $candidateResolver->methodDefaultServiceIds($shippingMethod);
+        $methodServices = $candidateResolver->activeServicesForDestination($shippingMethod, $destination, $plan, $defaultServiceIds);
 
         // A method may list nothing when Shopify may choose for itself, or
         // when it asks Amazon Buy Shipping, whose services are discovered
@@ -768,18 +768,8 @@ class ShippingRateService
         ?ShippingRulePlan $plan = null,
     ): array {
         $registry = app(CarrierRegistry::class);
+        $candidateResolver = app(CandidateServiceResolver::class);
         $assignments = [];
-
-        $servicesForKind = function (PostageSourceKind $kind) use ($methodServices, $defaultServiceIds, $plan): Collection {
-            if ($plan === null || $plan->extraCarrierServiceIds === []) {
-                return $methodServices;
-            }
-
-            return $methodServices
-                ->filter(fn (CarrierService $service): bool => in_array($service->id, $defaultServiceIds, true)
-                    || $plan->introducesServiceFor($kind, $service->id))
-                ->values();
-        };
 
         foreach ($sources->candidates as $candidate) {
             $sourceName = $this->registryNameFor($candidate);
@@ -789,7 +779,13 @@ class ShippingRateService
             }
 
             if ($candidate->isChannel() && $candidate->dataSourceType === ShopifySource::class) {
-                $assignment = $this->assignShopify($candidate, $sourceName, $shippingMethod, $servicesForKind(PostageSourceKind::Shopify));
+                $shopifyServices = $candidateResolver->servicesForSourceKind(
+                    $methodServices,
+                    $defaultServiceIds,
+                    $plan,
+                    PostageSourceKind::Shopify,
+                );
+                $assignment = $this->assignShopify($candidate, $sourceName, $shippingMethod, $shopifyServices);
 
                 if ($assignment !== null) {
                     $assignments[] = $assignment;
@@ -808,14 +804,17 @@ class ShippingRateService
                 continue;
             }
 
-            $services = $servicesForKind(PostageSourceKind::Direct)
-                ->filter(fn (CarrierService $service): bool => $service->carrier?->name === $sourceName);
-
-            $adapter = $candidate->isDirect() ? $registry->directAdapterFor($sourceName) : null;
-
-            if ($adapter instanceof DeclaresSellableServices) {
-                $services = $services->filter(fn (CarrierService $service): bool => $adapter->sellsService($service->service_code));
-            }
+            $directServices = $candidateResolver->servicesForSourceKind(
+                $methodServices,
+                $defaultServiceIds,
+                $plan,
+                PostageSourceKind::Direct,
+            );
+            $services = $candidateResolver->directSellableServicesForSource(
+                $directServices,
+                $sourceName,
+                $candidate->isDirect(),
+            );
 
             if ($services->isEmpty()) {
                 continue;
@@ -824,7 +823,7 @@ class ShippingRateService
             $assignments[] = [
                 'candidate' => $candidate,
                 'source' => $sourceName,
-                'services' => $services->values(),
+                'services' => $services,
                 'serviceCodes' => null,
             ];
         }
@@ -849,10 +848,8 @@ class ShippingRateService
             return null;
         }
 
-        $mappings = SourceServiceMapping::forServices(PostageSourceKind::Shopify, $methodServices->pluck('id'));
-        $services = $methodServices
-            ->filter(fn (CarrierService $service): bool => $mappings->has($service->id))
-            ->values();
+        ['services' => $services, 'mappings' => $mappings] = app(CandidateServiceResolver::class)
+            ->shopifyMappedServices($methodServices);
 
         $serviceCodes = $services
             ->map(fn (CarrierService $service): string => ShopifyAdapter::serviceCodeFromMapping($mappings->get($service->id)))
@@ -1506,8 +1503,9 @@ class ShippingRateService
         }
 
         $sources = app(PostageSourceResolver::class)->resolve($package, $shippingMethod, $plan);
-        $defaultServiceIds = $this->methodDefaultServiceIds($shippingMethod);
-        $methodServices = $this->getActiveCarrierServices($shippingMethod, $destination, $plan, $defaultServiceIds);
+        $candidateResolver = app(CandidateServiceResolver::class);
+        $defaultServiceIds = $candidateResolver->methodDefaultServiceIds($shippingMethod);
+        $methodServices = $candidateResolver->activeServicesForDestination($shippingMethod, $destination, $plan, $defaultServiceIds);
 
         return collect($this->assignServices($sources, $shippingMethod, $methodServices, $defaultServiceIds, $plan))
             ->pluck('source')
@@ -1515,56 +1513,5 @@ class ShippingRateService
             ->map(fn (string $name): PostageOfferSource => $registry->get($name))
             ->filter(fn (PostageOfferSource $seller): bool => $seller->isConfigured())
             ->values();
-    }
-
-    /**
-     * @return list<int>
-     */
-    private function methodDefaultServiceIds(ShippingMethod $shippingMethod): array
-    {
-        return $shippingMethod->carrierServices()
-            ->pluck('carrier_services.id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
-    }
-
-    /**
-     * Get active carrier services for a shipping method plus any services
-     * introduced by matching Service Routing rules in `$plan`.
-     * Filters to only include services where both the carrier and the service
-     * are active and eligible for the destination (PO Box / military).
-     *
-     * @param  list<int>|null  $defaultServiceIds
-     * @return Collection<int, CarrierService>
-     */
-    private function getActiveCarrierServices(
-        ShippingMethod $shippingMethod,
-        AddressData $destination,
-        ?ShippingRulePlan $plan = null,
-        ?array $defaultServiceIds = null,
-    ): Collection {
-        $defaultIds = $defaultServiceIds ?? $this->methodDefaultServiceIds($shippingMethod);
-        $extraIds = $plan !== null ? $plan->extraCarrierServiceIds : [];
-        $serviceIds = array_values(array_unique([...$defaultIds, ...$extraIds]));
-
-        if ($serviceIds === []) {
-            return collect();
-        }
-
-        $query = CarrierService::query()
-            ->whereIn('id', $serviceIds)
-            ->active()
-            ->withActiveCarrier()
-            ->with('carrier');
-
-        if ($destination->isPoBox()) {
-            $query->where('can_ship_to_po_boxes', true);
-        }
-
-        if ($destination->isMilitary()) {
-            $query->where('can_ship_to_military_addresses', true);
-        }
-
-        return $query->get();
     }
 }

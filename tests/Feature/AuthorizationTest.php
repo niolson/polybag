@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Filament\Pages\EndOfDay;
 use App\Filament\Pages\ManualShip;
 use App\Filament\Pages\Settings;
+use App\Filament\Pages\TestShippingRules;
 use App\Filament\Pages\UnmappedObservedServices;
 use App\Filament\Pages\UnmappedShippingReferences;
 use App\Filament\Resources\BoxSizeResource\Pages\ListBoxSizes;
@@ -727,6 +728,24 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
             ->and(SpecialServicesRelationManager::canViewForRecord($method, ViewShippingMethod::class))->toBe($sees);
     })->with([
         'Manager' => [Role::Manager, false],
+        'Admin' => [Role::Admin, true],
+    ]);
+
+    it('allows Admin and Manager to access TestShippingRules and forbids Packers', function (Role $role, bool $allowed): void {
+        $this->actingAs(User::factory()->create(['role' => $role]));
+
+        expect(TestShippingRules::canAccess())->toBe($allowed);
+
+        $response = $this->get(TestShippingRules::getUrl());
+
+        if ($allowed) {
+            $response->assertSuccessful();
+        } else {
+            $response->assertForbidden();
+        }
+    })->with([
+        'Packer' => [Role::Packer, false],
+        'Manager' => [Role::Manager, true],
         'Admin' => [Role::Admin, true],
     ]);
 });

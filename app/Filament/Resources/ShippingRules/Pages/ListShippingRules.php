@@ -3,14 +3,17 @@
 namespace App\Filament\Resources\ShippingRules\Pages;
 
 use App\Enums\ShippingRuleGroup;
+use App\Filament\Pages\TestShippingRules;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Resources\ShippingRules\Tables\ShippingRulesTable;
 use App\Models\ShippingRule;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
+use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Support\Components\Attributes\Exposed;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -21,6 +24,12 @@ class ListShippingRules extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('testRules')
+                ->label('Test rules')
+                ->icon(Heroicon::OutlinedBeaker)
+                ->color('gray')
+                ->url(fn (): string => TestShippingRules::getUrl())
+                ->authorize(fn (): bool => TestShippingRules::canAccess()),
             CreateAction::make()
                 ->url(fn (): string => ShippingRuleResource::getUrl(
                     'create',

@@ -333,12 +333,15 @@ class SpecialServiceResolver
      * (`order-currency/01`). Null when no usable value exists, or no stored
      * rate converts it — callers must surface that to the operator rather
      * than guessing.
+     *
+     * Pass `$pinRateDate = false` for read-only previews so converting a
+     * non-USD Shipment does not persist `customs_rate_date`.
      */
-    public function declaredValueForPackage(Package $package): ?float
+    public function declaredValueForPackage(Package $package, bool $pinRateDate = true): ?float
     {
         $value = $this->orderValueForPackage($package);
 
-        return $value === null ? null : $this->inDollars($package, $value);
+        return $value === null ? null : $this->inDollars($package, $value, $pinRateDate);
     }
 
     /**
@@ -369,9 +372,9 @@ class SpecialServiceResolver
         return $itemSum > 0 ? round($itemSum, 2) : null;
     }
 
-    private function inDollars(Package $package, float $value): ?float
+    private function inDollars(Package $package, float $value, bool $pinRateDate = true): ?float
     {
-        $converted = $this->amounts->convert($package->shipment, $value, 'USD', 'the declared value');
+        $converted = $this->amounts->convert($package->shipment, $value, 'USD', 'the declared value', $pinRateDate);
 
         return $converted === null ? null : round($converted->amount, 2);
     }
