@@ -30,10 +30,12 @@ use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\Pages\ListShippingMethods;
 use App\Filament\Resources\ShippingMethodResource\Pages\ViewShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\AliasesRelationManager;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ApplicableShippingRulesRelationManager;
+use App\Filament\Resources\ShippingMethodResource\RelationManagers\AutomationPlaybookRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\CarrierServicesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\PostageSourcesRelationManager;
 use App\Filament\Resources\ShippingMethodResource\RelationManagers\SpecialServicesRelationManager;
+use App\Filament\Resources\ShippingMethodResource\Widgets\MethodGuardrailRulesTable;
+use App\Filament\Resources\ShippingMethodResource\Widgets\MethodRoutingRulesTable;
 use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\EditShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\ListShippingRules;
@@ -49,6 +51,7 @@ use App\Filament\Widgets\ShippedShipmentsChart;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
+use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Location;
 use App\Models\Package;
@@ -668,22 +671,49 @@ describe('a shipping method\'s configuration is Admin-only', function (): void {
         'Admin' => [Role::Admin, true],
     ]);
 
-    it('shows a Manager the rules that apply to a method, read-only', function (string $page): void {
+    it('shows a Manager the Automation Playbook for a method, read-only', function (string $page): void {
         $this->actingAs(User::factory()->manager()->create());
         $method = ShippingMethod::factory()->create();
-        $rule = ShippingRule::factory()->holdForPerson()->forMethods($method)->create(['enabled' => true]);
+        $guardrail = ShippingRule::factory()->holdForPerson()->forMethods($method)->create(['enabled' => true]);
+        $service = CarrierService::factory()->uspsPriority()->create();
+        $routing = ShippingRule::factory()->prefer([$service])->forMethods($method)->priority(1)->create(['enabled' => true]);
+        $routing2 = ShippingRule::factory()->require([$service])->forMethods($method)->priority(2)->create(['enabled' => true]);
 
-        expect(ApplicableShippingRulesRelationManager::canViewForRecord($method, $page))->toBeTrue();
+        expect(AutomationPlaybookRelationManager::canViewForRecord($method, $page))->toBeTrue();
 
-        Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
-            ->assertCanSeeTableRecords([$rule])
-            ->assertActionDoesNotExist(TestAction::make('create')->table())
-            ->assertActionDoesNotExist(TestAction::make('edit')->table($rule))
-            ->assertActionDoesNotExist(TestAction::make('delete')->table($rule))
-            ->call('updateTableColumnState', 'enabled', (string) $rule->getKey(), false);
+        Livewire::test(AutomationPlaybookRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
+            ->assertSuccessful()
+            ->assertSee($guardrail->name)
+            ->assertSee($routing->name);
 
-        expect($rule->fresh())->not->toBeNull()
-            ->and($rule->fresh()->enabled)->toBeTrue();
+        Livewire::test(MethodGuardrailRulesTable::class, [
+            'shippingMethodId' => $method->id,
+            'readOnly' => $page === ViewShippingMethod::class,
+        ])
+            ->assertCanSeeTableRecords([$guardrail])
+            ->assertTableActionHidden('add_guardrail')
+            ->assertTableActionHidden('edit', $guardrail)
+            ->assertTableActionHidden('delete', $guardrail)
+            ->call('updateTableColumnState', 'enabled', (string) $guardrail->getKey(), false);
+
+        $routingWidget = Livewire::test(MethodRoutingRulesTable::class, [
+            'shippingMethodId' => $method->id,
+            'readOnly' => $page === ViewShippingMethod::class,
+        ])
+            ->assertCanSeeTableRecords([$routing, $routing2])
+            ->assertTableActionHidden('add_routing_rule')
+            ->assertTableActionHidden('edit', $routing)
+            ->assertTableActionHidden('delete', $routing)
+            ->call('reorderTable', [$routing2->id, $routing->id]);
+
+        /** @var MethodRoutingRulesTable $routingInstance */
+        $routingInstance = $routingWidget->instance();
+        expect($routingInstance->getTable()->isReorderable())->toBeFalse();
+
+        expect($guardrail->fresh())->not->toBeNull()
+            ->and($guardrail->fresh()->enabled)->toBeTrue()
+            ->and($routing->fresh()->priority)->toBe(1)
+            ->and($routing2->fresh()->priority)->toBe(2);
     })->with([
         'View page' => [ViewShippingMethod::class],
         'Edit page' => [EditShippingMethod::class],

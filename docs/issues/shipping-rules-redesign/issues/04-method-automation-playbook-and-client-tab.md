@@ -1,6 +1,6 @@
 # Method Automation Playbook and Client Rules tab
 
-Status: ready-for-agent
+Status: done
 
 > *Implements [PRD](../PRD.md) decision 1 ("Also used by rules" summary) and decision 4
 > (editable from both Shipping Rules and Shipping Method, plus Client Rules tab). Depends on
@@ -65,3 +65,17 @@ operators a read-only rules view on each Client page.
   - Manager sees the Playbook read-only with all mutation actions hidden/disabled;
   - Client Rules tab lists rules scoped to that client in multi-client mode, is hidden when
     multi-client is off, and provides the pre-filled shortcut for Admins.
+
+## Comments
+
+### 2026-12-05 — Implemented
+
+- Extended `ShippingRuleForm::configure()` with optional `lockedGroup` and `defaultMethodId` parameters plus atomic `createFromFormData()` and `updateFromFormData()` helpers for inline Playbook modals, and updated `CreateShippingRule::fillForm()` to pre-fill `clients` from `?client=<id>` when `multi_client_enabled` is on.
+- Added the read-only **"Also used by rules"** summary below the default services table in `CarrierServicesRelationManager` (`resources/views/filament/resources/shipping-methods/also-used-by-rules.blade.php`), showing active catalog services (with active carriers) introduced by enabled Service Routing rules targeting that method with links to each rule (and client scope in multi-client mode), hidden when empty.
+- Replaced `ApplicableShippingRulesRelationManager` with `AutomationPlaybookRelationManager` on `ShippingMethodResource`, presenting execution order in three parts:
+  1. `MethodGuardrailRulesTable`: method-scoped and all-method Guardrails & Options; all-method rules badged *All methods* and linked out to Shipping Rules (no inline edit/toggle/delete); method-scoped rules have inline **Add guardrail** (pre-scoped to the method), **Edit**, **Toggle enabled**, and **Delete** plus Shopify price-limit warnings.
+  2. `MethodRoutingRulesTable` + `MethodAlsoRateShopRulesTable`: `Prefer` / `Require` rules in priority order with inline **Add routing rule**, **Edit**, **Toggle enabled**, **Delete**, drag-to-reorder priority (preserving unrelated methods' relative order), source-mismatch warnings, and an additive **Also rate-shop** subsection below.
+  3. Read-only **Baseline Policy** summary (`resources/views/filament/resources/shipping-methods/baseline-policy-summary.blade.php`) recapping default rate-shopped services, allowed Postage Sources (including Amazon *any service* and OTDR protection requirements), and delivery commitment / late-rate fallback.
+- Enforced `ShippingRulePolicy` across the Playbook so Managers see the entire Playbook read-only with all mutation controls hidden/disabled.
+- Added read-only `ClientShippingRulesRelationManager` on `ClientResource` (visible when `multi_client_enabled` is on and user can `viewAny` `ShippingRule`), listing client-scoped rules with group, sentence, methods, enabled state, and an Admin-only **Add rule for [Client]** shortcut pre-filling `CreateShippingRule`.
+- Verified with Pint, PHPStan, and Pest (`MethodAutomationPlaybookTest`, `ShippingRuleResourceTest`, `AuthorizationTest`, `ClientResourceTest`, `MethodAsksAmazonTest`, `ServiceRoutingTest`).
