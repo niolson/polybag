@@ -116,6 +116,27 @@
                                 <dd class="mt-1 font-semibold text-primary-600 dark:text-primary-400">{{ $deliverByDate }}</dd>
                             </div>
                         @endif
+                        @if(!empty($specialServices))
+                            <div class="col-span-2" data-testid="package-special-services">
+                                <dt class="font-medium text-gray-500 dark:text-gray-400">Special services</dt>
+                                <dd class="mt-1 flex flex-wrap gap-1.5">
+                                    @foreach($specialServices as $specialService)
+                                        @if(!empty($specialService['ruleName']))
+                                            <span title="Added by shipping rule “{{ $specialService['ruleName'] }}” — cannot be removed on this page">
+                                                <x-filament::badge color="success" size="sm" icon="heroicon-m-lock-closed">{{ $specialService['name'] }} — via {{ $specialService['ruleName'] }}</x-filament::badge>
+                                            </span>
+                                        @else
+                                            <x-filament::badge color="gray" size="sm">{{ $specialService['name'] }}</x-filament::badge>
+                                        @endif
+                                    @endforeach
+                                </dd>
+                                @if(collect($specialServices)->contains(fn (array $service): bool => !empty($service['ruleName'])))
+                                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                        Rule-added special services apply automatically and cannot be removed here.
+                                    </p>
+                                @endif
+                            </div>
+                        @endif
                     </dl>
                 </x-filament::section>
 
@@ -404,11 +425,23 @@
                                                     'shopify' => 'via Shopify',
                                                     default => null,
                                                 };
+                                                $ruleAnnotations = $rate['ruleAnnotations'] ?? [];
                                             @endphp
                                             @if($resoldVia)
                                                 {{-- The carrier shown is the one carrying the parcel; the
                                                      postage is bought from the channel, not on our account. --}}
                                                 <x-filament::badge color="gray" size="sm">{{ $resoldVia }}</x-filament::badge>
+                                            @endif
+                                            @if(!empty($ruleAnnotations['selected']['label']))
+                                                <x-filament::badge color="primary" size="sm" data-testid="rate-selected-badge">{{ $ruleAnnotations['selected']['label'] }}</x-filament::badge>
+                                            @endif
+                                            @if(!empty($ruleAnnotations['addedBy']))
+                                                <x-filament::badge color="info" size="sm" data-testid="rate-added-badge">Added by: {{ implode(', ', array_column($ruleAnnotations['addedBy'], 'ruleName')) }}</x-filament::badge>
+                                            @endif
+                                            @if(!empty($ruleAnnotations['skippedByAutomation']))
+                                                <span title="Automation will not buy this rate, but you can still select and buy it here">
+                                                    <x-filament::badge color="warning" size="sm" data-testid="rate-skipped-badge">Skipped by automation: {{ implode(', ', array_column($ruleAnnotations['skippedByAutomation'], 'ruleName')) }}</x-filament::badge>
+                                                </span>
                                             @endif
                                             @if($inactiveReason)
                                                 <x-filament::badge color="gray" size="sm">Inactive</x-filament::badge>
@@ -453,11 +486,23 @@
                                         @if(!empty($rate['specialServices']['applied']) || !empty($rate['specialServices']['stripped']))
                                             <div class="flex flex-wrap gap-1 mt-1">
                                                 @foreach($rate['specialServices']['applied'] ?? [] as $serviceName)
-                                                    <x-filament::badge color="success" size="sm">{{ $serviceName }}</x-filament::badge>
+                                                    @php
+                                                        $serviceRule = $rate['specialServices']['ruleAttribution'][$serviceName] ?? null;
+                                                    @endphp
+                                                    @if($serviceRule)
+                                                        <span title="Added by shipping rule “{{ $serviceRule['ruleName'] }}” — cannot be removed on this page">
+                                                            <x-filament::badge color="success" size="sm" icon="heroicon-m-lock-closed">{{ $serviceName }} — via {{ $serviceRule['ruleName'] }}</x-filament::badge>
+                                                        </span>
+                                                    @else
+                                                        <x-filament::badge color="success" size="sm">{{ $serviceName }}</x-filament::badge>
+                                                    @endif
                                                 @endforeach
                                                 @foreach($rate['specialServices']['stripped'] ?? [] as $serviceName)
-                                                    <span title="Not available for this carrier service — the label will be purchased without it">
-                                                        <x-filament::badge color="gray" size="sm"><s>{{ $serviceName }}</s></x-filament::badge>
+                                                    @php
+                                                        $serviceRule = $rate['specialServices']['ruleAttribution'][$serviceName] ?? null;
+                                                    @endphp
+                                                    <span title="{{ $serviceRule ? "Requested by shipping rule “{$serviceRule['ruleName']}”, but not available for this carrier service — the label will be purchased without it" : 'Not available for this carrier service — the label will be purchased without it' }}">
+                                                        <x-filament::badge color="gray" size="sm"><s>{{ $serviceName }}@if($serviceRule) — via {{ $serviceRule['ruleName'] }}@endif</s></x-filament::badge>
                                                     </span>
                                                 @endforeach
                                             </div>
@@ -469,6 +514,38 @@
                                     </div>
                                 </label>
                             @endforeach
+                        </div>
+                    @endif
+
+                    @if(!empty($hiddenOffers) && ($hiddenOffers['count'] ?? 0) > 0)
+                        @php
+                            $hiddenCount = (int) $hiddenOffers['count'];
+                            $hiddenQuoted = (int) ($hiddenOffers['quotedCount'] ?? $hiddenCount);
+                            $hiddenBlind = (int) ($hiddenOffers['blindCount'] ?? 0);
+                            $hiddenNoun = match (true) {
+                                $hiddenBlind === 0 => str('rate')->plural($hiddenCount),
+                                $hiddenQuoted === 0 => str('option')->plural($hiddenCount),
+                                default => str('offer')->plural($hiddenCount),
+                            };
+                            $hiddenRuleWord = str('rule')->plural(count($hiddenOffers['ruleNames'] ?? []));
+                        @endphp
+                        <div class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300" data-testid="hidden-rates-notice">
+                            <div class="flex items-center gap-1.5">
+                                <x-filament::icon icon="heroicon-o-eye-slash" class="h-4 w-4 flex-shrink-0 text-gray-400 dark:text-gray-500" />
+                                <span>
+                                    {{ $hiddenCount }} {{ $hiddenNoun }} hidden by {{ $hiddenRuleWord }}:
+                                    <span class="font-medium text-gray-900 dark:text-white">{{ implode(', ', $hiddenOffers['ruleNames'] ?? []) }}</span>
+                                </span>
+                            </div>
+                            @if(!empty($ruleTrace))
+                                <button
+                                    type="button"
+                                    x-on:click="$dispatch('open-section', { id: 'shipping-rules-panel' }); document.getElementById('shipping-rules-panel')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })"
+                                    class="font-medium text-primary-600 hover:underline dark:text-primary-400"
+                                >
+                                    View shipping rules
+                                </button>
+                            @endif
                         </div>
                     @endif
 
@@ -508,9 +585,23 @@
                                         class="text-warning-600 focus:ring-warning-500"
                                     >
                                     <div class="flex-1 min-w-0">
-                                        <div class="flex items-center gap-2 font-medium text-sm text-gray-900 dark:text-white">
+                                        @php
+                                            $blindAnnotations = $offer['ruleAnnotations'] ?? [];
+                                        @endphp
+                                        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-sm text-gray-900 dark:text-white">
                                             <span>{{ $offer['sourceLabel'] }}</span>
                                             <span>{{ $offer['selectionLabel'] }}</span>
+                                            @if(!empty($blindAnnotations['selected']['label']))
+                                                <x-filament::badge color="primary" size="sm" data-testid="blind-selected-badge">{{ $blindAnnotations['selected']['label'] }}</x-filament::badge>
+                                            @endif
+                                            @if(!empty($blindAnnotations['addedBy']))
+                                                <x-filament::badge color="info" size="sm" data-testid="blind-added-badge">Added by: {{ implode(', ', array_column($blindAnnotations['addedBy'], 'ruleName')) }}</x-filament::badge>
+                                            @endif
+                                            @if(!empty($blindAnnotations['skippedByAutomation']))
+                                                <span title="Automation will not buy this option, but you can still select and buy it here">
+                                                    <x-filament::badge color="warning" size="sm" data-testid="blind-skipped-badge">Skipped by automation: {{ implode(', ', array_column($blindAnnotations['skippedByAutomation'], 'ruleName')) }}</x-filament::badge>
+                                                </span>
+                                            @endif
                                             @if(!empty($offer['dutiesDecidedBy']))
                                                 <x-filament::badge color="info" size="sm">Duties: decided by {{ $offer['dutiesDecidedBy'] }}</x-filament::badge>
                                             @endif
@@ -525,31 +616,78 @@
                     @endif
                 </x-filament::section>
 
-                {{-- Why the default is what it is: every rule in scope, whether
-                     it matched, and what it did (shipping-rules PRD decision 10).
-                     Read-only. --}}
+                {{-- Why the default is what it is: matched (and unreadable) rules
+                     shown first, with non-matching rules tucked behind a toggle
+                     (shipping-rules-redesign PRD decision 5). Read-only. --}}
                 @if(!empty($ruleTrace))
-                    <x-filament::section collapsible collapsed class="mt-6" data-testid="shipping-rules-panel">
+                    @php
+                        $activeRuleTrace = array_values(array_filter(
+                            $ruleTrace,
+                            fn (array $entry): bool => ($entry['outcome'] ?? 'not_matched') !== 'not_matched',
+                        ));
+                        $nonMatchingRuleTrace = array_values(array_filter(
+                            $ruleTrace,
+                            fn (array $entry): bool => ($entry['outcome'] ?? 'not_matched') === 'not_matched',
+                        ));
+                        $hasActiveRules = $activeRuleTrace !== [];
+                        $nonMatchingCount = count($nonMatchingRuleTrace);
+                        $totalRuleCount = count($ruleTrace);
+                    @endphp
+                    <x-filament::section
+                        collapsible
+                        :collapsed="! $hasActiveRules"
+                        id="shipping-rules-panel"
+                        collapse-id="shipping-rules-panel"
+                        class="mt-6"
+                        data-testid="shipping-rules-panel"
+                    >
                         <x-slot name="heading">Shipping rules</x-slot>
-                        <x-slot name="description">What each rule for this shipment's method and client did to this package.</x-slot>
+                        <x-slot name="description">
+                            @if($hasActiveRules)
+                                What shipping rules applied to this package.
+                            @else
+                                No shipping rules matched this package — {{ $totalRuleCount }} {{ str('rule')->plural($totalRuleCount) }} checked
+                            @endif
+                        </x-slot>
 
-                        <ul class="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-                            @foreach($ruleTrace as $entry)
-                                <li class="py-2 flex items-start gap-2" wire:key="rule-trace-{{ $entry['ruleId'] }}">
-                                    <x-filament::badge
-                                        size="sm"
-                                        :color="match ($entry['outcome']) { 'matched' => 'success', 'unreadable' => 'warning', default => 'gray' }"
+                        @if($hasActiveRules)
+                            <ul class="divide-y divide-gray-200 dark:divide-gray-700 text-sm" data-testid="matched-rules-list">
+                                @foreach($activeRuleTrace as $entry)
+                                    @include('filament.pages.partials.ship-rule-trace-item', ['entry' => $entry, 'keyPrefix' => 'rule-trace'])
+                                @endforeach
+                            </ul>
+
+                            @if($nonMatchingCount > 0)
+                                <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+                                    <button
+                                        type="button"
+                                        wire:click="toggleNonMatchingRules"
+                                        data-testid="toggle-non-matching-rules"
+                                        class="text-xs font-medium text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200"
                                     >
-                                        {{ match ($entry['outcome']) { 'matched' => 'Matched', 'unreadable' => "Can't check", default => 'No match' } }}
-                                    </x-filament::badge>
-                                    <div class="min-w-0">
-                                        <p class="font-medium text-gray-900 dark:text-white">{{ $entry['ruleName'] }}</p>
-                                        <p class="text-gray-500 dark:text-gray-400">{{ $entry['sentence'] ?? $entry['action'] }}</p>
-                                        <p class="text-gray-600 dark:text-gray-300">{{ ucfirst($entry['summary']) }}.</p>
-                                    </div>
-                                </li>
-                            @endforeach
-                        </ul>
+                                        @if($showNonMatchingRules)
+                                            Hide {{ $nonMatchingCount }} non-matching {{ str('rule')->plural($nonMatchingCount) }}
+                                        @else
+                                            Show {{ $nonMatchingCount }} non-matching {{ str('rule')->plural($nonMatchingCount) }}
+                                        @endif
+                                    </button>
+
+                                    @if($showNonMatchingRules)
+                                        <ul class="mt-2 divide-y divide-gray-200 dark:divide-gray-700 text-sm" data-testid="non-matching-rules-list">
+                                            @foreach($nonMatchingRuleTrace as $entry)
+                                                @include('filament.pages.partials.ship-rule-trace-item', ['entry' => $entry, 'keyPrefix' => 'rule-trace-nomatch'])
+                                            @endforeach
+                                        </ul>
+                                    @endif
+                                </div>
+                            @endif
+                        @else
+                            <ul class="divide-y divide-gray-200 dark:divide-gray-700 text-sm" data-testid="non-matching-rules-list">
+                                @foreach($nonMatchingRuleTrace as $entry)
+                                    @include('filament.pages.partials.ship-rule-trace-item', ['entry' => $entry, 'keyPrefix' => 'rule-trace-nomatch'])
+                                @endforeach
+                            </ul>
+                        @endif
 
                         @if($rulesUrl = $this->shippingRulesUrl())
                             <p class="mt-3 text-sm">

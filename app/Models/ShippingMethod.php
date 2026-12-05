@@ -121,6 +121,22 @@ class ShippingMethod extends Model
     }
 
     /**
+     * IDs of active catalog services (with active carriers) on this method's
+     * default rate-shopping list.
+     *
+     * @return list<int>
+     */
+    public function activeDefaultCarrierServiceIds(): array
+    {
+        return $this->carrierServices()
+            ->active()
+            ->withActiveCarrier()
+            ->pluck('carrier_services.id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    /**
      * @return BelongsToMany<SpecialService, $this>
      */
     public function specialServices(): BelongsToMany

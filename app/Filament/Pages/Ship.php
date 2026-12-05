@@ -126,11 +126,32 @@ class Ship extends Page
 
     /**
      * What each shipping rule in scope did to this package, for the
-     * collapsible panel beside the rates (shipping-rules PRD decision 10).
+     * matched-first panel beside the rates (shipping-rules-redesign PRD decision 5).
      *
-     * @var list<array{ruleId: int, ruleName: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
+     * @var list<array{ruleId: int, ruleName: string, group?: string, action: string, outcome: string, conditionLabel: ?string, summary: string, sentence: ?string}>
      */
     public array $ruleTrace = [];
+
+    /**
+     * Summary of offers hidden by hard Block (Everyone) rules, shown directly
+     * beneath the rate list.
+     *
+     * @var array{count: int, quotedCount: int, blindCount: int, ruleNames: list<string>}|null
+     */
+    public ?array $hiddenOffers = null;
+
+    /**
+     * Special services requested for this package, with rule attribution for
+     * services added or upgraded by matching shipping rules.
+     *
+     * @var list<array{code: string, name: string, mode: string, ruleId: ?int, ruleName: ?string}>
+     */
+    public array $specialServices = [];
+
+    /**
+     * Whether non-matching rules are currently expanded in the Shipping rules panel.
+     */
+    public bool $showNonMatchingRules = false;
 
     /** Rates were quoted and the customs terms dropped every one. */
     public bool $allRatesDroppedForCustomsTerms = false;
@@ -688,10 +709,18 @@ class Ship extends Page
         $this->unratedSources = $options->unratedSources;
         $this->automationDecline = $options->automationDecline;
         $this->ruleTrace = $options->ruleTrace;
+        $this->hiddenOffers = $options->hiddenOffers;
+        $this->specialServices = $options->specialServices;
+        $this->showNonMatchingRules = false;
         // Pre-selected only when automation would buy it. The confirmation
         // is never: consent is the packer's, per purchase (ADR-0003 decision 6).
         $this->selectedBlindOfferId = $options->selectedBlindOfferId;
         $this->confirmedBlindPurchase = false;
+    }
+
+    public function toggleNonMatchingRules(): void
+    {
+        $this->showNonMatchingRules = ! $this->showNonMatchingRules;
     }
 
     /**

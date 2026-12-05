@@ -22,6 +22,7 @@ readonly class RuleTraceEntry
     /**
      * @param  list<string>  $actionTypes  Handler keys on the rule (for decision logs)
      * @param  list<string>  $actionLabels  Human labels of actions on the rule
+     * @param  list<string>  $addedSpecialServices  Special service names added by this rule
      */
     public function __construct(
         public int $ruleId,
@@ -42,6 +43,7 @@ readonly class RuleTraceEntry
         public ?int $removedOfferCount = null,
         public ?int $automationBlockedOfferCount = null,
         public ?int $priceLimitOfferCount = null,
+        public array $addedSpecialServices = [],
     ) {}
 
     /**
@@ -64,7 +66,7 @@ readonly class RuleTraceEntry
             return false;
         }
 
-        if ($this->outcome === RuleConditionOutcome::Unreadable || $this->heldForPerson) {
+        if ($this->outcome === RuleConditionOutcome::Unreadable || $this->heldForPerson || $this->addedSpecialServices !== []) {
             return true;
         }
 
@@ -203,7 +205,8 @@ readonly class RuleTraceEntry
         $hasDetailedCounts = $this->heldForPerson
             || $this->removedOfferCount !== null
             || $this->automationBlockedOfferCount !== null
-            || $this->priceLimitOfferCount !== null;
+            || $this->priceLimitOfferCount !== null
+            || $this->addedSpecialServices !== [];
 
         if (! $hasDetailedCounts) {
             return [];
@@ -217,17 +220,21 @@ readonly class RuleTraceEntry
                 : 'held for a person: '.$this->fallback->reason();
         }
 
-        if ($this->removedOfferCount !== null && ($this->removedOfferCount > 0 || (! $this->heldForPerson && ($this->automationBlockedOfferCount ?? 0) === 0 && ($this->priceLimitOfferCount ?? 0) === 0))) {
+        if ($this->removedOfferCount !== null && ($this->removedOfferCount > 0 || (! $this->heldForPerson && $this->addedSpecialServices === [] && ($this->automationBlockedOfferCount ?? 0) === 0 && ($this->priceLimitOfferCount ?? 0) === 0))) {
             $parts[] = 'hid '.$this->offers($this->removedOfferCount).' from packers and automation';
         }
 
-        if ($this->automationBlockedOfferCount !== null && ($this->automationBlockedOfferCount > 0 || ($parts === [] && ($this->priceLimitOfferCount ?? 0) === 0))) {
+        if ($this->automationBlockedOfferCount !== null && ($this->automationBlockedOfferCount > 0 || ($parts === [] && $this->addedSpecialServices === [] && ($this->priceLimitOfferCount ?? 0) === 0))) {
             $parts[] = 'kept '.$this->offers($this->automationBlockedOfferCount).' from automatic purchase';
         }
 
-        if ($this->priceLimitOfferCount !== null && ($this->priceLimitOfferCount > 0 || $parts === [])) {
+        if ($this->priceLimitOfferCount !== null && ($this->priceLimitOfferCount > 0 || ($parts === [] && $this->addedSpecialServices === []))) {
             $over = $this->priceLimit !== null ? ' over $'.number_format($this->priceLimit, 2) : '';
             $parts[] = 'kept '.$this->offers($this->priceLimitOfferCount)."{$over} from automatic purchase";
+        }
+
+        if ($this->addedSpecialServices !== []) {
+            $parts[] = 'added '.implode(', ', $this->addedSpecialServices);
         }
 
         return $parts;

@@ -77,3 +77,30 @@ it('distinguishes passing to the next routing rule from falling back to rate sho
     expect($passed->summary())->toBe("passed to the next routing rule: none of its targets meets the method's on-time requirement")
         ->and($fellBack->summary())->toBe('fell back to rate shopping: none of its targets was offered');
 });
+
+it('summarizes rule-added special services cleanly on single and multi-action rules', function (): void {
+    $specialOnly = new RuleTraceEntry(
+        ruleId: 10,
+        ruleName: 'High-Value Orders',
+        group: ShippingRuleGroup::Guardrail,
+        outcome: RuleConditionOutcome::Matched,
+        addedSpecialServices: ['Signature Required', 'Declared Value'],
+    );
+
+    $combined = (new RuleTraceEntry(
+        ruleId: 11,
+        ruleName: 'High-Value Guardrail',
+        group: ShippingRuleGroup::Guardrail,
+        outcome: RuleConditionOutcome::Matched,
+        addedSpecialServices: ['Signature Required'],
+    ))->withGuardrailCounts(
+        heldForPerson: false,
+        removedOffers: null,
+        automationBlockedOffers: 1,
+        priceLimitOffers: null,
+    );
+
+    expect($specialOnly->summary())->toBe('added Signature Required, Declared Value')
+        ->and($specialOnly->isWorthNaming())->toBeTrue()
+        ->and($combined->summary())->toBe('kept 1 offer from automatic purchase; added Signature Required');
+});

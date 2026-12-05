@@ -48,6 +48,7 @@ use App\Models\CarrierAlias;
 use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\Shipment;
+use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
 use App\Models\ShippingRule;
 use App\Models\SpecialService;
@@ -126,6 +127,9 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ? null
             : $this->unattendedRates->selectAmongQuoted($package, $plan, $rates);
 
+        $allBlindPurchaseOffers = $this->shippingRateService->getBlindPurchaseOffers();
+        $hiddenOffers = $this->summarizeHiddenOffers($plan, $rates, $allBlindPurchaseOffers);
+
         if ($plan->shouldFilterRates()) {
             $rates = $rates->reject(fn (RateResponse $rate): bool => $plan->excludes($rate));
         }
@@ -133,16 +137,26 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $deadline = $package->shipment->getDeliverByDate();
         $classified = $this->rateSelector->classify($rates, $deadline);
         $inactive = InactiveCatalog::among($rates);
+        $selectedRateIndex = $this->selectedRateIndex($classified, $automation?->rate, $inactive);
+
+        $method = $package->shipment->shippingMethod;
+        $methodDefaultServiceIds = $method?->activeDefaultCarrierServiceIds() ?? [];
 
         // Per-rate special service visibility: which requested services will
-        // actually be purchased with each rate, and which get stripped by
-        // carrier-service scoping — so behavioral differences between rates
-        // are never silent on the Ship page.
+        // actually be purchased with each rate, which get stripped by
+        // carrier-service scoping, and which rule requested them — so
+        // behavioral differences between rates are never silent on the Ship page.
         $resolver = app(SpecialServiceResolver::class);
-        $requestedCodes = $resolver->resolveForPackage($package, $plan);
+        $specialServiceDetails = $resolver->resolveDetailsForPackage($package, $plan);
+        $requestedCodes = $specialServiceDetails['requested'];
         $serviceNames = $requestedCodes === []
             ? collect()
             : SpecialService::whereIn('code', $requestedCodes)->pluck('name', 'code');
+        [$packageSpecialServices, $specialServiceRuleByCode] = $this->resolvePackageSpecialServices(
+            $plan,
+            $specialServiceDetails,
+            $serviceNames,
+        );
 
         $labels = [];
         $descriptions = [];
@@ -168,12 +182,22 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
             if ($requestedCodes !== []) {
                 $appliedCodes = $resolver->resolveForPackageAndRate($package, $classifiedRate->rate, plan: $plan);
+                $strippedCodes = array_values(array_diff($requestedCodes, $appliedCodes));
                 $toNames = fn (array $codes): array => array_values(
-                    array_map(fn (string $code): string => $serviceNames->get($code, $code), $codes)
+                    array_map(fn (string $code): string => (string) $serviceNames->get($code, $code), $codes)
                 );
+                $ruleAttribution = [];
+
+                foreach ([...$appliedCodes, ...$strippedCodes] as $code) {
+                    if (isset($specialServiceRuleByCode[$code])) {
+                        $ruleAttribution[(string) $serviceNames->get($code, $code)] = $specialServiceRuleByCode[$code];
+                    }
+                }
+
                 $rateArray['specialServices'] = [
                     'applied' => $toNames($appliedCodes),
-                    'stripped' => $toNames(array_values(array_diff($requestedCodes, $appliedCodes))),
+                    'stripped' => $toNames($strippedCodes),
+                    ...($ruleAttribution === [] ? [] : ['ruleAttribution' => $ruleAttribution]),
                 ];
             }
 
@@ -202,10 +226,29 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 $rateArray['inactive'] = $reason;
             }
 
+            $ruleAnnotations = $this->rateRuleAnnotations(
+                $classifiedRate,
+                $plan,
+                $methodDefaultServiceIds,
+                $method,
+                hasDeadline: $deadline !== null,
+                isSelected: $key === $selectedRateIndex,
+                selectedByRuleId: $automation?->selectedByRuleId,
+                selectedByRuleName: $automation?->selectedByRuleName,
+                isInactive: $inactive->includes($classifiedRate->rate),
+            );
+
+            if ($ruleAnnotations !== []) {
+                $rateArray['ruleAnnotations'] = $ruleAnnotations;
+            }
+
             $options[$key] = $rateArray;
         }
 
-        $blindPurchaseOffers = $this->shippingRateService->getBlindPurchaseOffers($plan->excludesBlindOffer(...));
+        $blindPurchaseOffers = $allBlindPurchaseOffers
+            ->reject(fn (BlindPurchaseOffer $offer): bool => $plan->excludesBlindOffer($offer))
+            ->values();
+        $selectedBlindOfferId = $this->selectedBlindOfferId($blindPurchaseOffers, $automation?->blindOffer);
         $decline = $automation !== null && $automation->rate === null && $automation->blindOffer === null
             ? $this->unattendedRates->refusalForPage($package, $automation)
             : null;
@@ -218,14 +261,32 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             // Every rate dated and late: an unknown date may yet be on time.
             allRatesLate: $deadline !== null && $classified->isNotEmpty() && $classified->every(fn (ClassifiedRate $cr): bool => $cr->delivery === DeliveryEstimate::Late),
             exclusions: $exclusions,
-            selectedRateIndex: $this->selectedRateIndex($classified, $automation?->rate, $inactive),
+            selectedRateIndex: $selectedRateIndex,
             // Alongside the rates, never among them. Pre-selected only when
             // automation would buy it, and even then the packer must still
             // confirm it here: that is their consent (ADR-0003 decision 6).
             blindPurchaseOffers: $blindPurchaseOffers
-                ->map(fn (BlindPurchaseOffer $offer): array => $crossesBorder
-                    ? [...$offer->toArray(), 'dutiesDecidedBy' => $offer->source]
-                    : $offer->toArray())
+                ->map(function (BlindPurchaseOffer $offer) use ($crossesBorder, $plan, $methodDefaultServiceIds, $method, $selectedBlindOfferId, $automation): array {
+                    $offerArray = $crossesBorder
+                        ? [...$offer->toArray(), 'dutiesDecidedBy' => $offer->source]
+                        : $offer->toArray();
+
+                    $annotations = $this->blindOfferRuleAnnotations(
+                        $offer,
+                        $plan,
+                        $methodDefaultServiceIds,
+                        $method,
+                        isSelected: $offer->id() === $selectedBlindOfferId,
+                        selectedByRuleId: $automation?->selectedByRuleId,
+                        selectedByRuleName: $automation?->selectedByRuleName,
+                    );
+
+                    if ($annotations !== []) {
+                        $offerArray['ruleAnnotations'] = $annotations;
+                    }
+
+                    return $offerArray;
+                })
                 ->values()
                 ->all(),
             droppedRates: array_map(
@@ -234,13 +295,238 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ),
             allRatesDroppedForCustomsTerms: $this->shippingRateService->allRatesDroppedForCustomsTerms(),
             unratedSources: $this->shippingRateService->getUnratedSources(),
-            selectedBlindOfferId: $this->selectedBlindOfferId($blindPurchaseOffers, $automation?->blindOffer),
+            selectedBlindOfferId: $selectedBlindOfferId,
             automationDecline: $decline === null ? null : [
                 'title' => (string) $decline->title,
                 'message' => (string) $decline->message,
             ],
             ruleTrace: $this->ruleTraceForPanel($automation === null ? $plan->trace : $automation->trace),
+            hiddenOffers: $hiddenOffers,
+            specialServices: $packageSpecialServices,
         );
+    }
+
+    /**
+     * Structured per-rate rule annotations for the Ship page rate card.
+     *
+     * @param  list<int>  $methodDefaultServiceIds
+     * @return array{selected?: array{ruleId: ?int, ruleName: ?string, label: string}, addedBy?: list<array{ruleId: int, ruleName: string}>, skippedByAutomation?: list<array{ruleId: int, ruleName: string, reason: 'block'|'price_limit'}>}
+     */
+    private function rateRuleAnnotations(
+        ClassifiedRate $classifiedRate,
+        ShippingRulePlan $plan,
+        array $methodDefaultServiceIds,
+        ?ShippingMethod $method,
+        bool $hasDeadline,
+        bool $isSelected,
+        ?int $selectedByRuleId,
+        ?string $selectedByRuleName,
+        bool $isInactive,
+    ): array {
+        $annotations = [];
+
+        if ($isSelected) {
+            $annotations['selected'] = $selectedByRuleName !== null
+                ? [
+                    'ruleId' => $selectedByRuleId,
+                    'ruleName' => $selectedByRuleName,
+                    'label' => "Selected by: {$selectedByRuleName}",
+                ]
+                : [
+                    'ruleId' => null,
+                    'ruleName' => null,
+                    'label' => match (true) {
+                        ! $hasDeadline => 'Cheapest',
+                        $classifiedRate->isOnTime => 'Cheapest on-time',
+                        default => 'Cheapest available',
+                    },
+                ];
+        }
+
+        $addedBy = $plan->introducingRulesFor($classifiedRate->rate, $methodDefaultServiceIds, $method);
+
+        if ($addedBy !== []) {
+            $annotations['addedBy'] = $addedBy;
+        }
+
+        if (! $isInactive) {
+            $skippedByAutomation = $plan->automationSkippingRulesFor($classifiedRate->rate);
+
+            if ($skippedByAutomation !== []) {
+                $annotations['skippedByAutomation'] = $skippedByAutomation;
+            }
+        }
+
+        return $annotations;
+    }
+
+    /**
+     * Structured per-offer rule annotations for a blind-purchase card on the Ship page.
+     *
+     * @param  list<int>  $methodDefaultServiceIds
+     * @return array{selected?: array{ruleId: int, ruleName: string, label: string}, addedBy?: list<array{ruleId: int, ruleName: string}>, skippedByAutomation?: list<array{ruleId: int, ruleName: string, reason: 'block'|'price_limit'}>}
+     */
+    private function blindOfferRuleAnnotations(
+        BlindPurchaseOffer $offer,
+        ShippingRulePlan $plan,
+        array $methodDefaultServiceIds,
+        ?ShippingMethod $method,
+        bool $isSelected,
+        ?int $selectedByRuleId,
+        ?string $selectedByRuleName,
+    ): array {
+        $annotations = [];
+
+        if ($isSelected && $selectedByRuleId !== null && $selectedByRuleName !== null) {
+            $annotations['selected'] = [
+                'ruleId' => $selectedByRuleId,
+                'ruleName' => $selectedByRuleName,
+                'label' => "Selected by: {$selectedByRuleName}",
+            ];
+        }
+
+        $addedBy = $plan->introducingRulesForBlindOffer($offer, $methodDefaultServiceIds, $method);
+
+        if ($addedBy !== []) {
+            $annotations['addedBy'] = $addedBy;
+        }
+
+        $skippedByAutomation = $plan->automationSkippingRulesForBlindOffer($offer);
+
+        if ($skippedByAutomation !== []) {
+            $annotations['skippedByAutomation'] = $skippedByAutomation;
+        }
+
+        return $annotations;
+    }
+
+    /**
+     * Count offers hidden by hard Block (Everyone) rules along with the
+     * deduplicated rule names responsible.
+     *
+     * @param  Collection<int, RateResponse>  $quotedRates
+     * @param  Collection<int, BlindPurchaseOffer>  $blindOffers
+     * @return array{count: int, quotedCount: int, blindCount: int, ruleNames: list<string>}|null
+     */
+    private function summarizeHiddenOffers(ShippingRulePlan $plan, Collection $quotedRates, Collection $blindOffers): ?array
+    {
+        if (! $plan->shouldFilterRates()) {
+            return null;
+        }
+
+        $quotedCount = 0;
+        $blindCount = 0;
+        /** @var array<int, true> $matchedRuleIds */
+        $matchedRuleIds = [];
+
+        foreach ($quotedRates as $rate) {
+            $blockingRules = $plan->hardBlockingRulesFor($rate);
+
+            if ($blockingRules === []) {
+                continue;
+            }
+
+            $quotedCount++;
+
+            foreach ($blockingRules as $rule) {
+                $matchedRuleIds[$rule->ruleId] = true;
+            }
+        }
+
+        foreach ($blindOffers as $offer) {
+            $blockingRules = $plan->hardBlockingRulesForBlindOffer($offer);
+
+            if ($blockingRules === []) {
+                continue;
+            }
+
+            $blindCount++;
+
+            foreach ($blockingRules as $rule) {
+                $matchedRuleIds[$rule->ruleId] = true;
+            }
+        }
+
+        $total = $quotedCount + $blindCount;
+
+        if ($total === 0) {
+            return null;
+        }
+
+        /** @var array<int, string> $ruleNames */
+        $ruleNames = [];
+
+        foreach ($plan->hardBlocks as $block) {
+            if (isset($matchedRuleIds[$block->ruleId])) {
+                $ruleNames[$block->ruleId] = $block->ruleName;
+            }
+        }
+
+        return [
+            'count' => $total,
+            'quotedCount' => $quotedCount,
+            'blindCount' => $blindCount,
+            'ruleNames' => array_values($ruleNames),
+        ];
+    }
+
+    /**
+     * Resolve package-level special services and rule attribution for any
+     * service added or upgraded by a matching Guardrails & Options rule.
+     *
+     * @param  array{required: array<int, string>, default: array<int, string>, requested: array<int, string>, methodByMode: array{required: array<int, string>, default: array<int, string>}, productRequired: Collection<string, int>}  $details
+     * @param  Collection<string, string>  $serviceNames
+     * @return array{0: list<array{code: string, name: string, mode: string, ruleId: ?int, ruleName: ?string}>, 1: array<string, array{ruleId: int, ruleName: string, mode: string}>}
+     */
+    private function resolvePackageSpecialServices(
+        ShippingRulePlan $plan,
+        array $details,
+        Collection $serviceNames,
+    ): array {
+        if ($details['requested'] === []) {
+            return [[], []];
+        }
+
+        $methodByMode = $details['methodByMode'];
+        $productRequiredCodes = $details['productRequired'];
+
+        $packageSpecialServices = [];
+        $ruleByCode = [];
+
+        foreach ($details['requested'] as $code) {
+            $isRequired = in_array($code, $details['required'], true);
+            $isProduct = $productRequiredCodes->has($code);
+            $methodRequired = in_array($code, $methodByMode['required'], true);
+            $methodDefault = in_array($code, $methodByMode['default'], true);
+            $ruleService = $plan->specialServiceRuleFor($code);
+
+            $attributedRule = (! $isProduct
+                && ! $methodRequired
+                && $ruleService !== null
+                && (! $methodDefault || $ruleService->isRequired()))
+                ? $ruleService
+                : null;
+
+            $name = (string) $serviceNames->get($code, $code);
+
+            if ($attributedRule !== null) {
+                $ruleByCode[$code] = [
+                    'ruleId' => $attributedRule->ruleId,
+                    'ruleName' => $attributedRule->ruleName,
+                    'mode' => $attributedRule->mode->value,
+                ];
+            }
+
+            $packageSpecialServices[] = [
+                'code' => $code,
+                'name' => $name,
+                'mode' => $isRequired ? 'required' : 'default',
+                'ruleId' => $attributedRule?->ruleId,
+                'ruleName' => $attributedRule?->ruleName,
+            ];
+        }
+
+        return [$packageSpecialServices, $ruleByCode];
     }
 
     /**

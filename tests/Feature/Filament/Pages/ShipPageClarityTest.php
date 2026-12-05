@@ -334,7 +334,7 @@ it('warns that a rule cannot be checked, above the rates', function (): void {
         ->assertSee('$6.10');
 });
 
-it('shows what each shipping rule did in a read-only panel, linked to the rules for whoever may read them', function (bool $isManager): void {
+it('shows matched shipping rules by default and reveals non-matching rules on toggle, linked to the rules for whoever may read them', function (bool $isManager): void {
     $this->actingAs($isManager ? User::factory()->manager()->create() : User::factory()->create(['role' => Role::Packer]));
     $package = clarityPackage();
 
@@ -353,16 +353,22 @@ it('shows what each shipping rule did in a read-only panel, linked to the rules 
 
     $page = Livewire::test(Ship::class, ['package_id' => $package->id])
         ->assertSeeHtml('data-testid="shipping-rules-panel"')
-        ->assertSee('Hawaii Priority')
-        ->assertSee("Didn't match (Destination).")
-        ->assertSee('When the destination is in US (AK, HI), try USPS Priority Mail first.')
+        ->assertSee('Over $40')
         ->assertSee('Kept 0 offers over $40.00 from automatic purchase.')
+        ->assertSee('Show 1 non-matching rule')
+        ->assertDontSee('Hawaii Priority')
         ->assertDontSeeHtml('data-testid="automation-decline"')
         ->assertSet('selectedRateIndex', 0);
 
     $isManager
         ? $page->assertSee('Open Shipping Rules')
         : $page->assertDontSee('Open Shipping Rules');
+
+    $page->call('toggleNonMatchingRules')
+        ->assertSee('Hide 1 non-matching rule')
+        ->assertSee('Hawaii Priority')
+        ->assertSee("Didn't match (Destination).")
+        ->assertSee('When the destination is in US (AK, HI), try USPS Priority Mail first.');
 })->with([
     'a Manager' => [true],
     'a packer' => [false],

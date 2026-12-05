@@ -134,16 +134,6 @@ class RuleEvaluator
                 continue;
             }
 
-            $trace[] = new RuleTraceEntry(
-                ruleId: $rule->id,
-                ruleName: $rule->name,
-                group: $rule->group,
-                outcome: RuleConditionOutcome::Matched,
-                actionTypes: $actionTypes,
-                actionLabels: $actionLabels,
-                priceLimit: $firstPriceLimit,
-            );
-
             foreach ($rule->actions as $action) {
                 $this->collectAction(
                     $rule,
@@ -158,6 +148,24 @@ class RuleEvaluator
                     $specialServices,
                 );
             }
+
+            $ruleSpecialServiceNames = collect($specialServices)
+                ->where('ruleId', $rule->id)
+                ->pluck('name')
+                ->unique()
+                ->values()
+                ->all();
+
+            $trace[] = new RuleTraceEntry(
+                ruleId: $rule->id,
+                ruleName: $rule->name,
+                group: $rule->group,
+                outcome: RuleConditionOutcome::Matched,
+                actionTypes: $actionTypes,
+                actionLabels: $actionLabels,
+                priceLimit: $firstPriceLimit,
+                addedSpecialServices: $ruleSpecialServiceNames,
+            );
         }
 
         return new ShippingRulePlan(

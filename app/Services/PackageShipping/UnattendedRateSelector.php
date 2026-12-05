@@ -322,6 +322,8 @@ class UnattendedRateSelector
                         shippingMethodName: $method->name,
                         blindOffer: $blindOutcome,
                         trace: $trace,
+                        selectedByRuleId: $routing->ruleId,
+                        selectedByRuleName: $routing->ruleName,
                     ));
                 }
 
@@ -396,7 +398,7 @@ class UnattendedRateSelector
                 $trace = $trace->routing($routing->ruleId, RuleTraceEffect::Preferred);
                 $markOutrankedAfter($index);
 
-                return $finish($preferred);
+                return $finish($preferred->selectedByRule($routing->ruleId, $routing->ruleName));
             }
 
             $fallback = $this->quotedRoutingFallback($routing, $quoted, $targets, $preferred);
@@ -431,12 +433,7 @@ class UnattendedRateSelector
         $ensureQuoted();
 
         $method->loadMissing('postageSources');
-        $methodDefaultServiceIds = $method->carrierServices()
-            ->active()
-            ->withActiveCarrier()
-            ->pluck('carrier_services.id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
+        $methodDefaultServiceIds = $method->activeDefaultCarrierServiceIds();
 
         /** @var list<AlsoRateShopRule> $activeAlsoRateShop */
         $activeAlsoRateShop = [];

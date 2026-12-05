@@ -58,26 +58,61 @@ class SpecialServiceResolver
      */
     public function resolveByModeForPackage(Package $package, ?ShippingRulePlan $plan = null): array
     {
+        $details = $this->resolveDetailsForPackage($package, $plan);
+
+        return [
+            'required' => $details['required'],
+            'default' => $details['default'],
+        ];
+    }
+
+    /**
+     * Resolve the package's requested special-service codes alongside the
+     * method and product sources that produced them in a single pass, so
+     * callers displaying rule attribution do not repeat those queries.
+     *
+     * @return array{
+     *     required: array<int, string>,
+     *     default: array<int, string>,
+     *     requested: array<int, string>,
+     *     methodByMode: array{required: array<int, string>, default: array<int, string>},
+     *     productRequired: Collection<string, int>,
+     * }
+     */
+    public function resolveDetailsForPackage(Package $package, ?ShippingRulePlan $plan = null): array
+    {
         $package->loadMissing('shipment.shippingMethod');
 
         if ($plan === null && $package->shipment !== null) {
             $plan = app(RuleEvaluator::class)->planFor($package->shipment, $package);
         }
 
-        $byMode = $this->methodCodesByMode($package->shipment?->shippingMethod);
+        $methodByMode = $this->methodCodesByMode($package->shipment?->shippingMethod);
+        $productRequired = $this->resolveProductRequiredCodes($package);
         $ruleCodes = $plan?->specialServiceCodesByMode() ?? ['required' => [], 'default' => []];
 
         $required = array_values(array_unique([
-            ...$byMode['required'],
+            ...$methodByMode['required'],
             ...$ruleCodes['required'],
-            ...$this->resolveProductRequiredCodes($package)->keys()->all(),
+            ...$productRequired->keys()->all(),
         ]));
         $default = array_values(array_diff(
-            array_unique([...$byMode['default'], ...$ruleCodes['default']]),
+            array_unique([...$methodByMode['default'], ...$ruleCodes['default']]),
             $required,
         ));
 
-        return self::supersedeByMode($required, $default);
+        $superseded = self::supersedeByMode($required, $default);
+        $requested = self::normalizeCodes(
+            collect($superseded['required'])->merge($superseded['default'])->unique()
+        )->values()->all();
+
+        return [
+            'required' => $superseded['required'],
+            'default' => $superseded['default'],
+            'requested' => $requested,
+            'methodByMode' => $methodByMode,
+            'productRequired' => $productRequired,
+        ];
     }
 
     /**

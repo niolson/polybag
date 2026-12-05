@@ -3,6 +3,7 @@
 namespace App\DataTransferObjects\Shipping;
 
 use App\Enums\PostageSourceKind;
+use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
 use App\Services\RuleEvaluator;
 
@@ -206,6 +207,164 @@ readonly class ShippingRulePlan
         }
 
         return false;
+    }
+
+    /**
+     * Matching Service Routing rules that introduced this rate's service beyond
+     * the shipping method's default list.
+     *
+     * When `$method` is provided, rules that cannot act on the method's postage
+     * sources (and sources whose row already allows unlisted services, such as
+     * Amazon Buy Shipping set to *any service*) are excluded so the badge only
+     * credits rules that actually brought the rate in.
+     *
+     * @param  list<int>  $methodDefaultServiceIds
+     * @return list<array{ruleId: int, ruleName: string}>
+     */
+    public function introducingRulesFor(RateResponse $rate, array $methodDefaultServiceIds, ?ShippingMethod $method = null): array
+    {
+        if ($rate->carrierServiceId === null || in_array($rate->carrierServiceId, $methodDefaultServiceIds, true)) {
+            return [];
+        }
+
+        if ($method !== null) {
+            $method->loadMissing('postageSources');
+
+            if ($method->allowsUnlistedServices($rate->sourceKind())) {
+                return [];
+            }
+        }
+
+        $rules = [];
+
+        foreach ($this->routingRules as $routing) {
+            if (($method === null || $routing->allowsForMethod($method)) && $routing->matchesRate($rate)) {
+                $rules[$routing->ruleId] = [
+                    'ruleId' => $routing->ruleId,
+                    'ruleName' => $routing->ruleName,
+                ];
+            }
+        }
+
+        foreach ($this->alsoRateShopRules as $also) {
+            if (($method === null || $also->allowsForMethod($method)) && $also->matchesRate($rate)) {
+                $rules[$also->ruleId] = [
+                    'ruleId' => $also->ruleId,
+                    'ruleName' => $also->ruleName,
+                ];
+            }
+        }
+
+        return array_values($rules);
+    }
+
+    /**
+     * Matching Service Routing rules that introduced this blind purchase
+     * offer's service beyond the shipping method's default list.
+     *
+     * @param  list<int>  $methodDefaultServiceIds
+     * @return list<array{ruleId: int, ruleName: string}>
+     */
+    public function introducingRulesForBlindOffer(BlindPurchaseOffer $offer, array $methodDefaultServiceIds, ?ShippingMethod $method = null): array
+    {
+        if ($offer->carrierServiceId === null || in_array($offer->carrierServiceId, $methodDefaultServiceIds, true)) {
+            return [];
+        }
+
+        $rules = [];
+
+        foreach ($this->routingRules as $routing) {
+            if (($method === null || $routing->allowsForMethod($method))
+                && ! $routing->shopifyAuto
+                && $routing->matchesBlindOffer($offer)) {
+                $rules[$routing->ruleId] = [
+                    'ruleId' => $routing->ruleId,
+                    'ruleName' => $routing->ruleName,
+                ];
+            }
+        }
+
+        return array_values($rules);
+    }
+
+    /**
+     * Block (Automation only) and Price limit rules that skip this rate during
+     * automated selection while leaving it selectable by a packer.
+     *
+     * @return list<array{ruleId: int, ruleName: string, reason: 'block'|'price_limit'}>
+     */
+    public function automationSkippingRulesFor(RateResponse $rate): array
+    {
+        if ($this->excludes($rate)) {
+            return [];
+        }
+
+        $rules = [];
+
+        foreach ([...$this->automationBlocks, ...$this->priceLimits] as $exclusion) {
+            if ($exclusion->matchesRate($rate)) {
+                $rules[$exclusion->ruleId] ??= [
+                    'ruleId' => $exclusion->ruleId,
+                    'ruleName' => $exclusion->ruleName,
+                    'reason' => $exclusion->setsPriceLimit() ? 'price_limit' : 'block',
+                ];
+            }
+        }
+
+        return array_values($rules);
+    }
+
+    /**
+     * Block (Automation only) and Price limit rules that skip this blind offer
+     * during automated selection while leaving it selectable by a packer.
+     *
+     * @return list<array{ruleId: int, ruleName: string, reason: 'block'|'price_limit'}>
+     */
+    public function automationSkippingRulesForBlindOffer(BlindPurchaseOffer $offer): array
+    {
+        if ($this->excludesBlindOffer($offer)) {
+            return [];
+        }
+
+        $rules = [];
+
+        foreach ([...$this->automationBlocks, ...$this->priceLimits] as $exclusion) {
+            if ($exclusion->matchesBlindOffer($offer)) {
+                $rules[$exclusion->ruleId] ??= [
+                    'ruleId' => $exclusion->ruleId,
+                    'ruleName' => $exclusion->ruleName,
+                    'reason' => $exclusion->setsPriceLimit() ? 'price_limit' : 'block',
+                ];
+            }
+        }
+
+        return array_values($rules);
+    }
+
+    /**
+     * Every Block (Everyone) rule matching this rate.
+     *
+     * @return list<RuleExclusion>
+     */
+    public function hardBlockingRulesFor(RateResponse $rate): array
+    {
+        return array_values(array_filter(
+            $this->hardBlocks,
+            fn (RuleExclusion $block): bool => $block->matchesRate($rate),
+        ));
+    }
+
+    /**
+     * Every Block (Everyone) rule matching this blind offer.
+     *
+     * @return list<RuleExclusion>
+     */
+    public function hardBlockingRulesForBlindOffer(BlindPurchaseOffer $offer): array
+    {
+        return array_values(array_filter(
+            $this->hardBlocks,
+            fn (RuleExclusion $block): bool => $block->matchesBlindOffer($offer),
+        ));
     }
 
     /**
