@@ -13,8 +13,10 @@ use App\Http\Middleware\EnsureDemoHasNotEnded;
 use App\Http\Middleware\EnsurePasswordNotExpired;
 use App\Http\Middleware\EnsureRequiredMfaIsEnabled;
 use App\Http\Middleware\EnsureSetupComplete;
+use App\Models\User;
 use App\Services\DemoLifetime;
 use App\Services\SettingsService;
+use App\Services\ViewAsRole;
 use Filament\Actions\Action;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Enums\ThemeMode;
@@ -118,6 +120,25 @@ class AppPanelProvider extends PanelProvider
                     AppMode::current() === AppMode::Demo => '<span class="text-xs font-medium text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 px-2 py-0.5 rounded-full">(demo mode)</span>',
                     app(SettingsService::class)->get('sandbox_mode', false) => '<span class="text-xs font-medium text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950 px-2 py-0.5 rounded-full">(sandbox mode)</span>',
                     default => '',
+                },
+            )
+            // Dev and demo installs can view the app as a lower role without
+            // signing in as someone else (App\Services\ViewAsRole).
+            ->renderHook(
+                PanelsRenderHook::TOPBAR_LOGO_AFTER,
+                function (): string {
+                    $user = auth()->user();
+                    $choices = $user instanceof User ? app(ViewAsRole::class)->choicesFor($user) : [];
+
+                    if (count($choices) < 2) {
+                        return '';
+                    }
+
+                    return view('filament.view-as-role-switcher', [
+                        'current' => $user->role,
+                        'actual' => $user->actualRole(),
+                        'choices' => $choices,
+                    ])->render();
                 },
             )
             // A demo with a time limit says on every page when it ends, in the

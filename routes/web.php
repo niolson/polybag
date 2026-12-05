@@ -14,6 +14,7 @@ use App\Http\Controllers\PackSlipPrintJobController;
 use App\Http\Controllers\PickBatchController;
 use App\Http\Controllers\QzProvisionScriptController;
 use App\Http\Controllers\QzSignController;
+use App\Http\Controllers\ViewAsRoleController;
 use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
@@ -91,6 +92,9 @@ Route::middleware('auth')->group(function (): void {
         ->name('pick-batches.summary');
     Route::get('/pick-batches/{pickBatch}/pack-slips', [PickBatchController::class, 'packSlips'])
         ->name('pick-batches.pack-slips');
+
+    // Dev and demo only; the controller refuses it anywhere else.
+    Route::post('/view-as/{role}', ViewAsRoleController::class)->name('view-as');
 });
 
 Route::get('/oauth/{provider}/receive', [OAuthCallbackController::class, 'receive'])

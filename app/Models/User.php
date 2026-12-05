@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Role;
 use App\Services\PasswordPolicyService;
+use App\Services\ViewAsRole;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthentication;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthenticationRecovery;
 use Filament\Auth\MultiFactor\App\Contracts\HasAppAuthentication;
@@ -12,6 +13,7 @@ use Filament\Auth\MultiFactor\Email\Concerns\InteractsWithEmailAuthentication;
 use Filament\Auth\MultiFactor\Email\Contracts\HasEmailAuthentication;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -58,7 +60,6 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             'password' => 'hashed',
             'password_changed_at' => 'datetime',
             'locked_until' => 'datetime',
-            'role' => Role::class,
             'auto_ship_enabled' => 'boolean',
             'pack_slip_batch_size' => 'integer',
             'active' => 'boolean',
@@ -114,6 +115,36 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         $host = parse_url((string) config('app.url'), PHP_URL_HOST);
 
         return is_string($host) && $host !== '' ? "{$holder} ({$host})" : $holder;
+    }
+
+    /**
+     * The role the app treats this user as: their stored role, or a lower one
+     * they chose to view the app as in a dev or demo install ({@see ViewAsRole}).
+     * Only the read is overridden; the stored value never changes.
+     *
+     * This accessor is also the enum cast. Eloquent cannot pair an enum cast
+     * with an accessor on one attribute: serializing the model fails.
+     *
+     * @return Attribute<Role|null, Role|string|null>
+     */
+    protected function role(): Attribute
+    {
+        return Attribute::make(
+            get: fn (): ?Role => app(ViewAsRole::class)->overrideFor($this) ?? $this->actualRole(),
+            set: fn (Role|string|null $value): ?string => $value === null
+                ? null
+                : ($value instanceof Role ? $value : Role::from($value))->value,
+        )->withoutObjectCaching();
+    }
+
+    /**
+     * The role stored on the user, ignoring any view-as override.
+     */
+    public function actualRole(): ?Role
+    {
+        $stored = $this->attributes['role'] ?? null;
+
+        return $stored === null ? null : Role::tryFrom((string) $stored);
     }
 
     public function canAccessPanel(Panel $panel): bool
