@@ -41,7 +41,7 @@ class ListShippingRules extends ListRecords
     }
 
     /**
-     * Guardrails & Options tab and Service Routing tab (with Prefer/Require
+     * Policies tab and Service Routing tab (with Prefer/Require
      * drag-to-reorder priority list and additive Also rate-shop section below).
      *
      * @return array<string, Tab>
@@ -49,7 +49,7 @@ class ListShippingRules extends ListRecords
     public function getTabs(): array
     {
         return [
-            ShippingRulesTable::GUARDRAILS_TAB => Tab::make('Guardrails & Options')
+            ShippingRulesTable::POLICIES_TAB => Tab::make('Policies')
                 ->modifyQueryUsing(fn (Builder $query) => $query->where('group', ShippingRuleGroup::Guardrail->value)),
             ShippingRulesTable::ROUTING_TAB => Tab::make('Service Routing')
                 ->modifyQueryUsing(fn (Builder $query) => $query

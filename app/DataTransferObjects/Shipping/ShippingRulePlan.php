@@ -27,7 +27,7 @@ readonly class ShippingRulePlan
      * @param  list<RoutingRule>  $routingRules  Ordered Prefer / Require routing rules (sorted by priority, then id)
      * @param  list<AlsoRateShopRule>  $alsoRateShopRules  Additive Also rate-shop rules
      * @param  list<int>  $extraCarrierServiceIds  Union of active candidate services introduced by matching Service Routing rules
-     * @param  list<RuleSpecialService>  $specialServices  Rule-added special services from matching Guardrails & Options rules
+     * @param  list<RuleSpecialService>  $specialServices  Rule-added special services from matching Policies
      * @param  RuleTrace  $trace  Initial trace of every rule in scope
      */
     public function __construct(

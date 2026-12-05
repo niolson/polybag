@@ -181,7 +181,7 @@ class ShippingRule extends Model
             }
 
             if ($handler->group() !== $this->group) {
-                throw new DomainException("Action “{$handler->label()}” belongs to {$handler->group()->getLabel()}, not {$this->group->getLabel()}.");
+                throw new DomainException("“{$handler->label()}” is a {$handler->group()->getLabel()} action, not a {$this->group->getLabel()} action.");
             }
 
             $config = is_array($spec['config'] ?? null) ? $spec['config'] : [];

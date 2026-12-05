@@ -59,7 +59,7 @@ class ShippingRuleAction extends Model
                 : ShippingRule::query()->find($action->shipping_rule_id);
 
             if ($rule !== null && $handler->group() !== $rule->group) {
-                throw new DomainException("Action “{$handler->label()}” belongs to {$handler->group()->getLabel()}, not {$rule->group->getLabel()}.");
+                throw new DomainException("“{$handler->label()}” is a {$handler->group()->getLabel()} action, not a {$rule->group->getLabel()} action.");
             }
 
             if ($rule !== null && ! $rule->group->allowsMultipleActions()) {

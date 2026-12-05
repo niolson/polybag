@@ -28,7 +28,7 @@ class AlsoRateShopRulesTable extends TableWidget
     public function table(Table $table): Table
     {
         return $table
-            ->heading('Also rate-shop (additive)')
+            ->heading('Also rate-shop')
             ->description("Every matching Also rate-shop rule stacks to widen the method's rate-shopping pool and Prefer fallback pool. Order does not matter.")
             ->query(
                 ShippingRule::query()

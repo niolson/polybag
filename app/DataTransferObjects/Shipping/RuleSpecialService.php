@@ -5,8 +5,8 @@ namespace App\DataTransferObjects\Shipping;
 use App\Enums\SpecialServiceMode;
 
 /**
- * One special service added to a Package by a matching Guardrails & Options
- * shipping rule (shipping-rules-redesign PRD decision 2 & 3).
+ * One special service added to a Package by a matching Policy
+ * (shipping-rules-redesign PRD decision 2 & 3).
  */
 readonly class RuleSpecialService
 {

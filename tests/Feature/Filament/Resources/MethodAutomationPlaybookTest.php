@@ -224,7 +224,7 @@ it('lets an Admin create, edit, toggle, delete, and reorder Routing rules direct
         'ownerRecord' => $ground,
         'pageClass' => EditShippingMethod::class,
     ])
-        ->assertSee('Also rate-shop (additive)')
+        ->assertSee('Also rate-shop')
         ->assertSee('Also Priority');
 
     Livewire::test(MethodAlsoRateShopRulesTable::class, ['shippingMethodId' => $ground->id])
@@ -350,7 +350,7 @@ it('shows source-mismatch warnings in the Playbook for methods lacking Shopify o
         );
 });
 
-it('renders the Baseline Policy summary with default services, postage sources, OTDR, and delivery commitment', function (): void {
+it('renders the Method Defaults summary with default services, postage sources, OTDR, and delivery commitment', function (): void {
     $method = ShippingMethod::factory()->create([
         'name' => 'Prime Standard',
         'commitment_days' => 3,
@@ -375,7 +375,7 @@ it('renders the Baseline Policy summary with default services, postage sources, 
         'pageClass' => ViewShippingMethod::class,
     ])
         ->assertSuccessful()
-        ->assertSee('3. Baseline Policy')
+        ->assertSee('3. Method Defaults')
         ->assertSee('Default rate-shopped services (2)')
         ->assertSee('USPS USPS Ground Advantage')
         ->assertSee('UPS UPS Ground')
@@ -407,7 +407,7 @@ it('shows the Playbook read-only to a Manager with all mutation actions hidden a
         ->assertSee('Local Hold')
         ->assertSee('Prefer 1')
         ->assertSee('Also Priority')
-        ->assertSee('3. Baseline Policy');
+        ->assertSee('3. Method Defaults');
 
     Livewire::test(MethodGuardrailRulesTable::class, ['shippingMethodId' => $method->id, 'readOnly' => true])
         ->assertCanSeeTableRecords([$guardrail])

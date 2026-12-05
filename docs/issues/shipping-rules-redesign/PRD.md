@@ -4,7 +4,7 @@ Status: reference
 
 > *Supersedes [`archive/shipping-rules/PRD.md`](../archive/shipping-rules/PRD.md). Designed
 > 2026-12-04 and revised the same day after an independent review: removes the `Only by
-> rules` split, separates Guardrails & Options from Service Routing, adds special-service
+> rules` split, separates Policies from Service Routing, adds special-service
 > rules, makes rule effects visible on the Ship page and via a dry-run tester, and slices
 > the work vertically.*
 
@@ -65,7 +65,7 @@ sources, delivery commitment, and late-rate fallback). Shipping rules adjust tha
 for matching packages.**
 
 Rules are for:
-- **Guardrails & package options:** holding packages for a person, capping auto-buy label
+- **Policies:** holding packages for a person, capping auto-buy label
   cost, blocking carriers/services/sources, and adding special services (signature, declared
   value insurance, Saturday delivery).
 - **Service routing:** preferring or requiring specific services (or Shopify's automatic
@@ -123,23 +123,23 @@ Rules run **per Package**.
   explicit replacement is listing the service on the method plus an unconditional
   **Block (Automation only)** rule for that service.
 - **Preventing cross-method leakage:** Every Service Routing rule **must specify at least
-  one Shipping Method** (blank = "all methods" is disallowed). Guardrails & Options rules may
+  one Shipping Method** (blank = "all methods" is disallowed). Policy rules may
   leave Shipping Methods blank to apply across all methods.
   - Deleting a method that is a Routing rule's only method is blocked by the existing
     `restrictOnDelete()` FK and `scopeScopedOnlyTo` guard; the editor refuses saving a
     Routing rule with zero methods.
 
-### 2. Two rule groups with clear, non-overlapping actions
+### 2. Two rule types with clear, non-overlapping actions
 
-Every rule belongs to one of two groups (`group`: `guardrail` | `routing`), making priority
+Every rule is one of two types (stored as `group`: `guardrail` | `routing`), making priority
 semantics and method scope self-evident:
 
-#### Group A: Guardrails & Options
-- **Evaluation:** Every matching rule applies. Order does not matter (no priority or
+#### Type A: Policies
+- **Evaluation:** Every matching policy applies. Order does not matter (no priority or
   reordering).
 - **Scope:** Zero or more Shipping Methods (blank = all methods) and zero or more Clients
   (blank = all clients, multi-client mode only).
-- **Multi-action:** One Guardrails & Options rule may carry **one or more actions** (e.g.
+- **Multi-action:** One Policy rule may carry **one or more actions** (e.g.
   *When order value ≥ \$300 → Require Signature + Add Declared Value + Block USPS*), avoiding
   duplicated conditions.
 
@@ -166,7 +166,7 @@ semantics and method scope self-evident:
 - Only active, non-compliance delivery special services are offered in the rule picker
   (alcohol and hazmat remain compliance-driven from products).
 
-#### Group B: Service Routing
+#### Type B: Service Routing
 - **Cardinality:** **Exactly one action per Service Routing rule** (prevents mixing `Prefer`
   with `Also rate-shop` on one rule).
 - **Scope:** **At least one Shipping Method required**; zero or more Clients (blank = all
@@ -197,7 +197,7 @@ semantics and method scope self-evident:
   instead of silently jumping straight to rate shopping. Only when every matching rule in the
   priority list was `Prefer` and fell through (or none matched) does automation fall back to
   rate shopping (method defaults + stacked `Also rate-shop` services).
-- **Guardrails always win over Service Routing:** A Hold, Block, or Price limit always
+- **Policies always win over Service Routing:** A Hold, Block, or Price limit always
   overrides a matching `Prefer`, `Require`, or `Also rate-shop` rule.
 - **Priority visibility:** Only `Prefer` and `Require` rules can be dragged into priority
   order. `Also rate-shop` rules are listed in their own subsection below them so users never
@@ -278,27 +278,28 @@ semantics and method scope self-evident:
      - Attach winning annotation (`Selected by: [rule]` or `Cheapest on-time`) and structured
        `RuleTrace` for the Ship page, Batch Ship, and decision logs.
 
-### 4. Authoring UX: `IF → THEN` and single-place setup
+### 4. Authoring UX: `When → Then` and single-place setup
 
-- **`IF → THEN` form flow:**
-  1. **When (IF):** Shipping methods (required for Service Routing; optional for Guardrails &
-     Options), Clients (multi-client mode), `Match all / any`, Condition blocks.
-  2. **Then (THEN):** Action(s) with only valid fields shown—no empty-field tricks.
+- **`When → Then` form flow:**
+  1. **When:** Shipping methods (required for Service Routing; optional for Policies),
+     Clients (multi-client mode), `All conditions / Any condition`, Condition blocks.
+  2. **Then:** Action(s) with only valid fields shown—no empty-field tricks.
   3. **Live summary & Name:** A live plain-English sentence updates as the admin edits.
      **Name** is auto-suggested from a concise default if left blank, or custom editable
      (decline reasons still show the rule's name).
 - **Editable from both entry points:**
   - **Shipping Rules page** (top-level nav, Admin edit / Manager view): Two clear tabs—
-    **Guardrails & Options** and **Service Routing** (with drag-to-reorder on
+    **Policies** and **Service Routing** (with drag-to-reorder on
     `Prefer`/`Require` rules, and `Also rate-shop` listed cleanly below).
   - **Shipping Method page — Automation Playbook:** Replaces the read-only *Rules that apply
     here* tab with a unified view showing, in execution order:
-    1. Guardrails & Options applying to this method (inline **+ Add** and **Edit** for
+    1. Policies applying to this method (inline **+ Add policy** and **Edit** for
        method-scoped rules; links to global rules)
     2. Service Routing rules for this method (inline **+ Add**, **Edit**, **Delete**, and
        priority ordering)
-    3. Default rate-shopped services + read-only **"Also used by rules"** summary
-    4. Postage Sources / OTDR requirements and Late-rate policy summary
+    3. Method Defaults summary (default rate-shopped services, postage sources / OTDR,
+       delivery commitment, and late-rate fallback) plus read-only **"Also used by rules"**
+       summary on Services
   - **Client page** (multi-client mode): Read-only **Shipping Rules** tab listing every rule
     scoped to that client, with a shortcut to create a rule for that client.
 - **Optional Rule Templates (Slice `07`):** One-click starters on `+ Add rule` (*Hold orders
@@ -344,12 +345,12 @@ semantics and method scope self-evident:
 
 ## Example rules
 
-| Group | Rule |
+| Type | Rule |
 |---|---|
-| Guardrails & Options | On Economy: when destination is international → **Hold for a person** |
-| Guardrails & Options | For every shipment → **Price limit:** skip rates over \$40.00 |
-| Guardrails & Options | When order value ≥ \$300 AND address is residential → **Add special service:** Signature Required (Required) + **Add special service:** Declared Value (When supported) |
-| Guardrails & Options | For Client X: for every shipment → **Block:** OnTrac (Everyone) |
+| Policies | On Economy: when destination is international → **Hold for a person** |
+| Policies | For every shipment → **Price limit:** skip rates over \$40.00 |
+| Policies | When order value ≥ \$300 AND address is residential → **Add special service:** Signature Required (Required) + **Add special service:** Declared Value (When supported) |
+| Policies | For Client X: for every shipment → **Block:** OnTrac (Everyone) |
 | Service Routing | On Ground: when destination is AK, HI, or PR → **Prefer:** USPS Priority Mail (fall through if unavailable/late) |
 | Service Routing | On Ground: when package weight ≥ 10 lbs → **Require:** UPS Ground (hold if unavailable/late) |
 | Service Routing | On Ground: when package weight ≥ 5 lbs → **Also rate-shop:** UPS Ground |
@@ -376,9 +377,9 @@ semantics and method scope self-evident:
 
 | Issue | Scope | Depends on |
 |---|---|---|
-| [`01`](issues/01-schema-action-registry-and-guardrails.md) | **New schema + Guardrails end-to-end + drop `Only by rules`:** clean-cutover migration (`shipping_rules` with `group`, `shipping_rule_actions`, FK-backed `shipping_rule_action_targets` with single-FK `CHECK` constraint, drop `excluded_from_rate_shopping`), Action Registry, `all`/`any` condition matching, `ShippingRulePlan` evaluated once per Package per operation, `Hold`, `Price limit`, and `Block` (Automation only / Everyone) handlers, remove `Bought by` / `OffersToListRuleServices` / orphan cleanup, update `RuleEvaluator` + `UnattendedRateSelector` for guardrails, new `IF → THEN` authoring form + `ShippingRulesTable` (Guardrails & Options tab), and seed guardrail-only `demo:provision` examples *(Service Routing arrives in `02`)* | — |
+| [`01`](issues/01-schema-action-registry-and-guardrails.md) | **New schema + Policies end-to-end + drop `Only by rules`:** clean-cutover migration (`shipping_rules` with `group`, `shipping_rule_actions`, FK-backed `shipping_rule_action_targets` with single-FK `CHECK` constraint, drop `excluded_from_rate_shopping`), Action Registry, `all`/`any` condition matching, `ShippingRulePlan` evaluated once per Package per operation, `Hold`, `Price limit`, and `Block` (Automation only / Everyone) handlers, remove `Bought by` / `OffersToListRuleServices` / orphan cleanup, update `RuleEvaluator` + `UnattendedRateSelector` for policies, new `When → Then` authoring form + `ShippingRulesTable` (Policies tab), and seed policy-only `demo:provision` examples *(Service Routing arrives in `02`)* | — |
 | [`02`](issues/02-service-routing-and-allowance.md) | **Service Routing + allowance update:** `Prefer`, `Require`, and `Also rate-shop` handlers (one action per Routing rule, ≥1 method required, explicit Shopify auto target, source-mismatch warnings); priority fall-through from `Prefer` to next matching rule and hold on `Require`; wire Phase 1 rule-introduced services into `ShippingRateService`; Service Routing tab + add routing examples to `demo:provision`; rewrite ADR-0006 decision 7, `CONTEXT.md`, and `AGENTS.md` | `01` |
-| [`03`](issues/03-add-special-service-action.md) | **`Add special service` action:** handler for wired delivery special services (`Required` / `When supported`), Phase 1 wiring into `SpecialServiceResolver` and `RateRequest::fromPackage()` (affecting attended & unattended purchases and Offer fingerprints), and UI support in Guardrails & Options | `01` |
+| [`03`](issues/03-add-special-service-action.md) | **`Add special service` action:** handler for wired delivery special services (`Required` / `When supported`), Phase 1 wiring into `SpecialServiceResolver` and `RateRequest::fromPackage()` (affecting attended & unattended purchases and Offer fingerprints), and UI support in Policies | `01` |
 | [`04`](issues/04-method-automation-playbook-and-client-tab.md) | **Method Automation Playbook & Client Rules tab:** inline create/edit/delete/reorder on the Shipping Method page with unified Automation Playbook + read-only *"Also used by rules"* summary on Services; read-only Shipping Rules tab on Client page (multi-client mode) | `02` |
 | [`05`](issues/05-ship-page-rule-visibility.md) | **Ship page visibility:** per-rate annotations and inline badges (`Selected by`, `Added by`, `Skipped by automation`), rule-credited special-service labels, compact hidden-rates notice for hard blocks, and matched-first rules panel | `02`, `03` |
 | [`06`](issues/06-dry-run-rule-tester.md) | **Dry-run "Test rules" simulator:** zero-API simulator on Shipping Rules and Shipping Method pages accepting an existing open Shipment or hypothetical package inputs, displaying the full Phase 1 plan, policy summary, services to be quoted, and per-rule trace | `02`, `03` |

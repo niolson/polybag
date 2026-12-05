@@ -126,12 +126,12 @@ it('refuses saving zero actions or actions from the wrong group', function (): v
     expect(fn () => $guardrail->replaceActions([]))
         ->toThrow(DomainException::class, 'at least one action')
         ->and(fn () => $routing->replaceActions([['type' => HoldForPersonAction::KEY]]))
-        ->toThrow(DomainException::class, 'belongs to Guardrails & Options, not Service Routing')
+        ->toThrow(DomainException::class, 'is a Policy action, not a Service Routing action')
         ->and(fn () => ShippingRuleAction::create([
             'shipping_rule_id' => $routing->id,
             'type' => HoldForPersonAction::KEY,
             'config' => [],
-        ]))->toThrow(DomainException::class, 'belongs to Guardrails & Options, not Service Routing');
+        ]))->toThrow(DomainException::class, 'is a Policy action, not a Service Routing action');
 });
 
 it('enforces the single-FK CHECK constraint on shipping_rule_action_targets at the database level', function (): void {

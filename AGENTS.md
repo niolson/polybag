@@ -112,9 +112,9 @@ Server-operations tooling for our own hosted deployment lives in a separate priv
   operator-owned relabel, else `name`); use the `Carrier::USPS`/`UPS`/`FEDEX` constants
 - **ObservedService** — Amazon-reported service identity; a `SourceServiceMapping` names the
   `CarrierService` it is
-- **ShippingRule** — Condition-matched policy evaluated once per Package into an immutable
-  `ShippingRulePlan`, in two groups:
-  - **Guardrails & Options** (cumulative, order-independent, optional methods, multi-action):
+- **ShippingRule** — Condition-matched rule evaluated once per Package into an immutable
+  `ShippingRulePlan`, in two types:
+  - **Policies** (cumulative, order-independent, optional methods, multi-action):
     **Hold for a person**, **Price limit**, **Block** (*Automation only* or *Everyone*), and
     **Add special service**.
   - **Service Routing** (single-action, ≥1 shipping method required, services only — never
@@ -122,7 +122,7 @@ Server-operations tooling for our own hosted deployment lives in a separate priv
     next matching routing rule when no on-time target qualifies, *Require* stops and holds for
     a person), and **Also rate-shop** (additive, priced sources only, widening the
     rate-shopping and fallback pool).
-  Guardrails always win over Service Routing. Matching Service Routing rules may introduce
+  Policies always win over Service Routing. Matching Service Routing rules may introduce
   active catalog services not on the method's default list, quoted for that matching package
   only through the method's allowed postage sources (ADR-0006 decision 7)
 - **ShippingMethodPostageSource** — One postage-source kind a `ShippingMethod` allows (direct,

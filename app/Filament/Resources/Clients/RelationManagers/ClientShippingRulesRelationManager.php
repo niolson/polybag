@@ -58,9 +58,10 @@ class ClientShippingRulesRelationManager extends RelationManager
             ->paginated(false)
             ->columns([
                 TextColumn::make('name')
-                    ->searchable(),
+                    ->searchable()
+                    ->wrap(),
                 TextColumn::make('group')
-                    ->label('Group')
+                    ->label('Type')
                     ->badge()
                     ->formatStateUsing(fn (ShippingRuleGroup $state): string => $state->getLabel())
                     ->color(fn (ShippingRuleGroup $state): string => $state === ShippingRuleGroup::Routing ? 'info' : 'gray'),

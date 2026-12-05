@@ -17,7 +17,7 @@ class MethodAlsoRateShopRulesTable extends AbstractMethodRuleTable
     public function table(Table $table): Table
     {
         return $table
-            ->heading('Also rate-shop (additive)')
+            ->heading('Also rate-shop')
             ->description("Every matching Also rate-shop rule stacks to widen this method's rate-shopping pool and Prefer fallback pool. Order does not matter.")
             ->query(
                 ShippingRule::query()
@@ -37,7 +37,8 @@ class MethodAlsoRateShopRulesTable extends AbstractMethodRuleTable
             ->paginated(false)
             ->columns(array_filter([
                 TextColumn::make('name')
-                    ->searchable(),
+                    ->searchable()
+                    ->wrap(),
                 TextColumn::make('scope')
                     ->label('Scope')
                     ->badge()

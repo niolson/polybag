@@ -150,7 +150,7 @@ abstract class RoutingChoiceAction implements ShippingRuleActionHandler
             return "{$verb} Shopify's automatic choice";
         }
 
-        return "{$verb} {$action->describeTargets()}";
+        return "{$verb} {$action->describeTargets('(choose a service)')}";
     }
 
     /**
