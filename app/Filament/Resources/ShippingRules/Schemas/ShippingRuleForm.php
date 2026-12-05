@@ -26,6 +26,7 @@ use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use Filament\Forms\Components\Builder;
 use Filament\Forms\Components\Builder\Block;
+use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -39,6 +40,7 @@ use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * IF → THEN shipping rule authoring form (shipping-rules-redesign PRD decision 4):
@@ -51,41 +53,47 @@ use Illuminate\Database\Eloquent\Collection;
  */
 class ShippingRuleForm
 {
-    public static function configure(Schema $schema): Schema
-    {
+    public static function configure(
+        Schema $schema,
+        ?ShippingRuleGroup $lockedGroup = null,
+        ?int $defaultMethodId = null,
+    ): Schema {
         return $schema
             ->components([
-                Section::make('Rule Type')
-                    ->schema([
-                        ToggleButtons::make('group')
-                            ->label('Rule group')
-                            ->options(collect(ShippingRuleGroup::cases())
-                                ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getLabel()])
-                                ->all())
-                            ->default(ShippingRuleGroup::Guardrail->value)
-                            ->inline()
-                            ->live()
-                            ->required()
-                            ->helperText(fn (Get $get): string => self::groupFrom($get('group'))->getDescription())
-                            ->afterStateUpdated(function (Set $set, Get $get, ?string $state): void {
-                                $targetGroup = self::groupFrom($state);
-                                $registry = app(ShippingRuleActions::class);
-                                $current = is_array($get('actions')) ? array_values($get('actions')) : [];
+                $lockedGroup !== null
+                    ? Hidden::make('group')
+                        ->default($lockedGroup->value)
+                    : Section::make('Rule Type')
+                        ->schema([
+                            ToggleButtons::make('group')
+                                ->label('Rule group')
+                                ->options(collect(ShippingRuleGroup::cases())
+                                    ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getLabel()])
+                                    ->all())
+                                ->default(ShippingRuleGroup::Guardrail->value)
+                                ->inline()
+                                ->live()
+                                ->required()
+                                ->helperText(fn (Get $get): string => self::groupFrom($get('group'))->getDescription())
+                                ->afterStateUpdated(function (Set $set, Get $get, ?string $state): void {
+                                    $targetGroup = self::groupFrom($state);
+                                    $registry = app(ShippingRuleActions::class);
+                                    $current = is_array($get('actions')) ? array_values($get('actions')) : [];
 
-                                $allValidForGroup = $current !== []
-                                    && ($targetGroup->allowsMultipleActions() || count($current) === 1)
-                                    && collect($current)->every(function (mixed $item) use ($registry, $targetGroup): bool {
-                                        $type = is_array($item) ? (string) ($item['type'] ?? '') : '';
+                                    $allValidForGroup = $current !== []
+                                        && ($targetGroup->allowsMultipleActions() || count($current) === 1)
+                                        && collect($current)->every(function (mixed $item) use ($registry, $targetGroup): bool {
+                                            $type = is_array($item) ? (string) ($item['type'] ?? '') : '';
 
-                                        return $type !== '' && $registry->find($type)?->group() === $targetGroup;
-                                    });
+                                            return $type !== '' && $registry->find($type)?->group() === $targetGroup;
+                                        });
 
-                                if (! $allValidForGroup) {
-                                    $set('actions', [['type' => null]]);
-                                }
-                            }),
-                    ])
-                    ->columnSpanFull(),
+                                    if (! $allValidForGroup) {
+                                        $set('actions', [['type' => null]]);
+                                    }
+                                }),
+                        ])
+                        ->columnSpanFull(),
                 Section::make('When (IF)')
                     ->description('Choose which shipments and packages this rule matches.')
                     ->schema([
@@ -95,6 +103,10 @@ class ShippingRuleForm
                             ->multiple()
                             ->preload()
                             ->live()
+                            ->when(
+                                $defaultMethodId !== null,
+                                fn (Select $select): Select => $select->default([$defaultMethodId]),
+                            )
                             ->required(fn (Get $get): bool => self::groupFrom($get('group'))->requiresShippingMethod())
                             ->validationMessages([
                                 'required' => 'Service Routing rules must apply to at least one shipping method.',
@@ -334,6 +346,87 @@ class ShippingRuleForm
             'group' => $group,
             'conditions' => ShippingRule::conditionEnvelope($match, $conditions),
         ];
+    }
+
+    /**
+     * Atomically create a rule with its method/client scopes and actions from
+     * validated form data (used by inline modals on the Shipping Method Playbook).
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $rawState
+     */
+    public static function createFromFormData(array $data, array $rawState = []): ShippingRule
+    {
+        $actions = self::extractActions($data);
+        $dehydrated = self::dehydrate($data, $rawState);
+
+        $firstType = $actions[0]['type'] ?? null;
+
+        if (($dehydrated['group'] ?? null) === ShippingRuleGroup::Routing->value
+            && in_array($firstType, [PreferAction::KEY, RequireAction::KEY], true)) {
+            $dehydrated['priority'] = ShippingRule::nextRoutingPriority();
+        }
+
+        $methodIds = self::ids($rawState['shippingMethods'] ?? $data['shippingMethods'] ?? []);
+        $clientIds = self::multiClientEnabled()
+            ? self::ids($rawState['clients'] ?? $data['clients'] ?? [])
+            : null;
+
+        return DB::transaction(function () use ($dehydrated, $methodIds, $clientIds, $actions): ShippingRule {
+            /** @var ShippingRule $rule */
+            $rule = ShippingRule::query()->create($dehydrated);
+            $rule->syncShippingMethods($methodIds);
+
+            if ($clientIds !== null) {
+                $rule->clients()->sync($clientIds);
+            }
+
+            $rule->assertScopeIsValid();
+            $rule->replaceActions($actions);
+
+            return $rule;
+        });
+    }
+
+    /**
+     * Atomically update a rule with its method/client scopes and actions from
+     * validated form data (used by inline modals on the Shipping Method Playbook).
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $rawState
+     */
+    public static function updateFromFormData(ShippingRule $record, array $data, array $rawState = []): ShippingRule
+    {
+        $wasPrioritized = $record->isPrioritizedRouting();
+        $actions = self::extractActions($data);
+        $dehydrated = self::dehydrate($data, $rawState, $record);
+
+        $firstType = $actions[0]['type'] ?? null;
+        $nowPrioritized = ($dehydrated['group'] ?? null) === ShippingRuleGroup::Routing->value
+            && in_array($firstType, [PreferAction::KEY, RequireAction::KEY], true);
+
+        if ($nowPrioritized && ! $wasPrioritized) {
+            $dehydrated['priority'] = ShippingRule::nextRoutingPriority();
+        }
+
+        $methodIds = self::ids($rawState['shippingMethods'] ?? $data['shippingMethods'] ?? []);
+        $clientIds = self::multiClientEnabled()
+            ? self::ids($rawState['clients'] ?? $data['clients'] ?? [])
+            : null;
+
+        return DB::transaction(function () use ($record, $dehydrated, $methodIds, $clientIds, $actions): ShippingRule {
+            $record->update($dehydrated);
+            $record->syncShippingMethods($methodIds);
+
+            if ($clientIds !== null) {
+                $record->clients()->sync($clientIds);
+            }
+
+            $record->assertScopeIsValid();
+            $record->replaceActions($actions);
+
+            return $record;
+        });
     }
 
     /**

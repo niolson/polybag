@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ShippingRules\Pages;
 use App\Enums\ShippingRuleGroup;
 use App\Filament\Resources\ShippingRules\Schemas\ShippingRuleForm;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
+use App\Models\Client;
 use App\Models\ShippingRule;
 use App\Services\ShippingRules\Actions\PreferAction;
 use App\Services\ShippingRules\Actions\RequireAction;
@@ -26,12 +27,28 @@ class CreateShippingRule extends CreateRecord
     {
         parent::fillForm();
 
+        $overrides = [];
+
         $requestedGroup = request()->query('group');
 
         if ($requestedGroup === ShippingRuleGroup::Routing->value) {
+            $overrides['group'] = ShippingRuleGroup::Routing->value;
+        }
+
+        $requestedClient = request()->query('client');
+
+        if (ShippingRuleForm::multiClientEnabled() && is_numeric($requestedClient)) {
+            $clientId = (int) $requestedClient;
+
+            if (Client::query()->whereKey($clientId)->exists()) {
+                $overrides['clients'] = [$clientId];
+            }
+        }
+
+        if ($overrides !== []) {
             $this->form->fill([
                 ...($this->data ?? []),
-                'group' => ShippingRuleGroup::Routing->value,
+                ...$overrides,
             ]);
         }
     }

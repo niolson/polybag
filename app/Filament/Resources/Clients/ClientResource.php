@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Filament\Resources\Clients\Pages\CreateClient;
 use App\Filament\Resources\Clients\Pages\EditClient;
 use App\Filament\Resources\Clients\Pages\ListClients;
+use App\Filament\Resources\Clients\RelationManagers\ClientShippingRulesRelationManager;
 use App\Filament\Resources\Clients\Schemas\ClientForm;
 use App\Filament\Resources\Clients\Tables\ClientsTable;
 use App\Models\Client;
@@ -51,7 +52,7 @@ class ClientResource extends Resource
     public static function getRelations(): array
     {
         return [
-            //
+            ClientShippingRulesRelationManager::class,
         ];
     }
 

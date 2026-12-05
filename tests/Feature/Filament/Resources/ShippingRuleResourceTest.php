@@ -11,7 +11,9 @@ use App\Filament\Resources\CarrierServiceResource\Pages\EditCarrierService;
 use App\Filament\Resources\Clients\Pages\EditClient;
 use App\Filament\Resources\ShippingMethodResource\Pages\EditShippingMethod;
 use App\Filament\Resources\ShippingMethodResource\Pages\ViewShippingMethod;
-use App\Filament\Resources\ShippingMethodResource\RelationManagers\ApplicableShippingRulesRelationManager;
+use App\Filament\Resources\ShippingMethodResource\RelationManagers\AutomationPlaybookRelationManager;
+use App\Filament\Resources\ShippingMethodResource\Widgets\MethodGuardrailRulesTable;
+use App\Filament\Resources\ShippingMethodResource\Widgets\MethodRoutingRulesTable;
 use App\Filament\Resources\ShippingRules\Pages\CreateShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\EditShippingRule;
 use App\Filament\Resources\ShippingRules\Pages\ListShippingRules;
@@ -368,9 +370,9 @@ it('offers one condition block per registered condition', function (): void {
     ));
 });
 
-// --- Method page "Rules that apply here" ------------------------------------
+// --- Method page Automation Playbook ----------------------------------------
 
-it('lists a method\'s own rules and every all-method rule, and warns on Shopify price limits', function (string $page): void {
+it('lists a method\'s own guardrails and all-method guardrails, and warns on Shopify price limits', function (string $page): void {
     $method = ShippingMethod::factory()->create();
     ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
     createShopifyDataSource()->update(['sells_postage' => true]);
@@ -379,7 +381,16 @@ it('lists a method\'s own rules and every all-method rule, and warns on Shopify 
     $allMethods = ShippingRule::factory()->holdForPerson()->create(['name' => 'Global Hold']);
     $elsewhere = ShippingRule::factory()->holdForPerson()->forMethods(ShippingMethod::factory()->create())->create();
 
-    Livewire::test(ApplicableShippingRulesRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
+    Livewire::test(AutomationPlaybookRelationManager::class, ['ownerRecord' => $method, 'pageClass' => $page])
+        ->assertSuccessful()
+        ->assertSee('Cap $40')
+        ->assertSee('Global Hold')
+        ->assertDontSee($elsewhere->name);
+
+    Livewire::test(MethodGuardrailRulesTable::class, [
+        'shippingMethodId' => $method->id,
+        'readOnly' => $page === ViewShippingMethod::class,
+    ])
         ->assertCanSeeTableRecords([$own, $allMethods])
         ->assertCanNotSeeTableRecords([$elsewhere])
         ->assertTableColumnStateSet('warning', 'Stops automatic Shopify Shipping: a Shopify Shipping label has no price until it is bought, so automation never buys one while this rule matches.', $own)
@@ -618,9 +629,8 @@ it('shows explicit Shopify automatic choice only when scoped methods allow it an
         ->assertHasFormErrors(['actions.0.type']);
 
     // Method page warns on source mismatch for routing rules too.
-    Livewire::test(ApplicableShippingRulesRelationManager::class, [
-        'ownerRecord' => $directOnly,
-        'pageClass' => EditShippingMethod::class,
+    Livewire::test(MethodRoutingRulesTable::class, [
+        'shippingMethodId' => $directOnly->id,
     ])
         ->assertTableColumnStateSet(
             'warning',
