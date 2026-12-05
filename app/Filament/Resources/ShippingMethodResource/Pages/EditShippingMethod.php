@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\ShippingMethodResource\Pages;
 
+use App\Filament\Pages\TestShippingRules;
 use App\Filament\Resources\ShippingMethodResource;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
@@ -9,6 +10,7 @@ use App\Models\ShippingRule;
 use Filament\Actions;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\DB;
 
 class EditShippingMethod extends EditRecord
@@ -18,6 +20,15 @@ class EditShippingMethod extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            // Managers view methods on ViewShippingMethod (which carries its own
+            // Test rules action); keep EditRecord header actions Admin-only so
+            // AuthorizationTest's per-action policy check stays intact.
+            Actions\Action::make('testRules')
+                ->label('Test rules')
+                ->icon(Heroicon::OutlinedBeaker)
+                ->color('gray')
+                ->url(fn (): string => TestShippingRules::getUrl(['shipping_method_id' => $this->getRecord()->getKey()]))
+                ->authorize(fn (): bool => (auth()->user()?->can('update', $this->getRecord()) ?? false) && TestShippingRules::canAccess()),
             Actions\DeleteAction::make()
                 ->before(function (Actions\DeleteAction $action): void {
                     if (Shipment::where('shipping_method_id', $this->record->id)->exists()) {

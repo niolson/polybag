@@ -47,8 +47,11 @@ class ShipmentAmountConverter
      * rate converts it. Warnings name `$purpose`, and are logged once per
      * Shipment, currency pair and day: the same conversion runs at every
      * quote, inspection and redemption.
+     *
+     * Pass `$pinRateDate = false` for read-only dry runs so converting a
+     * non-USD Shipment without an existing pin never writes `customs_rate_date`.
      */
-    public function convert(Shipment $shipment, float $amount, string $to, string $purpose): ?ConvertedAmount
+    public function convert(Shipment $shipment, float $amount, string $to, string $purpose, bool $pinRateDate = true): ?ConvertedAmount
     {
         $from = self::currencyOf($shipment);
         $to = strtoupper($to);
@@ -69,7 +72,7 @@ class ShipmentAmountConverter
         if ($shipment->customs_rate_date !== null) {
             $converted = $this->exchangeRates->convertOn($amount, $from, $to, $shipment->customs_rate_date);
 
-            if ($converted === null) {
+            if ($converted === null && $pinRateDate) {
                 $this->warnOnce('pinned', $shipment, $from, $to, "The ECB exchange rate pinned for this Shipment is not stored for {$from} to {$to}; {$purpose} cannot be decided", $context + [
                     'rate_date' => $shipment->customs_rate_date->toDateString(),
                 ]);
@@ -81,9 +84,15 @@ class ShipmentAmountConverter
         $converted = $this->exchangeRates->convert($amount, $from, $to, $on);
 
         if ($converted === null) {
-            $this->warnOnce('missing', $shipment, $from, $to, "No ECB exchange rate from {$from} to {$to} stored on or before the order date; {$purpose} cannot be decided", $context);
+            if ($pinRateDate) {
+                $this->warnOnce('missing', $shipment, $from, $to, "No ECB exchange rate from {$from} to {$to} stored on or before the order date; {$purpose} cannot be decided", $context);
+            }
 
             return null;
+        }
+
+        if (! $pinRateDate) {
+            return $converted;
         }
 
         $expected = ExchangeRateConverter::latestPublishedDayBefore($on);
