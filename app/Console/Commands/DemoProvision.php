@@ -8,6 +8,7 @@ use App\Enums\Role;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -18,10 +19,12 @@ use App\Models\DataSource;
 use App\Models\Setting;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
+use App\Models\SpecialService;
 use App\Models\User;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -87,6 +90,8 @@ class DemoProvision extends Command
     public const RULE_PRICE_LIMIT = 'Price limit';
 
     public const RULE_CLIENT_CARRIER_BLOCK = 'Never OnTrac';
+
+    public const RULE_HIGH_VALUE_RESIDENTIAL = 'High-value residential: signature & declared value';
 
     /** The example Service Routing rules, found again by these names. */
     public const RULE_REMOTE_US_PRIORITY = 'Alaska, Hawaii & Puerto Rico: USPS Priority';
@@ -481,6 +486,43 @@ class DemoProvision extends Command
                 ],
                 'carrier_ids' => [$onTrac->id],
             ]]);
+
+            return null;
+        });
+
+        $this->provisionExampleRule(self::RULE_HIGH_VALUE_RESIDENTIAL, function (ShippingRule $rule): ?string {
+            $signature = SpecialService::query()->where('code', 'signature_required')->where('active', true)->first();
+            $declaredValue = SpecialService::query()->where('code', 'declared_value')->where('active', true)->first();
+
+            if (! $signature || ! $declaredValue) {
+                return 'no active Signature Required or Declared Value special service';
+            }
+
+            $rule->fill([
+                'group' => ShippingRuleGroup::Guardrail,
+                'conditions' => ShippingRule::allOf([
+                    [
+                        'type' => 'order_value',
+                        'data' => ['operator' => '>=', 'value' => 300],
+                    ],
+                    [
+                        'type' => 'address_type',
+                        'data' => ['type' => 'residential'],
+                    ],
+                ]),
+            ])->save();
+            $rule->replaceActions([
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'config' => ['mode' => SpecialServiceMode::Required->value],
+                    'special_service_ids' => [$signature->id],
+                ],
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'config' => ['mode' => SpecialServiceMode::Default->value],
+                    'special_service_ids' => [$declaredValue->id],
+                ],
+            ]);
 
             return null;
         });

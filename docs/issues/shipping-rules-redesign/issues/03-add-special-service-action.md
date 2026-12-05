@@ -1,6 +1,6 @@
 # Add special service rule action
 
-Status: ready-for-agent
+Status: done
 
 > *Implements [PRD](../PRD.md) decision 2 (`Add special service` in Group A) and decision 3
 > (Phase 1 special-service merge). Depends on
@@ -72,3 +72,20 @@ automated and attended purchases.
   - `RuleEvaluator::planFor()` is called once per Package per quote/auto-ship flow (no
     re-evaluation drift between `SpecialServiceResolver`, `ShippingRateService`, and
     `UnattendedRateSelector`).
+
+## Comments
+
+### 2026-12-04 — Implemented
+
+- Added `RuleSpecialService` DTO and `AddSpecialServiceAction` Guardrail action handler (`add_special_service`), registered in `ShippingRuleActions`. Targets exactly one active, non-compliance `SpecialService` via `shipping_rule_action_targets.special_service_id` (`restrictOnDelete()`) with `config.mode` = `'required'` (*Required*) or `'default'` (*When supported*) and plain-English phrases (*"require Signature Required"*, *"add Declared Value when supported"*).
+- Populated `ShippingRulePlan::$specialServices` in `RuleEvaluator::planFor()` with `specialServiceCodesByMode()` and `specialServiceRuleFor()` helpers.
+- Updated `SpecialServiceResolver::resolveByModeForPackage()`, `resolveForPackage()`, and `resolveForPackageAndRate()` to accept `?ShippingRulePlan $plan = null`, merge rule-added `required` and `default` codes with method-level special services and product compliance, and run `supersedeByMode()`.
+- Threaded the same `ShippingRulePlan` through `RateRequest::fromPackage()`, `ShipRequest::fromPackageAndRate()`, `ShippingRateService::getShippingRates()` / `blindPurchaseOffersFor()` / `buildRatingTasks()`, `ShippingOffer::quoteInputsChangedSince()`, `OfferStore::inspect()` / `redeem()`, `EloquentPackageShippingWorkflow::prepareRates()` / `buyPostage()` / `recordBoughtLabel()`, and `Package::markShipped()` (recording `SpecialServiceSource::Rule` with `source_reference = ruleId`), guaranteeing `RuleEvaluator::planFor()` runs once per Package per operation and rule changes invalidate cached Offer fingerprints.
+- Updated `ShippingRuleForm` (hydrate, normalize, validate, live summary), `ShippingRuleFactory::addSpecialService()`, and `demo:provision` (added `RULE_HIGH_VALUE_RESIDENTIAL`: orders ≥ \$300 to residential addresses → require Signature Required + add Declared Value when supported).
+- Verified with PHPStan, Pint, and Pest (`AddSpecialServiceRuleTest`, `SpecialServiceResolverTest`, `RuleEvaluatorTest`, `ShippingRuleSourceTest`, `ServiceRoutingTest`, `ShippingRuleResourceTest`, `DemoProvisionTest`, and `ShippingRuleTest`).
+
+### 2026-12-04 — Review follow-ups
+
+- Moved `EloquentPackageShippingWorkflow::freshPlanFor()` above `recordBoughtLabel()`'s docblock with its own docblock, and passed a single fresh plan inside `recoverPurchase()` to both `ShipRequest::fromPackageAndRate()` and `recordBoughtLabel()` so recovered labels record `SpecialServiceSource::Rule` (covered by a new test in `AddSpecialServiceRuleTest`). `UnresolvedPurchaseResolver::record()` intentionally creates a `ShipResponse` with empty `appliedServices`, so it writes no `package_special_services` rows and needs no plan evaluation.
+- Added a tooltip on `SpecialServiceResource`'s `active` toggle explaining that deactivating a special service makes rules adding it unreadable (fail-safe).
+- Removed the unused plural `target_special_service_ids` fallback in `ShippingRuleForm::normalizeActionItem()`.

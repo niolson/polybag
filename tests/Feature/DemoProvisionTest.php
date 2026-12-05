@@ -5,6 +5,7 @@ use App\Enums\Role;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -23,6 +24,7 @@ use App\Services\RuleEvaluator;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -409,7 +411,7 @@ it('refuses --no-mfa while an Amazon connection the prospect made is active', fu
 function demoRuleSnapshot(): array
 {
     return ShippingRule::query()
-        ->with(['shippingMethods', 'clients', 'actions.targetServices', 'actions.targetCarriers'])
+        ->with(['shippingMethods', 'clients', 'actions.targetServices', 'actions.targetCarriers', 'actions.targetSpecialServices'])
         ->orderBy('priority')
         ->get()
         ->mapWithKeys(fn (ShippingRule $rule): array => [$rule->name => [
@@ -422,6 +424,7 @@ function demoRuleSnapshot(): array
                 'config' => $action->config,
                 'carriers' => $action->targetCarriers->pluck('name')->all(),
                 'services' => $action->targetServices->pluck('service_code')->all(),
+                'special_services' => $action->targetSpecialServices->pluck('code')->all(),
             ])->all(),
         ]])
         ->all();
@@ -441,6 +444,7 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 'config' => [],
                 'carriers' => [],
                 'services' => [],
+                'special_services' => [],
             ]],
         ],
         DemoProvision::RULE_PRICE_LIMIT => [
@@ -456,6 +460,7 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 ],
                 'carriers' => [],
                 'services' => [],
+                'special_services' => [],
             ]],
         ],
         DemoProvision::RULE_CLIENT_CARRIER_BLOCK => [
@@ -471,7 +476,33 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 ],
                 'carriers' => [Carrier::ONTRAC],
                 'services' => [],
+                'special_services' => [],
             ]],
+        ],
+        DemoProvision::RULE_HIGH_VALUE_RESIDENTIAL => [
+            'group' => ShippingRuleGroup::Guardrail,
+            'conditions' => [
+                ['type' => 'order_value', 'data' => ['operator' => '>=', 'value' => 300]],
+                ['type' => 'address_type', 'data' => ['type' => 'residential']],
+            ],
+            'methods' => [],
+            'clients' => [],
+            'actions' => [
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'config' => ['mode' => SpecialServiceMode::Required->value],
+                    'carriers' => [],
+                    'services' => [],
+                    'special_services' => ['signature_required'],
+                ],
+                [
+                    'type' => AddSpecialServiceAction::KEY,
+                    'config' => ['mode' => SpecialServiceMode::Default->value],
+                    'carriers' => [],
+                    'services' => [],
+                    'special_services' => ['declared_value'],
+                ],
+            ],
         ],
         DemoProvision::RULE_REMOTE_US_PRIORITY => [
             'group' => ShippingRuleGroup::Routing,
@@ -494,6 +525,7 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 ],
                 'carriers' => [],
                 'services' => ['PRIORITY_MAIL'],
+                'special_services' => [],
             ]],
         ],
         DemoProvision::RULE_HEAVY_REQUIRE_UPS => [
@@ -512,6 +544,7 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 ],
                 'carriers' => [],
                 'services' => ['03'],
+                'special_services' => [],
             ]],
         ],
         DemoProvision::RULE_MEDIUM_ALSO_UPS => [
@@ -529,6 +562,7 @@ it('seeds the guardrail and service routing example rules, with synthetic values
                 ],
                 'carriers' => [],
                 'services' => ['03'],
+                'special_services' => [],
             ]],
         ],
     ]);
@@ -549,11 +583,11 @@ it('applies the example guardrail and routing rules to the shipments they descri
     ]);
 
     $toronto = app(RuleEvaluator::class)->planFor($shipment($international, ['country' => 'CA', 'state_or_province' => 'ON', 'postal_code' => 'M5H 2N2']));
-    $ohioShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004']);
+    $ohioShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'OH', 'postal_code' => '43004', 'value' => 50.00]);
     $ohioLight = Package::factory()->for($ohioShipment)->create(['weight' => 2.0]);
     $ohioPlan = app(RuleEvaluator::class)->planFor($ohioShipment, $ohioLight);
 
-    $hawaiiShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'HI', 'postal_code' => '96813']);
+    $hawaiiShipment = $shipment($ground, ['country' => 'US', 'state_or_province' => 'HI', 'postal_code' => '96813', 'value' => 350.00, 'residential' => true]);
     $hawaiiHeavy = Package::factory()->for($hawaiiShipment)->create(['weight' => 12.0]);
     $hawaiiPlan = app(RuleEvaluator::class)->planFor($hawaiiShipment, $hawaiiHeavy);
 
@@ -563,12 +597,15 @@ it('applies the example guardrail and routing rules to the shipments they descri
         ->and($ohioPlan->isHeld())->toBeFalse()
         ->and($ohioPlan->routingRules)->toBeEmpty()
         ->and($ohioPlan->alsoRateShopRules)->toBeEmpty()
+        ->and($ohioPlan->specialServices)->toBeEmpty()
         ->and(array_map(fn ($e): string => $e->ruleName, $ohioPlan->priceLimits))->toBe([DemoProvision::RULE_PRICE_LIMIT])
         ->and(array_map(fn ($e): string => $e->ruleName, $ohioPlan->hardBlocks))->toBe([DemoProvision::RULE_CLIENT_CARRIER_BLOCK])
         ->and(array_map(fn ($r): string => $r->ruleName, $hawaiiPlan->routingRules))
         ->toBe([DemoProvision::RULE_REMOTE_US_PRIORITY, DemoProvision::RULE_HEAVY_REQUIRE_UPS])
         ->and(array_map(fn ($r): string => $r->ruleName, $hawaiiPlan->alsoRateShopRules))
         ->toBe([DemoProvision::RULE_MEDIUM_ALSO_UPS])
+        ->and($hawaiiPlan->specialServiceCodesByMode())
+        ->toBe(['required' => ['signature_required'], 'default' => ['declared_value']])
         ->and([$toronto, $ohioPlan, $hawaiiPlan])->each(fn ($plan) => $plan->hasUnreadableRules()->toBeFalse());
 });
 
@@ -580,7 +617,7 @@ it('leaves each example rule once, unchanged, when run again', function (): void
         ->expectsOutputToContain('exists, unchanged')
         ->assertSuccessful();
 
-    expect(ShippingRule::count())->toBe(6)
+    expect(ShippingRule::count())->toBe(7)
         ->and(demoRuleSnapshot())->toBe($first)
         ->and(DB::table('shipping_method_shipping_rule')->count())->toBe(4)
         ->and(DB::table('client_shipping_rule')->count())->toBe(1);

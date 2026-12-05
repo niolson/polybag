@@ -6,6 +6,7 @@ use App\DataTransferObjects\Shipping\AlsoRateShopRule;
 use App\DataTransferObjects\Shipping\RoutingRule;
 use App\DataTransferObjects\Shipping\RuleContext;
 use App\DataTransferObjects\Shipping\RuleExclusion;
+use App\DataTransferObjects\Shipping\RuleSpecialService;
 use App\DataTransferObjects\Shipping\RuleTrace;
 use App\DataTransferObjects\Shipping\RuleTraceEntry;
 use App\DataTransferObjects\Shipping\ShippingRulePlan;
@@ -17,6 +18,7 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -63,6 +65,7 @@ class RuleEvaluator
         $routingRules = [];
         $alsoRateShopRules = [];
         $extraCarrierServiceIds = [];
+        $specialServices = [];
         $unreadable = [];
         $trace = [];
         $context = null;
@@ -152,6 +155,7 @@ class RuleEvaluator
                     $routingRules,
                     $alsoRateShopRules,
                     $extraCarrierServiceIds,
+                    $specialServices,
                 );
             }
         }
@@ -165,7 +169,7 @@ class RuleEvaluator
             routingRules: $routingRules,
             alsoRateShopRules: $alsoRateShopRules,
             extraCarrierServiceIds: array_values(array_unique($extraCarrierServiceIds)),
-            specialServices: [],
+            specialServices: $specialServices,
             trace: new RuleTrace($trace),
         );
     }
@@ -263,6 +267,7 @@ class RuleEvaluator
      * @param  list<RoutingRule>  $routingRules
      * @param  list<AlsoRateShopRule>  $alsoRateShopRules
      * @param  list<int>  $extraCarrierServiceIds
+     * @param  list<RuleSpecialService>  $specialServices
      */
     private function collectAction(
         ShippingRule $rule,
@@ -274,6 +279,7 @@ class RuleEvaluator
         array &$routingRules,
         array &$alsoRateShopRules,
         array &$extraCarrierServiceIds,
+        array &$specialServices,
     ): void {
         $targets = $action->targetIds();
 
@@ -329,6 +335,22 @@ class RuleEvaluator
                     carrierServiceIds: $serviceIds,
                 );
                 array_push($extraCarrierServiceIds, ...$serviceIds);
+            })(),
+            AddSpecialServiceAction::KEY => (function () use ($rule, $action, &$specialServices): void {
+                $service = $action->targetSpecialServices->first();
+
+                if ($service === null) {
+                    return;
+                }
+
+                $specialServices[] = new RuleSpecialService(
+                    ruleId: $rule->id,
+                    ruleName: $rule->name,
+                    specialServiceId: $service->id,
+                    code: $service->code,
+                    name: $service->name,
+                    mode: $action->specialServiceMode(),
+                );
             })(),
             default => null,
         };

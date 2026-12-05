@@ -139,7 +139,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         // carrier-service scoping — so behavioral differences between rates
         // are never silent on the Ship page.
         $resolver = app(SpecialServiceResolver::class);
-        $requestedCodes = $resolver->resolveForPackage($package);
+        $requestedCodes = $resolver->resolveForPackage($package, $plan);
         $serviceNames = $requestedCodes === []
             ? collect()
             : SpecialService::whereIn('code', $requestedCodes)->pluck('name', 'code');
@@ -167,7 +167,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             }
 
             if ($requestedCodes !== []) {
-                $appliedCodes = $resolver->resolveForPackageAndRate($package, $classifiedRate->rate);
+                $appliedCodes = $resolver->resolveForPackageAndRate($package, $classifiedRate->rate, plan: $plan);
                 $toNames = fn (array $codes): array => array_values(
                     array_map(fn (string $code): string => $serviceNames->get($code, $code), $codes)
                 );
@@ -500,6 +500,12 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             return $blocked;
         }
 
+        // Evaluate in-scope shipping rules once from fresh database state when
+        // the caller didn't already hand over a plan (attended Ship page
+        // purchases). Reused across Offer fingerprint verification, hard-block
+        // checks, special-service resolution, and label recording.
+        $plan ??= $this->freshPlanFor($package);
+
         // A blind offer names itself and nothing else: the carrier, the
         // selection and the eligibility all come back off the server's own
         // list, never off the request.
@@ -525,7 +531,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $selectedRate = $request->selectedRate;
 
         if ($selectedRate !== null && $selectedRate->offerId !== null) {
-            $inspection = $this->offerStore->inspect($package, $selectedRate->offerId);
+            $inspection = $this->offerStore->inspect($package, $selectedRate->offerId, $plan);
 
             if ($inspection->wasRejected()) {
                 return PackageShippingResult::offerUnavailable(
@@ -596,6 +602,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                     $request->labelFormat,
                     $request->labelDpi,
                     $offer,
+                    $plan,
                 );
 
             // Everything that can fail locally fails before the offer is
@@ -675,7 +682,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             // inspection above was advisory; this is the claim that a
             // concurrent attempt loses.
             if ($offer !== null) {
-                $claim = $this->offerStore->redeem($package, $offer->public_id);
+                $claim = $this->offerStore->redeem($package, $offer->public_id, $plan);
 
                 if ($claim->wasRejected()) {
                     return PackageShippingResult::offerUnavailable(
@@ -710,6 +717,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 $request,
                 $blindOffer === null ? $selectedRate?->carrierServiceId : null,
                 $declaredTerms,
+                $plan,
             );
 
             return $unrecorded ?? PackageShippingResult::shipped($response, $selectedRate, $package);
@@ -1248,6 +1256,8 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             return null;
         }
 
+        $plan = $this->freshPlanFor($package);
+
         try {
             $response = $seller->recoverPurchase(ShipRequest::fromPackageAndRate(
                 $package,
@@ -1255,6 +1265,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 $request->labelFormat,
                 $request->labelDpi,
                 $offer,
+                $plan,
             ));
         } catch (LabelNotRecoverableException $e) {
             $this->offerStore->recordUnrecoverableLabel($offer, $e->sourceReason);
@@ -1294,8 +1305,25 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             'offer' => $offer->public_id,
         ]);
 
-        return $this->recordBoughtLabel($package, $offer, $response, $request, $offer->carrier_service_id, $offer->declared_customs_terms)
+        return $this->recordBoughtLabel($package, $offer, $response, $request, $offer->carrier_service_id, $offer->declared_customs_terms, $plan)
             ?? PackageShippingResult::shipped($response, null, $package);
+    }
+
+    /**
+     * Evaluate in-scope shipping rules once from fresh database state for a
+     * purchase or recovery path that did not receive a pre-evaluated plan.
+     */
+    private function freshPlanFor(Package $package): ?ShippingRulePlan
+    {
+        $stored = Package::query()
+            ->with(['packageItems.product', 'packageItems.shipmentItem', 'shipment.shippingMethod', 'shipment.packages', 'boxSize', 'location'])
+            ->find($package->id);
+
+        if ($stored?->shipment === null) {
+            return null;
+        }
+
+        return $this->ruleEvaluator->planFor($stored->shipment, $stored);
     }
 
     /**
@@ -1320,11 +1348,12 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         PackageShippingRequest $request,
         ?int $carrierServiceId,
         ?array $customsTerms = null,
+        ?ShippingRulePlan $plan = null,
     ): ?PackageShippingResult {
         try {
-            DB::transaction(function () use ($package, $offer, $response, $request, $carrierServiceId, $customsTerms): void {
+            DB::transaction(function () use ($package, $offer, $response, $request, $carrierServiceId, $customsTerms, $plan): void {
                 $this->recordPurchaseAgainstOffer($offer, $response->trackingNumber);
-                $package->markShipped($response, $response->postageSource, $request->userId, $carrierServiceId, customsTerms: $customsTerms, rateQuoteId: $offer?->rate_quote_id);
+                $package->markShipped($response, $response->postageSource, $request->userId, $carrierServiceId, customsTerms: $customsTerms, rateQuoteId: $offer?->rate_quote_id, plan: $plan);
 
                 // Only a recorded purchase marks its quote selected; a refusal,
                 // decline or lost claim leaves it as one of the rates offered.

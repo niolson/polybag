@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\DataTransferObjects\Shipping\RateResponse;
+use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Exceptions\MissingDeclaredValueException;
@@ -17,8 +18,9 @@ use Illuminate\Support\Collection;
 
 /**
  * Resolves which special service codes apply to a package, combining
- * shipping-method policy (the shipping_method_special_service pivot) with
- * product-compliance requirements (contains_alcohol / hazmat_class).
+ * shipping-method policy (the shipping_method_special_service pivot),
+ * matching Guardrails & Options shipping rules, and product-compliance
+ * requirements (contains_alcohol / hazmat_class).
  */
 class SpecialServiceResolver
 {
@@ -26,19 +28,17 @@ class SpecialServiceResolver
 
     /**
      * All special service codes to send to carriers for this package:
-     * shipping-method required + default codes plus product-compliance codes.
+     * shipping-method + shipping-rule required and default codes plus
+     * product-compliance codes.
      *
      * @return array<int, string>
      */
-    public function resolveForPackage(Package $package): array
+    public function resolveForPackage(Package $package, ?ShippingRulePlan $plan = null): array
     {
-        $package->loadMissing('shipment.shippingMethod');
-
-        $byMode = $this->methodCodesByMode($package->shipment?->shippingMethod);
+        $byMode = $this->resolveByModeForPackage($package, $plan);
 
         $codes = collect($byMode['required'])
             ->merge($byMode['default'])
-            ->merge($this->resolveProductRequiredCodes($package)->keys())
             ->unique();
 
         return self::normalizeCodes($codes)->values()->all();
@@ -46,21 +46,38 @@ class SpecialServiceResolver
 
     /**
      * This package's codes split into what an offer must honor and what it
-     * should add if it can: the method's required codes plus product
-     * compliance, then the method's defaults. Superseded by
-     * {@see supersedeByMode()}, so a stronger variant only replaces a weaker
-     * one it is at least as binding as.
+     * should add if it can: the method's and matching rules' required codes
+     * plus product compliance, then the method's and matching rules' defaults.
+     * Superseded by {@see supersedeByMode()}, so a stronger variant only
+     * replaces a weaker one it is at least as binding as.
+     *
+     * Pass the caller's {@see ShippingRulePlan} so rules are evaluated once per
+     * Package per operation; when omitted, in-scope rules are evaluated here.
      *
      * @return array{required: array<int, string>, default: array<int, string>}
      */
-    public function resolveByModeForPackage(Package $package): array
+    public function resolveByModeForPackage(Package $package, ?ShippingRulePlan $plan = null): array
     {
         $package->loadMissing('shipment.shippingMethod');
 
-        $byMode = $this->methodCodesByMode($package->shipment?->shippingMethod);
-        $required = array_values(array_unique([...$byMode['required'], ...$this->resolveProductRequiredCodes($package)->keys()->all()]));
+        if ($plan === null && $package->shipment !== null) {
+            $plan = app(RuleEvaluator::class)->planFor($package->shipment, $package);
+        }
 
-        return self::supersedeByMode($required, array_values(array_diff($byMode['default'], $required)));
+        $byMode = $this->methodCodesByMode($package->shipment?->shippingMethod);
+        $ruleCodes = $plan?->specialServiceCodesByMode() ?? ['required' => [], 'default' => []];
+
+        $required = array_values(array_unique([
+            ...$byMode['required'],
+            ...$ruleCodes['required'],
+            ...$this->resolveProductRequiredCodes($package)->keys()->all(),
+        ]));
+        $default = array_values(array_diff(
+            array_unique([...$byMode['default'], ...$ruleCodes['default']]),
+            $required,
+        ));
+
+        return self::supersedeByMode($required, $default);
     }
 
     /**
@@ -78,9 +95,13 @@ class SpecialServiceResolver
      * @param  ShippingOffer|null  $offer  The offer being redeemed, which says who sold the rate when the rate itself cannot
      * @return array<int, string>
      */
-    public function resolveForPackageAndRate(Package $package, RateResponse $rate, ?ShippingOffer $offer = null): array
-    {
-        $byMode = $this->resolveByModeForPackage($package);
+    public function resolveForPackageAndRate(
+        Package $package,
+        RateResponse $rate,
+        ?ShippingOffer $offer = null,
+        ?ShippingRulePlan $plan = null,
+    ): array {
+        $byMode = $this->resolveByModeForPackage($package, $plan);
         $requiredCodes = collect($byMode['required']);
         $defaultCodes = collect($byMode['default']);
 

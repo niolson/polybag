@@ -6,6 +6,7 @@ use App\Contracts\ShippingRuleCondition;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
@@ -14,6 +15,7 @@ use App\Models\ShippingRule;
 use App\Models\ShippingRuleAction;
 use App\Models\SpecialService;
 use App\Services\SettingsService;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -199,9 +201,10 @@ class ShippingRuleForm
                                             'applies_to' => $get('applies_to'),
                                             'sold_through' => $get('sold_through'),
                                             'shopify_auto' => $get('shopify_auto'),
+                                            'mode' => $get('mode'),
                                             'target_service_ids' => $get('target_service_ids'),
                                             'target_carrier_ids' => $get('target_carrier_ids'),
-                                            'target_special_service_ids' => $get('target_special_service_ids'),
+                                            'target_special_service_id' => $get('target_special_service_id'),
                                         ]);
 
                                         $problem = $handler->validate($normalized['config'], [
@@ -285,6 +288,9 @@ class ShippingRuleForm
             } elseif ($action->type === AlsoRateShopAction::KEY) {
                 $item['sold_through'] = $action->configValue('sold_through', ShippingRuleSoldThrough::Any->value);
                 $item['target_service_ids'] = $action->targetServices->pluck('id')->all();
+            } elseif ($action->type === AddSpecialServiceAction::KEY) {
+                $item['mode'] = $action->configValue('mode', SpecialServiceMode::Required->value);
+                $item['target_special_service_id'] = $action->targetSpecialServices->first()?->id;
             }
 
             $actions[] = $item;
@@ -432,6 +438,25 @@ class ShippingRuleForm
                 'carrier_service_ids' => self::ids($item['target_service_ids'] ?? []),
                 'carrier_ids' => [],
                 'special_service_ids' => [],
+            ];
+        }
+
+        if ($type === AddSpecialServiceAction::KEY) {
+            $mode = is_string($item['mode'] ?? null) && filled($item['mode'])
+                ? $item['mode']
+                : SpecialServiceMode::Required->value;
+            $specialServiceIds = filled($item['target_special_service_id'] ?? null)
+                ? [(int) $item['target_special_service_id']]
+                : [];
+
+            return [
+                'type' => $type,
+                'config' => [
+                    'mode' => $mode,
+                ],
+                'carrier_service_ids' => [],
+                'carrier_ids' => [],
+                'special_service_ids' => $specialServiceIds,
             ];
         }
 

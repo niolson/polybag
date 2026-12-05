@@ -247,8 +247,12 @@ class ShippingRateService
         $package = Package::with(['packageItems', 'shipment.shippingMethod.postageSources'])
             ->findOrFail($packageId);
 
+        if ($plan === null && $package->shipment !== null) {
+            $plan = app(RuleEvaluator::class)->planFor($package->shipment, $package);
+        }
+
         $destination = AddressData::fromShipment($package->shipment);
-        $rateRequest = RateRequest::fromPackage($package, $destination);
+        $rateRequest = RateRequest::fromPackage($package, $destination, $plan);
         $this->customsTerms = $rateRequest->customsTerms;
         $tasks = $this->buildRatingTasks($package, $rateRequest, $destination, $plan);
 
@@ -549,8 +553,12 @@ class ShippingRateService
         $this->ratedPackageId = null;
         $this->ratedShippingMethodId = null;
 
+        if ($plan === null && $package->shipment !== null) {
+            $plan = app(RuleEvaluator::class)->planFor($package->shipment, $package);
+        }
+
         $destination = AddressData::fromShipment($package->shipment);
-        $rateRequest = RateRequest::fromPackage($package, $destination);
+        $rateRequest = RateRequest::fromPackage($package, $destination, $plan);
         $registry = app(CarrierRegistry::class);
         $tasks = $this->buildRatingTasks($package, $rateRequest, $destination, $plan);
         $shipDates = $this->shipDatesFor($tasks, $rateRequest->locationId);
@@ -645,7 +653,7 @@ class ShippingRateService
         $shipment = $package->shipment;
         $shippingMethod = $shipment->shippingMethod;
 
-        ['required' => $requiredCodes, 'default' => $defaultCodes] = app(SpecialServiceResolver::class)->resolveByModeForPackage($package);
+        ['required' => $requiredCodes, 'default' => $defaultCodes] = app(SpecialServiceResolver::class)->resolveByModeForPackage($package, $plan);
 
         $this->exclusions = [];
         $this->blindPurchaseOffers = collect();

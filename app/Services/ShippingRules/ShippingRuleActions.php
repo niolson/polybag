@@ -4,6 +4,7 @@ namespace App\Services\ShippingRules;
 
 use App\Contracts\ShippingRuleActionHandler;
 use App\Enums\ShippingRuleGroup;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -27,6 +28,7 @@ class ShippingRuleActions
         HoldForPersonAction::class,
         PriceLimitAction::class,
         BlockAction::class,
+        AddSpecialServiceAction::class,
         PreferAction::class,
         RequireAction::class,
         AlsoRateShopAction::class,

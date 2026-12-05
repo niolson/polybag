@@ -5,12 +5,14 @@ namespace Database\Factories;
 use App\Enums\ShippingRuleBlockScope;
 use App\Enums\ShippingRuleGroup;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Enums\SpecialServiceMode;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
 use App\Models\ShippingMethod;
 use App\Models\ShippingRule;
 use App\Models\SpecialService;
+use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
 use App\Services\ShippingRules\Actions\AlsoRateShopAction;
 use App\Services\ShippingRules\Actions\BlockAction;
 use App\Services\ShippingRules\Actions\HoldForPersonAction;
@@ -181,6 +183,19 @@ class ShippingRuleFactory extends Factory
         array $carriers = [],
     ): static {
         return $this->block(ShippingRuleBlockScope::Automation, $soldThrough, $services, $carriers);
+    }
+
+    public function addSpecialService(
+        SpecialService|int $specialService,
+        SpecialServiceMode|string $mode = SpecialServiceMode::Required,
+    ): static {
+        $modeValue = $mode instanceof SpecialServiceMode ? $mode->value : $mode;
+
+        return $this->withAction(
+            AddSpecialServiceAction::KEY,
+            config: ['mode' => $modeValue],
+            specialServices: [$specialService],
+        );
     }
 
     /**
