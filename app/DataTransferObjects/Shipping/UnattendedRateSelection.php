@@ -46,6 +46,8 @@ readonly class UnattendedRateSelection
      * @param  string|null  $requiredRuleName  The Require routing rule that held the package because none of its targets qualified
      * @param  string|null  $requiredRuleReason  Why the Require routing rule's targets did not qualify
      * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log
+     * @param  int|null  $selectedByRuleId  The Prefer or Require routing rule that selected `$rate` or `$blindOffer`, or null when chosen by rate shopping / sole blind offer
+     * @param  string|null  $selectedByRuleName  The name of the Prefer or Require routing rule that selected `$rate` or `$blindOffer`
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -70,6 +72,8 @@ readonly class UnattendedRateSelection
         public ?string $requiredRuleName = null,
         public ?string $requiredRuleReason = null,
         public RuleTrace $trace = new RuleTrace,
+        public ?int $selectedByRuleId = null,
+        public ?string $selectedByRuleName = null,
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -229,6 +233,18 @@ readonly class UnattendedRateSelection
     public function withTrace(RuleTrace $trace): self
     {
         return $this->copy(['trace' => $trace]);
+    }
+
+    /**
+     * The same selection, attributing the chosen offer to the Prefer or
+     * Require routing rule that selected it.
+     */
+    public function selectedByRule(int $ruleId, string $ruleName): self
+    {
+        return $this->copy([
+            'selectedByRuleId' => $ruleId,
+            'selectedByRuleName' => $ruleName,
+        ]);
     }
 
     /**
