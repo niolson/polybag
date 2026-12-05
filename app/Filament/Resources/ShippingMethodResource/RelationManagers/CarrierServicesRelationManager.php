@@ -102,6 +102,7 @@ class CarrierServicesRelationManager extends RelationManager
      *     service_id: int,
      *     carrier_label: string,
      *     service_name: string,
+     *     display_name: string,
      *     service_code: string,
      *     rules: list<array{id: int, name: string, url: string, clients: list<string>}>,
      * }>
@@ -128,7 +129,7 @@ class CarrierServicesRelationManager extends RelationManager
         $multiClient = ShippingRuleForm::multiClientEnabled();
         $routingTypes = [PreferAction::KEY, RequireAction::KEY, AlsoRateShopAction::KEY];
 
-        /** @var array<int, array{service_id: int, carrier_label: string, service_name: string, service_code: string, rules: array<int, array{id: int, name: string, url: string, clients: list<string>}>}> $byService */
+        /** @var array<int, array{service_id: int, carrier_label: string, service_name: string, display_name: string, service_code: string, rules: array<int, array{id: int, name: string, url: string, clients: list<string>}>}> $byService */
         $byService = [];
 
         foreach ($rules as $rule) {
@@ -161,6 +162,7 @@ class CarrierServicesRelationManager extends RelationManager
                             'service_id' => $serviceId,
                             'carrier_label' => $service->carrier->label(),
                             'service_name' => $service->name,
+                            'display_name' => $service->displayName(),
                             'service_code' => $service->service_code,
                             'rules' => [],
                         ];

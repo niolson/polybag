@@ -378,7 +378,8 @@ class SetupWizard extends Page
                                     ->required()
                                     ->maxLength(255),
                                 Forms\Components\TextInput::make('commitment_days')
-                                    ->label('Delivery Commitment (Business Days)')
+                                    ->label('Default delivery commitment')
+                                    ->suffix('business days')
                                     ->numeric()
                                     ->nullable(),
                                 Forms\Components\CheckboxList::make('carrier_services')

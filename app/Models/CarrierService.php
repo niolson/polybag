@@ -83,4 +83,23 @@ class CarrierService extends Model
     {
         return $query->whereHas('carrier', fn (Builder $q) => $q->active());
     }
+
+    /**
+     * Human-readable name including the carrier label, without repeating it
+     * when the service name already starts with the carrier (e.g. "FedEx Ground®").
+     */
+    public function displayName(): string
+    {
+        $carrierLabel = $this->carrier?->label();
+
+        if ($carrierLabel === null || $carrierLabel === '') {
+            return $this->name;
+        }
+
+        if (str_starts_with(mb_strtolower($this->name), mb_strtolower($carrierLabel).' ')) {
+            return $this->name;
+        }
+
+        return "{$carrierLabel} {$this->name}";
+    }
 }

@@ -842,7 +842,7 @@ class ShippingRuleSimulator
         foreach ($serviceIds as $id) {
             $service = $servicesById->get($id);
             $names[] = $service instanceof CarrierService
-                ? "{$service->carrier->label()} {$service->name}"
+                ? $service->displayName()
                 : "Service #{$id}";
         }
 
@@ -872,7 +872,7 @@ class ShippingRuleSimulator
         foreach ($serviceIds as $id) {
             $service = $servicesById->get($id);
             $names[] = $service instanceof CarrierService
-                ? "{$service->carrier->label()} {$service->name}"
+                ? $service->displayName()
                 : "Service #{$id}";
         }
 

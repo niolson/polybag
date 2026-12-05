@@ -24,10 +24,12 @@ What exists today (commit `a872e763`):
 
 What does not use it:
 
-- **Pick batches** are ordered by `shipping_methods.is_expedited`, then `created_at`
-  (`PickBatchService`). An order due today can wait behind newer, non-expedited orders
-  with later ship-by dates, and an "expedited" method is only a stand-in for urgency the
-  order already states.
+- **Pick batches** and the **pack-slip queue** are ordered oldest first by `created_at`
+  (`PickBatchService`, `PackSlipQueue`). An order due today can wait behind older orders
+  with later ship-by dates. The shipping method's "expedited" flag, and the Generate Pick
+  Batch option to put those orders first, were removed on 2026-12-05: the flag was only a
+  stand-in for urgency the order already states. A "priority groups" feature may replace
+  it later; it is not part of this issue.
 - **The Pack page header** shows the reference, the recipient's name and city. It doesn't
   show the ship-by date or warn when it has passed (`ui-review` finding P6).
 - **The dashboard** has no count of open orders due to ship today or past their ship-by
@@ -41,10 +43,11 @@ the service is chosen against `deliver_by` or the shipping method's delivery com
 Each one needs a maintainer to confirm it:
 
 - **Pick batches order by ship-by first.** The order is: `ship_by` ascending with nulls
-  last, then the existing expedited flag when that option is on, then `created_at`. An
-  order with no ship-by date keeps its current place behind dated ones. Should this be a
-  new toggle on Generate Pick Batch, or should it replace the order outright? Replacing it
-  is simpler, and nothing dated would be picked later than it is today.
+  last, then `created_at`. An order with no ship-by date keeps its current place behind
+  dated ones. Should this be a new toggle on Generate Pick Batch, or should it replace the
+  order outright? Replacing it is simpler, and nothing dated would be picked later than it
+  is today. Whether the pack-slip queue's "Print next N" should follow the same order is
+  open.
 - **The Pack page shows the ship-by date** in the shipment header: "Ship by Tue, Nov 24",
   shown as a warning on the day itself and as danger once it has passed. It shows only
   when the Shipment has a ship-by date.
@@ -56,7 +59,6 @@ Each one needs a maintainer to confirm it:
 
 - [ ] A generated pick batch takes open, pending Shipments in ship-by order, earliest
       first, with undated ones after dated ones
-- [ ] With "prioritize expedited" on, ship-by still comes first and expedited breaks ties
 - [ ] The Pack page header shows the ship-by date, styled by whether it is due today or
       past, and shows nothing when there is none
 - [ ] `ExceptionsWidget` shows the past-ship-by count and links to the filtered list, and

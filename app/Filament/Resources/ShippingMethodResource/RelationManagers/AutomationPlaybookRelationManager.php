@@ -117,7 +117,7 @@ class AutomationPlaybookRelationManager extends RelationManager
 
         $defaultServices = $method->carrierServices
             ->map(fn (CarrierService $service): array => [
-                'label' => "{$service->carrier->label()} {$service->name}",
+                'label' => $service->displayName(),
                 'active' => (bool) ($service->active && $service->carrier->active),
             ])
             ->sortBy('label', SORT_NATURAL | SORT_FLAG_CASE)

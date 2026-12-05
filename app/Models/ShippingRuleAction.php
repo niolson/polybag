@@ -239,7 +239,7 @@ class ShippingRuleAction extends Model
         $names = $this->targetCarriers
             ->toBase()
             ->map(fn (Carrier $carrier): string => $carrier->label())
-            ->merge($this->targetServices->loadMissing('carrier')->map(fn (CarrierService $service): string => "{$service->carrier->label()} {$service->name}"))
+            ->merge($this->targetServices->loadMissing('carrier')->map(fn (CarrierService $service): string => $service->displayName()))
             ->values()
             ->all();
 

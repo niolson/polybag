@@ -63,15 +63,15 @@
 
         <div>
             <dt class="font-medium text-gray-950 dark:text-white">
-                Delivery Commitment &amp; Late-Rate Fallback
+                Delivery Deadline
             </dt>
             <dd class="mt-1 space-y-1.5 text-gray-600 dark:text-gray-400">
                 <div>
-                    <span class="font-medium text-gray-900 dark:text-gray-200">Commitment:</span>
+                    <span class="font-medium text-gray-900 dark:text-gray-200">Default delivery commitment:</span>
                     {{ $commitmentLabel }}
                 </div>
                 <div>
-                    <span class="font-medium text-gray-900 dark:text-gray-200">When no rate arrives on time:</span>
+                    <span class="font-medium text-gray-900 dark:text-gray-200">If no rate arrives on time (automation):</span>
                     {{ $lateRateLabel }}
                 </div>
                 @if ($methodSpecialServices !== [])

@@ -114,7 +114,6 @@ it('auto-generates a batch of the requested size', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 5,
-        prioritizeExpedited: false,
         channelId: null,
         shippingMethodId: null,
         user: $this->user,
@@ -131,7 +130,6 @@ it('does not create a batch when auto-generation finds no eligible shipments', f
 
     $batch = $this->service->autoGenerate(
         batchSize: 5,
-        prioritizeExpedited: false,
         channelId: null,
         shippingMethodId: null,
         user: $this->user,
@@ -141,13 +139,12 @@ it('does not create a batch when auto-generation finds no eligible shipments', f
     assertDatabaseCount('pick_batches', 0);
 });
 
-it('selects oldest shipments first when not prioritizing expedited', function (): void {
+it('selects oldest shipments first', function (): void {
     $old = Shipment::factory()->create(['picking_status' => PickingStatus::Pending, 'created_at' => now()->subDays(5)]);
     $new = Shipment::factory()->create(['picking_status' => PickingStatus::Pending, 'created_at' => now()]);
 
     $batch = $this->service->autoGenerate(
         batchSize: 1,
-        prioritizeExpedited: false,
         channelId: null,
         shippingMethodId: null,
         user: $this->user,
@@ -156,34 +153,6 @@ it('selects oldest shipments first when not prioritizing expedited', function ()
     $included = $batch->pickBatchShipments()->pluck('shipment_id')->all();
     expect($included)->toContain($old->id)
         ->and($included)->not->toContain($new->id);
-});
-
-it('puts expedited shipments first when prioritizing expedited', function (): void {
-    $standard = ShippingMethod::factory()->create(['is_expedited' => false]);
-    $expedited = ShippingMethod::factory()->create(['is_expedited' => true]);
-
-    $standardShipment = Shipment::factory()->create([
-        'picking_status' => PickingStatus::Pending,
-        'shipping_method_id' => $standard->id,
-        'created_at' => now()->subDays(10),
-    ]);
-    $expeditedShipment = Shipment::factory()->create([
-        'picking_status' => PickingStatus::Pending,
-        'shipping_method_id' => $expedited->id,
-        'created_at' => now(),
-    ]);
-
-    $batch = $this->service->autoGenerate(
-        batchSize: 1,
-        prioritizeExpedited: true,
-        channelId: null,
-        shippingMethodId: null,
-        user: $this->user,
-    );
-
-    $included = $batch->pickBatchShipments()->pluck('shipment_id')->all();
-    expect($included)->toContain($expeditedShipment->id)
-        ->and($included)->not->toContain($standardShipment->id);
 });
 
 it('filters by channel', function (): void {
@@ -195,7 +164,6 @@ it('filters by channel', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        prioritizeExpedited: false,
         channelId: $channelB->id,
         shippingMethodId: null,
         user: $this->user,
@@ -215,7 +183,6 @@ it('filters by shipping method', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        prioritizeExpedited: false,
         channelId: null,
         shippingMethodId: $methodB->id,
         user: $this->user,
@@ -241,7 +208,6 @@ it('filters generated batches by client', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        prioritizeExpedited: false,
         channelId: null,
         shippingMethodId: null,
         user: $this->user,

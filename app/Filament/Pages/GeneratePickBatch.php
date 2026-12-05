@@ -11,7 +11,6 @@ use App\Services\SettingsService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Forms\Components\Toggle;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
 use Filament\Notifications\Notification;
@@ -55,7 +54,6 @@ class GeneratePickBatch extends Page implements HasForms
     {
         $this->form->fill([
             'batch_size' => 25,
-            'prioritize_expedited' => true,
             'channel_id' => null,
             'shipping_method_id' => null,
             'client_id' => $this->defaultClientId(),
@@ -76,10 +74,6 @@ class GeneratePickBatch extends Page implements HasForms
                             ->minValue(1)
                             ->maxValue(500)
                             ->default(25),
-                        Toggle::make('prioritize_expedited')
-                            ->label('Expedited First')
-                            ->helperText('Place orders with expedited shipping methods at the top of the queue.')
-                            ->default(true),
                         Select::make('client_id')
                             ->label('Client')
                             ->options(fn () => Client::query()->where('active', true)->orderBy('name')->pluck('name', 'id'))
@@ -114,7 +108,6 @@ class GeneratePickBatch extends Page implements HasForms
 
         $batch = app(PickBatchService::class)->autoGenerate(
             batchSize: (int) $data['batch_size'],
-            prioritizeExpedited: (bool) ($data['prioritize_expedited'] ?? false),
             channelId: $data['channel_id'] ? (int) $data['channel_id'] : null,
             shippingMethodId: $data['shipping_method_id'] ? (int) $data['shipping_method_id'] : null,
             user: auth()->user(),

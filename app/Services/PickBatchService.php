@@ -83,32 +83,25 @@ class PickBatchService
     }
 
     /**
-     * Auto-generate a pick batch by selecting up to $batchSize pending shipments.
+     * Auto-generate a pick batch by selecting up to $batchSize pending shipments,
+     * oldest first.
      */
     public function autoGenerate(
         int $batchSize,
-        bool $prioritizeExpedited,
         ?int $channelId,
         ?int $shippingMethodId,
         User $user,
         ?int $clientId = null,
     ): ?PickBatch {
-        $query = Shipment::where('picking_status', PickingStatus::Pending)
+        $shipments = Shipment::where('picking_status', PickingStatus::Pending)
             ->where('status', ShipmentStatus::Open)
             ->when($channelId, fn ($q) => $q->where('channel_id', $channelId))
             ->when($shippingMethodId, fn ($q) => $q->where('shipping_method_id', $shippingMethodId))
-            ->when($clientId, fn ($q) => $q->where('client_id', $clientId));
-
-        if ($prioritizeExpedited) {
-            $query->leftJoin('shipping_methods', 'shipments.shipping_method_id', '=', 'shipping_methods.id')
-                ->orderByDesc('shipping_methods.is_expedited')
-                ->orderBy('shipments.created_at')
-                ->select('shipments.*');
-        } else {
-            $query->orderBy('created_at');
-        }
-
-        $shipments = $query->limit($batchSize)->get();
+            ->when($clientId, fn ($q) => $q->where('client_id', $clientId))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->limit($batchSize)
+            ->get();
 
         return $this->createFromShipments($shipments, $user, $clientId);
     }
