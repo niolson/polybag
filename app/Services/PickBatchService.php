@@ -83,8 +83,9 @@ class PickBatchService
     }
 
     /**
-     * Auto-generate a pick batch by selecting up to $batchSize pending shipments,
-     * oldest first.
+     * Auto-generate a pick batch by selecting up to $batchSize pending shipments
+     * in work order (see `Shipment::scopeInWorkOrder()`). Tote codes follow that
+     * order, so `T01` is the most urgent.
      */
     public function autoGenerate(
         int $batchSize,
@@ -98,8 +99,7 @@ class PickBatchService
             ->when($channelId, fn ($q) => $q->where('channel_id', $channelId))
             ->when($shippingMethodId, fn ($q) => $q->where('shipping_method_id', $shippingMethodId))
             ->when($clientId, fn ($q) => $q->where('client_id', $clientId))
-            ->orderBy('created_at')
-            ->orderBy('id')
+            ->inWorkOrder()
             ->limit($batchSize)
             ->get();
 

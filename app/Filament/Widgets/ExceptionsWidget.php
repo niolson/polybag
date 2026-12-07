@@ -39,9 +39,14 @@ class ExceptionsWidget extends BaseWidget
         // Bump the version when a count is added: an entry cached before it would
         // lack the key. A count removed needs no bump, since older entries hold
         // every key still read.
-        $counts = Cache::remember('widget:exceptions:v4', 300, fn (): array => $this->queryCounts());
+        $counts = Cache::remember('widget:exceptions:v5', 300, fn (): array => $this->queryCounts());
 
         return [
+            Stat::make('Past Ship-By', $counts['past_ship_by'])
+                ->description('Open shipments past their ship-by date')
+                ->descriptionIcon('heroicon-m-calendar')
+                ->color($counts['past_ship_by'] > 0 ? 'danger' : 'success')
+                ->url(ShipmentResource::openShipmentsUrl(shipByDue: 'overdue')),
             Stat::make('Undeliverable Shipments', $counts['undeliverable'])
                 ->description('Last 90 days, not deliverable')
                 ->descriptionIcon('heroicon-m-x-circle')
@@ -83,6 +88,8 @@ class ExceptionsWidget extends BaseWidget
     private function queryCounts(): array
     {
         return [
+            // The Shipments list's "Past ship-by date" filter uses the same scope.
+            'past_ship_by' => Shipment::query()->dueToShip(includeToday: false)->count(),
             'undeliverable' => Shipment::query()
                 ->where('status', ShipmentStatus::Open)
                 ->where('deliverability', Deliverability::No)

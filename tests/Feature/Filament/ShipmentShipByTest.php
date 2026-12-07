@@ -38,11 +38,10 @@ it('filters open shipments by ship-by date in the default location timezone', fu
         ->assertCanNotSeeTableRecords([$future, $none, $shippedLate]);
 });
 
-it('offers Ship By as an optional column that starts hidden', function (): void {
+it('shows Ship By by default, as a column that can be hidden', function (): void {
     $shipment = Shipment::factory()->create(['ship_by' => '2026-10-16']);
 
     Livewire::test(ListShipments::class)
-        ->assertTableColumnExists('ship_by', fn ($column): bool => $column->isToggleable() && $column->isToggledHiddenByDefault())
-        ->toggleAllTableColumns()
+        ->assertTableColumnExists('ship_by', fn ($column): bool => $column->isToggleable() && ! $column->isToggledHiddenByDefault())
         ->assertTableColumnFormattedStateSet('ship_by', 'Oct 16, 2026', $shipment);
 });

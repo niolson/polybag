@@ -73,6 +73,23 @@ class ShipmentResource extends Resource
     protected static ?string $recordTitleAttribute = 'shipment_reference';
 
     /**
+     * The URL of the Shipments list on its Open tab, optionally filtered by the
+     * Ship By filter. `02` adds Channel, Shipping Method and Client.
+     *
+     * @param  'today'|'overdue'|'today_or_overdue'|null  $shipByDue
+     */
+    public static function openShipmentsUrl(?string $shipByDue = null): string
+    {
+        $parameters = ['status_tab' => ShipmentStatus::Open->value];
+
+        if ($shipByDue !== null) {
+            $parameters['filters']['ship_by_due']['value'] = $shipByDue;
+        }
+
+        return static::getUrl('index', $parameters);
+    }
+
+    /**
      * The URL of the Shipments list filtered to open shipments with no method.
      */
     public static function needsShippingMethodUrl(): string
@@ -499,10 +516,8 @@ class ShipmentResource extends Resource
                     ->date()
                     ->sortable()
                     ->placeholder('—')
-                    ->color(fn (Shipment $record): ?string => $record->status === ShipmentStatus::Open
-                        && $record->ship_by !== null
-                        && $record->ship_by->toDateString() < now(Location::timezone())->toDateString() ? 'danger' : null)
-                    ->toggleable(isToggledHiddenByDefault: true),
+                    ->color(fn (Shipment $record): ?string => $record->shipByColor())
+                    ->toggleable(),
                 Tables\Columns\TextColumn::make('deliver_by')
                     ->label('Deliver By')
                     ->date()

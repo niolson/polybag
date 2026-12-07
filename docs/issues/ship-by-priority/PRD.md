@@ -92,8 +92,8 @@ Warehouses also rarely work from a single universal priority queue across every 
 
 1. [`01-work-orders-in-ship-by-order.md`](issues/01-work-orders-in-ship-by-order.md) —
    Shared urgency-bucketed queue ordering (`PickBatchService` and `PackSlipQueue`),
-   late/due-today highlighting (Pack header, Shipments list, Print Pack Slips, printed
-   4×6 pack slips), and the `ExceptionsWidget` Past Ship-By card.
+   late/due-today highlighting (Pack header, Shipments list, Print Pack Slips; not the
+   customer-facing printed slip), and the `ExceptionsWidget` Past Ship-By card.
 2. [`02-dashboard-open-shipments-breakdowns.md`](issues/02-dashboard-open-shipments-breakdowns.md) —
    Packer+ dashboard widgets for open Shipments by Channel, by Shipping Method, and by
    Client (multi-client), including stage breakdowns, due-today/past-ship-by counts,

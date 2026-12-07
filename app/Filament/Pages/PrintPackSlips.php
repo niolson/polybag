@@ -150,8 +150,16 @@ class PrintPackSlips extends Page implements HasTable
                 Tables\Columns\TextColumn::make('full_name')
                     ->label('Name')
                     ->state(fn (Shipment $record): string => trim("{$record->first_name} {$record->last_name}")),
-                Tables\Columns\TextColumn::make('created_at')
-                    ->label('Created')
+                // Ship By and Ordered are what the Not Printed tab is ordered by. Neither
+                // sorts: the table and "Print next N" read one order.
+                Tables\Columns\TextColumn::make('ship_by')
+                    ->label('Ship By')
+                    ->date()
+                    ->placeholder('—')
+                    ->color(fn (Shipment $record): ?string => $record->shipByColor()),
+                Tables\Columns\TextColumn::make('ordered')
+                    ->label('Ordered')
+                    ->state(fn (Shipment $record): mixed => $record->ordered_at ?? $record->created_at)
                     ->since()
                     ->dateTimeTooltip(),
                 Tables\Columns\TextColumn::make('pack_slip_printed_at')

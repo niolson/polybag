@@ -112,11 +112,11 @@ it('is cleared by the dashboard cache invalidation, under the key it caches by',
 
     Livewire::actingAs(User::factory()->manager()->create())->test(ExceptionsWidget::class);
 
-    expect(Cache::has('widget:exceptions:v4'))->toBeTrue();
+    expect(Cache::has('widget:exceptions:v5'))->toBeTrue();
 
     InvalidateDashboardCache::invalidateAll();
 
-    expect(Cache::has('widget:exceptions:v4'))->toBeFalse();
+    expect(Cache::has('widget:exceptions:v5'))->toBeFalse();
 });
 
 it('counts unmapped references the way the Map Shipping Refs page lists them', function (): void {
