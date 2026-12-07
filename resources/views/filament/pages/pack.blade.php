@@ -769,6 +769,9 @@
             @if($shipment->needsShippingMethod())
                 <x-filament::badge color="danger" icon="heroicon-m-exclamation-triangle" class="mr-2">No shipping method</x-filament::badge>
             @endif
+            @if($shipment->ship_by)
+                <x-filament::badge :color="$shipment->shipByColor() ?? 'gray'" icon="heroicon-m-calendar" class="mr-2" data-testid="ship-by">Ship by {{ $shipment->ship_by->format('D, M j') }}</x-filament::badge>
+            @endif
             {{ $shipment->first_name }} {{ $shipment->last_name }} · {{ $shipment->city }}, {{ $shipment->state_or_province }}
             {{-- Packing is saved as it goes; say so, so set-aside work is not a surprise. --}}
             <span x-show="draftSavedAt" @if(! $draftSavedAt) x-cloak @endif class="ml-2 inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400" data-testid="draft-saved">

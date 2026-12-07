@@ -17,7 +17,8 @@ use Illuminate\Support\Collection;
 /**
  * Which open Shipments still need a pack slip, and in what order.
  *
- * Selection is oldest first across all Clients. Once chosen, a run is grouped
+ * Selection is in work order across all Clients (see `Shipment::scopeInWorkOrder()`),
+ * the same order pick batches are generated in. Once chosen, a run is grouped
  * by Client for the paper. The Print Pack Slips page, "Print next N",
  * "Print selected", Reprint and View all go through here, so they cannot disagree.
  */
@@ -25,7 +26,7 @@ class PackSlipQueue
 {
     /**
      * Open Shipments never printed or whose slip is out of date, outside any
-     * in-progress pick batch, oldest first.
+     * in-progress pick batch, in work order.
      *
      * @return Builder<Shipment>
      */
@@ -62,7 +63,7 @@ class PackSlipQueue
     }
 
     /**
-     * The IDs of the top N Shipments waiting, oldest first.
+     * The IDs of the top N Shipments waiting, in work order.
      *
      * @return list<int>
      */
@@ -100,7 +101,7 @@ class PackSlipQueue
 
     /**
      * The given Shipments as a run for the paper: grouped by Client in name order,
-     * oldest first within each Client. Shipments no longer open are dropped.
+     * in work order within each Client. Shipments no longer open are dropped.
      *
      * @param  array<int, int>  $shipmentIds
      */
@@ -149,16 +150,12 @@ class PackSlipQueue
     }
 
     /**
-     * Oldest first, with ID as a stable tie-breaker.
-     *
      * @param  Builder<Shipment>  $query
      * @return Builder<Shipment>
      */
     private function inQueueOrder(Builder $query): Builder
     {
-        return $query
-            ->orderBy('shipments.created_at')
-            ->orderBy('shipments.id');
+        return $query->inWorkOrder();
     }
 
     /**

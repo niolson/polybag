@@ -429,9 +429,52 @@ class Shipment extends Model
     }
 
     /**
-     * Open shipments with no shipping method: the *Needs shipping method* view
-     * on the Shipments list and the Exceptions widget.
+     * The order open work is done in, shared by pick batch generation and the
+     * pack slip queue: past ship-by first (earliest ship-by first), then due
+     * today, then future and undated together. Within each, the channel's order
+     * time (import time when the source gives none), then ID.
+     *
+     * Only urgent orders jump the line: a future ship-by date does not put an
+     * order ahead of an older undated one. "Today" is the default location's
+     * calendar date, bound in PHP so the SQL is the same on MySQL and SQLite.
+     * `DATE()` reads `ship_by` the same whether it was stored as a date or a
+     * midnight timestamp.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
      */
+    public function scopeInWorkOrder(Builder $query): Builder
+    {
+        $today = now(Location::timezone())->toDateString();
+
+        return $query
+            ->orderByRaw('CASE WHEN DATE(shipments.ship_by) < ? THEN 0 WHEN DATE(shipments.ship_by) = ? THEN 1 ELSE 2 END', [$today, $today])
+            ->orderByRaw('CASE WHEN DATE(shipments.ship_by) < ? THEN DATE(shipments.ship_by) END', [$today])
+            ->orderByRaw('COALESCE(shipments.ordered_at, shipments.created_at)')
+            ->orderBy('shipments.id');
+    }
+
+    /**
+     * How pressing an open Shipment's ship-by date is: `danger` once it has
+     * passed, `warning` on the day, otherwise null. Shown on the Pack header,
+     * the Shipments list and Print Pack Slips.
+     */
+    public function shipByColor(): ?string
+    {
+        if ($this->status !== ShipmentStatus::Open || $this->ship_by === null) {
+            return null;
+        }
+
+        $today = now(Location::timezone())->toDateString();
+        $shipBy = $this->ship_by->toDateString();
+
+        return match (true) {
+            $shipBy < $today => 'danger',
+            $shipBy === $today => 'warning',
+            default => null,
+        };
+    }
+
     /**
      * Open Shipments whose ship-by date is today or earlier, in the default
      * location's timezone. `ship_by` is a calendar date, so "today" is too.
@@ -462,6 +505,10 @@ class Shipment extends Model
             ->whereDate('ship_by', now(Location::timezone())->toDateString());
     }
 
+    /**
+     * Open shipments with no shipping method: the *Needs shipping method* view
+     * on the Shipments list and the Exceptions widget.
+     */
     public function scopeNeedingShippingMethod(Builder $query): Builder
     {
         return $query->where('status', ShipmentStatus::Open)->whereNull('shipping_method_id');

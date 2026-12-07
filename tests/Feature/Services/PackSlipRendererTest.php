@@ -205,3 +205,15 @@ it('downsizes an oversized raster logo for the slip', function (): void {
 
     expect(getimagesizefromstring($png)[0])->toBe(600);
 });
+
+it('keeps the ship-by date off the slip, which goes in the box to the customer', function (): void {
+    // A year no other date on the slip can be in.
+    $shipment = Shipment::factory()->create(['ship_by' => '2031-03-14']);
+
+    $html = renderPackSlips(new PackSlipRun([$shipment->id]));
+
+    expect($html)->not->toContain('Ship by');
+    expect($html)->not->toContain('SHIP BY');
+    expect($html)->not->toContain('2031');
+    expect($html)->not->toMatch('/Mar(ch)?\.? 14|3\/14\/|14\/0?3\//i');
+});
