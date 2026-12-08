@@ -1,5 +1,6 @@
 <?php
 
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\PickingStatus;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
@@ -139,8 +140,7 @@ it('generates pick batches and queues pack slips in the same work order', functi
 
     $batch = app(PickBatchService::class)->autoGenerate(
         batchSize: 2,
-        channelId: null,
-        shippingMethodId: null,
+        filters: new WaveFilters,
         user: User::factory()->create(),
     );
 

@@ -2,16 +2,19 @@
 
 namespace App\Models;
 
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\AddressValidationOutcome;
 use App\Enums\AddressValidator;
 use App\Enums\AppMode;
 use App\Enums\Deliverability;
 use App\Enums\DutiesTerms;
+use App\Enums\OrderShape;
 use App\Enums\PackageStatus;
 use App\Enums\PackSlipState;
 use App\Enums\PickBatchStatus;
 use App\Enums\PickingStatus;
 use App\Enums\RecipientTaxIdType;
+use App\Enums\ShipByDue;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Enums\TaxRegistrationRegime;
@@ -455,6 +458,23 @@ class Shipment extends Model
     }
 
     /**
+     * Shipments in the slice a pick batch or pack-slip run is pulled from. Each
+     * filter applies when set; an ID of 0 (see `WaveFilters`) matches nothing.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeInWave(Builder $query, WaveFilters $filters): Builder
+    {
+        return $query
+            ->when($filters->clientId !== null, fn (Builder $query): Builder => $query->where('shipments.client_id', $filters->clientId))
+            ->when($filters->channelIds !== [], fn (Builder $query): Builder => $query->whereIn('shipments.channel_id', $filters->channelIds))
+            ->when($filters->shippingMethodIds !== [], fn (Builder $query): Builder => $query->whereIn('shipments.shipping_method_id', $filters->shippingMethodIds))
+            ->when($filters->shipByDue, fn (Builder $query, ShipByDue $due): Builder => $due->apply($query))
+            ->when($filters->orderShape, fn (Builder $query, OrderShape $shape): Builder => $shape->apply($query));
+    }
+
+    /**
      * How pressing an open Shipment's ship-by date is: `danger` once it has
      * passed, `warning` on the day, otherwise null. Shown on the Pack header,
      * the Shipments list and Print Pack Slips.
@@ -562,6 +582,11 @@ class Shipment extends Model
      * `id IN (... GROUP BY shipment_id)` reads every item ever imported, about 13 s
      * against 3 million orders where this takes 30 ms (`shipments-product-filters/01`).
      *
+     * A Shipment with no items sums to NULL, which fails every bound, so only an
+     * unbounded range needs to ask whether it has items. An exact count is one
+     * comparison: against 50,000 pending orders, Generate Pick Batch's "Single
+     * unit" preview takes 0.46 s that way and 0.76 s as two bounds plus the check.
+     *
      * @param  Builder<Shipment>  $query
      * @return Builder<Shipment>
      */
@@ -569,10 +594,13 @@ class Shipment extends Model
     {
         $units = '(select sum(quantity) from shipment_items where shipment_items.shipment_id = '.$query->qualifyColumn('id').')';
 
-        return $query
-            ->whereHas('shipmentItems')
-            ->when($min !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} >= ?", [$min]))
-            ->when($max !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} <= ?", [$max]));
+        return match (true) {
+            $min === null && $max === null => $query->whereHas('shipmentItems'),
+            $min === $max => $query->whereRaw("{$units} = ?", [$min]),
+            default => $query
+                ->when($min !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} >= ?", [$min]))
+                ->when($max !== null, fn (Builder $query): Builder => $query->whereRaw("{$units} <= ?", [$max])),
+        };
     }
 
     /**
