@@ -3,6 +3,7 @@
 use App\DataTransferObjects\WaveFilters;
 use App\Enums\PickingStatus;
 use App\Enums\Role;
+use App\Enums\ShipByDue;
 use App\Enums\ShipmentStatus;
 use App\Filament\Pages\Pack;
 use App\Filament\Pages\PrintPackSlips;
@@ -199,7 +200,7 @@ it('counts past ship-by Shipments as the list filter does, and links to that fil
     $undated = workOrderShipment(['ship_by' => null]);
     $shippedLate = workOrderShipment(['ship_by' => '2026-10-10', 'status' => ShipmentStatus::Shipped]);
 
-    $url = ShipmentResource::openShipmentsUrl(shipByDue: 'overdue');
+    $url = ShipmentResource::openShipmentsUrl(shipByDue: ShipByDue::Overdue);
     $component = Livewire::actingAs($user)
         ->test(ExceptionsWidget::class)
         ->assertSee('Past Ship-By')

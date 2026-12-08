@@ -63,7 +63,7 @@ placed before its cutoff. Amazon encodes that in `ship_by`, but a channel or Dat
 import without `ship_by` has only the channel's order time (`ordered_at`). `created_at`
 stands in only when the source gives none. A pre-order keeps its original order time and
 so sorts early. That is right once it may ship; holding one that arrives earlier is
-[`pre-order-holds/01`](../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
+[`pre-order-holds/01`](../../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
 
 "Today" is the calendar date in `Location::timezone()` (the default Location), matching
 `Shipment::scopeDueToShip()` and `Shipment::scopeShipByToday()`. Compute it once in PHP and
@@ -148,9 +148,9 @@ prints the most urgent slips first.
 - A configurable queue order, and late indicators on the Pick Batches list (deferred in
   [`../PRD.md`](../PRD.md))
 - Holding pre-orders until they may ship:
-  [`pre-order-holds/01`](../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
+  [`pre-order-holds/01`](../../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
 - Flagging Amazon orders long past `ship_by` as missed cancellations:
-  [`pii-retention/04`](../../pii-retention/issues/04-find-old-open-shipments.md)
+  [`pii-retention/04`](../../../pii-retention/issues/04-find-old-open-shipments.md)
 - Other Pack header gaps from P6 (shipping method, channel, link to Shipment) unless they
   come along cleanly
 - Printing `ship_by` on the customer-facing pack slip (see Design)

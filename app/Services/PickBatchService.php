@@ -130,6 +130,25 @@ class PickBatchService
     }
 
     /**
+     * How many Shipments a batch could draw on, per value of a Shipment column:
+     * the count `preview()` gives for each value's wave, in one query. Shipments
+     * with no value are counted under `''`.
+     *
+     * @param  'client_id'|'channel_id'|'shipping_method_id'  $column
+     * @return array<int|string, int>
+     */
+    public function pendingCounts(string $column): array
+    {
+        return $this->pendingInWave(new WaveFilters)
+            ->toBase()
+            ->groupBy("shipments.{$column}")
+            ->selectRaw("shipments.{$column} as group_key, count(*) as aggregate")
+            ->pluck('aggregate', 'group_key')
+            ->map(fn (mixed $count): int => (int) $count)
+            ->all();
+    }
+
+    /**
      * @return Builder<Shipment>
      */
     private function pendingInWave(WaveFilters $filters): Builder
