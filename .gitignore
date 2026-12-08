@@ -18,7 +18,8 @@ ROADMAP.md
 /.junie
 /.agents
 /.claude/settings.local.json
-/.claude/skills
+/.claude/skills/*
+!/.claude/skills/screenshots/
 /auth.json
 nul
 null

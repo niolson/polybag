@@ -1,0 +1,131 @@
+{
+    "shipping_method": "Standard Ground",
+    "otdr_protection": ["prime"],
+    "example_rules": true,
+    "settings": {
+        "require_mfa": true,
+        "sandbox_mode": false,
+        "transparency_enabled": true
+    },
+    "products": [
+        { "sku": "KH-DRIP-SLATE", "name": "Stoneware Pour-Over Dripper, Slate", "barcode": "204815001010", "weight": 0.9, "value": 34.00 },
+        { "sku": "KH-TOWEL-3PK", "name": "Organic Cotton Tea Towels, Set of 3", "barcode": "204815001027", "weight": 0.5, "value": 22.00 },
+        { "sku": "KH-TUMBLER-20-SAGE", "name": "Insulated Steel Tumbler 20 oz, Sage", "barcode": "204815001034", "weight": 0.8, "value": 28.00 },
+        { "sku": "KH-BOARD-LG", "name": "Bamboo Cutting Board, Large", "barcode": "204815001041", "weight": 2.4, "value": 39.00 },
+        { "sku": "KH-WRAP-6PK", "name": "Beeswax Food Wraps, 6-Pack", "barcode": "204815001058", "weight": 0.3, "value": 18.00 },
+        { "sku": "KH-TRIVET-CI", "name": "Cast Iron Trivet, Round", "barcode": "204815001065", "weight": 1.6, "value": 24.00 },
+        { "sku": "KH-JARS-4PK", "name": "Glass Storage Jars, Set of 4", "barcode": "204815001072", "weight": 6.2, "value": 46.00 },
+        { "sku": "KH-NAPKIN-LINEN-4", "name": "Linen Napkins, Set of 4, Oat", "barcode": "204815001089", "weight": 0.6, "value": 32.00 },
+        { "sku": "KH-GRINDER-BURR", "name": "Conical Burr Coffee Grinder", "barcode": "204815001096", "weight": 4.1, "value": 329.00 }
+    ],
+    "amazon_orders": [
+        {
+            "order_id": "114-3941826-7731452",
+            "purpose": "Pack happy path: five lines, Prime, due today",
+            "prime": true,
+            "placed_minutes_ago": 140,
+            "ship_by_business_days": 0,
+            "recipient": { "name": "Dana Whitfield", "address1": "418 Maple Ave", "city": "Evanston", "state": "IL", "postal_code": "60201" },
+            "lines": [
+                { "sku": "KH-DRIP-SLATE", "quantity": 1 },
+                { "sku": "KH-TOWEL-3PK", "quantity": 2 },
+                { "sku": "KH-WRAP-6PK", "quantity": 1 },
+                { "sku": "KH-NAPKIN-LINEN-4", "quantity": 1 },
+                { "sku": "KH-TRIVET-CI", "quantity": 1 }
+            ]
+        },
+        {
+            "order_id": "112-5068213-4419027",
+            "purpose": "Transparency prompt: the last line needs a Transparency code, so the prompt does not cover it",
+            "prime": true,
+            "placed_minutes_ago": 95,
+            "ship_by_business_days": 0,
+            "recipient": { "name": "Marcus Okafor", "address1": "2716 NE Broadway St", "city": "Portland", "state": "OR", "postal_code": "97232" },
+            "lines": [
+                { "sku": "KH-NAPKIN-LINEN-4", "quantity": 1 },
+                { "sku": "KH-WRAP-6PK", "quantity": 1 },
+                { "sku": "KH-TOWEL-3PK", "quantity": 1 },
+                { "sku": "KH-TUMBLER-20-SAGE", "quantity": 2, "transparency": true }
+            ]
+        },
+        {
+            "order_id": "113-7702941-1180365",
+            "purpose": "Contents grouping: one of three identical tumbler orders",
+            "prime": true,
+            "placed_minutes_ago": 75,
+            "ship_by_business_days": 0,
+            "recipient": { "name": "Priya Raman", "address1": "95 Linden St", "city": "Somerville", "state": "MA", "postal_code": "02143" },
+            "lines": [{ "sku": "KH-TUMBLER-20-SAGE", "quantity": 1 }]
+        },
+        {
+            "order_id": "111-2290457-6653018",
+            "purpose": "Contents grouping: one of three identical tumbler orders",
+            "prime": true,
+            "placed_minutes_ago": 60,
+            "ship_by_business_days": 1,
+            "recipient": { "name": "Tom Albrecht", "address1": "1420 W Lake St", "city": "Minneapolis", "state": "MN", "postal_code": "55408" },
+            "lines": [{ "sku": "KH-TUMBLER-20-SAGE", "quantity": 1 }]
+        },
+        {
+            "order_id": "114-6631890-2207744",
+            "purpose": "Contents grouping: one of three identical tumbler orders",
+            "prime": false,
+            "placed_minutes_ago": 48,
+            "ship_by_business_days": 1,
+            "recipient": { "name": "Elena Vasquez", "address1": "3307 Guadalupe St", "city": "Austin", "state": "TX", "postal_code": "78705" },
+            "lines": [{ "sku": "KH-TUMBLER-20-SAGE", "quantity": 1 }]
+        },
+        {
+            "order_id": "112-8857302-9914260",
+            "purpose": "Contents grouping: one of two identical towel orders",
+            "prime": true,
+            "placed_minutes_ago": 210,
+            "ship_by_business_days": 0,
+            "recipient": { "name": "Grace Liu", "address1": "780 Valencia St", "city": "San Francisco", "state": "CA", "postal_code": "94110" },
+            "lines": [{ "sku": "KH-TOWEL-3PK", "quantity": 2 }]
+        },
+        {
+            "order_id": "113-1946025-5530871",
+            "purpose": "Contents grouping: one of two identical towel orders",
+            "prime": false,
+            "placed_minutes_ago": 30,
+            "ship_by_business_days": 2,
+            "recipient": { "name": "Ben Hartley", "address1": "56 Wooster Ave", "city": "Akron", "state": "OH", "postal_code": "44307" },
+            "lines": [{ "sku": "KH-TOWEL-3PK", "quantity": 2 }]
+        },
+        {
+            "order_id": "111-4417760-3368102",
+            "purpose": "Heavy parcel: Service Routing requires UPS Ground at 10+ lbs; deliver-by leaves room for five-day ground",
+            "prime": true,
+            "placed_minutes_ago": 180,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Samir Haddad", "address1": "1210 E Pike St", "city": "Seattle", "state": "WA", "postal_code": "98122" },
+            "lines": [
+                { "sku": "KH-JARS-4PK", "quantity": 1 },
+                { "sku": "KH-BOARD-LG", "quantity": 2 }
+            ]
+        },
+        {
+            "order_id": "114-9073318-6624519",
+            "purpose": "High-value residential: rule adds Signature Required",
+            "prime": true,
+            "placed_minutes_ago": 125,
+            "ship_by_business_days": 1,
+            "recipient": { "name": "Hannah Brooks", "address1": "604 Peachtree Ave NE", "city": "Atlanta", "state": "GA", "postal_code": "30308" },
+            "lines": [{ "sku": "KH-GRINDER-BURR", "quantity": 1 }]
+        },
+        {
+            "order_id": "112-3385160-0472816",
+            "purpose": "Ordinary non-Prime order with two lines",
+            "prime": false,
+            "placed_minutes_ago": 20,
+            "ship_by_business_days": 2,
+            "recipient": { "name": "Luis Moreno", "address1": "2201 E 4th St", "city": "Tucson", "state": "AZ", "postal_code": "85719" },
+            "lines": [
+                { "sku": "KH-TRIVET-CI", "quantity": 1 },
+                { "sku": "KH-BOARD-LG", "quantity": 1 }
+            ]
+        }
+    ]
+}

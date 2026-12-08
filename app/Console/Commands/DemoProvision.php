@@ -5,10 +5,6 @@ namespace App\Console\Commands;
 use App\Enums\AppMode;
 use App\Enums\ImportExistingBehavior;
 use App\Enums\Role;
-use App\Enums\ShippingRuleBlockScope;
-use App\Enums\ShippingRuleGroup;
-use App\Enums\ShippingRuleSoldThrough;
-use App\Enums\SpecialServiceMode;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -18,21 +14,11 @@ use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Setting;
 use App\Models\ShippingMethod;
-use App\Models\ShippingRule;
-use App\Models\SpecialService;
 use App\Models\User;
+use App\Services\Demo\ExampleShippingRules;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
-use App\Services\ShippingRules\Actions\AddSpecialServiceAction;
-use App\Services\ShippingRules\Actions\AlsoRateShopAction;
-use App\Services\ShippingRules\Actions\BlockAction;
-use App\Services\ShippingRules\Actions\HoldForPersonAction;
-use App\Services\ShippingRules\Actions\PreferAction;
-use App\Services\ShippingRules\Actions\PriceLimitAction;
-use App\Services\ShippingRules\Actions\RequireAction;
-use App\Services\ShippingRules\Conditions\DestinationCondition;
-use Closure;
 use Database\Seeders\ClientSeeder;
 use Database\Seeders\LocationSeeder;
 use Database\Seeders\OperationalDefaultsSeeder;
@@ -40,7 +26,6 @@ use Database\Seeders\SettingsSeeder;
 use Database\Seeders\StoreChannelSeeder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -82,23 +67,22 @@ class DemoProvision extends Command
      */
     public const IMPORT_DATABASE_EXPORT_QUERY = "update shipments set exported = 'y', tracking_number = :tracking_number, carrier = :carrier, service = :service, cost = :cost, weight = :weight, height = :height, width = :width, length = :length, exported_at = CURRENT_TIMESTAMP where id = :shipment_reference";
 
-    /** The example guardrail shipping rules, found again by these names. */
-    public const RULE_INTERNATIONAL_REVIEW = 'International: review first';
+    /** The example shipping rules, found again by these names ({@see ExampleShippingRules}). */
+    public const RULE_INTERNATIONAL_REVIEW = ExampleShippingRules::INTERNATIONAL_REVIEW;
 
-    public const INTERNATIONAL_METHOD = 'International Economy';
+    public const INTERNATIONAL_METHOD = ExampleShippingRules::INTERNATIONAL_METHOD;
 
-    public const RULE_PRICE_LIMIT = 'Price limit';
+    public const RULE_PRICE_LIMIT = ExampleShippingRules::PRICE_LIMIT;
 
-    public const RULE_CLIENT_CARRIER_BLOCK = 'Never OnTrac';
+    public const RULE_CLIENT_CARRIER_BLOCK = ExampleShippingRules::CLIENT_CARRIER_BLOCK;
 
-    public const RULE_HIGH_VALUE_RESIDENTIAL = 'High-value residential: signature & declared value';
+    public const RULE_HIGH_VALUE_RESIDENTIAL = ExampleShippingRules::HIGH_VALUE_RESIDENTIAL;
 
-    /** The example Service Routing rules, found again by these names. */
-    public const RULE_REMOTE_US_PRIORITY = 'Alaska, Hawaii & Puerto Rico: USPS Priority';
+    public const RULE_REMOTE_US_PRIORITY = ExampleShippingRules::REMOTE_US_PRIORITY;
 
-    public const RULE_HEAVY_REQUIRE_UPS = 'Heavy packages (10+ lbs): UPS Ground';
+    public const RULE_HEAVY_REQUIRE_UPS = ExampleShippingRules::HEAVY_REQUIRE_UPS;
 
-    public const RULE_MEDIUM_ALSO_UPS = 'Midweight packages (5+ lbs): also rate-shop UPS Ground';
+    public const RULE_MEDIUM_ALSO_UPS = ExampleShippingRules::MEDIUM_ALSO_UPS;
 
     /** The customer's username when no `--customer-email` is given. */
     public const CUSTOMER_USERNAME = 'customer';
@@ -427,232 +411,13 @@ class DemoProvision extends Command
      */
     private function provisionExampleRules(): void
     {
-        $this->provisionExampleRule(self::RULE_INTERNATIONAL_REVIEW, function (ShippingRule $rule): ?string {
-            $method = ShippingMethod::query()->where('name', self::INTERNATIONAL_METHOD)->first();
-
-            if (! $method) {
-                return 'no '.self::INTERNATIONAL_METHOD.' method to scope it to';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Guardrail,
-                'conditions' => ShippingRule::allOf([[
-                    'type' => 'destination',
-                    'data' => ['operator' => 'in', 'preset' => DestinationCondition::PRESET_INTERNATIONAL],
-                ]]),
-            ])->save();
-            $rule->shippingMethods()->sync([$method->id]);
-            $rule->replaceActions([[
-                'type' => HoldForPersonAction::KEY,
-            ]]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_PRICE_LIMIT, function (ShippingRule $rule): ?string {
-            $rule->fill([
-                'group' => ShippingRuleGroup::Guardrail,
-                'conditions' => ShippingRule::allOf([]),
-            ])->save();
-            $rule->replaceActions([[
-                'type' => PriceLimitAction::KEY,
-                'config' => [
-                    'price_limit' => 40.00,
-                    'sold_through' => ShippingRuleSoldThrough::Any->value,
-                ],
-            ]]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_CLIENT_CARRIER_BLOCK, function (ShippingRule $rule): ?string {
-            $client = Client::query()->where('is_default', true)->first();
-            $onTrac = Carrier::query()->where('name', Carrier::ONTRAC)->first();
-
-            if (! $client || ! $onTrac) {
-                return 'no default client or OnTrac carrier to block';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Guardrail,
-                'conditions' => ShippingRule::allOf([]),
-            ])->save();
-            $rule->clients()->sync([$client->id]);
-            $rule->replaceActions([[
-                'type' => BlockAction::KEY,
-                'config' => [
-                    'applies_to' => ShippingRuleBlockScope::Everyone->value,
-                    'sold_through' => ShippingRuleSoldThrough::Any->value,
-                ],
-                'carrier_ids' => [$onTrac->id],
-            ]]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_HIGH_VALUE_RESIDENTIAL, function (ShippingRule $rule): ?string {
-            $signature = SpecialService::query()->where('code', 'signature_required')->where('active', true)->first();
-            $declaredValue = SpecialService::query()->where('code', 'declared_value')->where('active', true)->first();
-
-            if (! $signature || ! $declaredValue) {
-                return 'no active Signature Required or Declared Value special service';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Guardrail,
-                'conditions' => ShippingRule::allOf([
-                    [
-                        'type' => 'order_value',
-                        'data' => ['operator' => '>=', 'value' => 300],
-                    ],
-                    [
-                        'type' => 'address_type',
-                        'data' => ['type' => 'residential'],
-                    ],
-                ]),
-            ])->save();
-            $rule->replaceActions([
-                [
-                    'type' => AddSpecialServiceAction::KEY,
-                    'config' => ['mode' => SpecialServiceMode::Required->value],
-                    'special_service_ids' => [$signature->id],
-                ],
-                [
-                    'type' => AddSpecialServiceAction::KEY,
-                    'config' => ['mode' => SpecialServiceMode::Default->value],
-                    'special_service_ids' => [$declaredValue->id],
-                ],
-            ]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_REMOTE_US_PRIORITY, function (ShippingRule $rule): ?string {
-            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
-            $priority = CarrierService::query()
-                ->where('service_code', 'PRIORITY_MAIL')
-                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::USPS))
-                ->first();
-
-            if (! $method || ! $priority) {
-                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or USPS Priority Mail service';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Routing,
-                'conditions' => ShippingRule::allOf([[
-                    'type' => 'destination',
-                    'data' => [
-                        'operator' => 'in',
-                        'preset' => DestinationCondition::PRESET_COUNTRIES,
-                        'countries' => ['US', 'PR'],
-                        'regions' => ['US-AK', 'US-HI'],
-                    ],
-                ]]),
-            ])->save();
-            $rule->syncShippingMethods([$method->id]);
-            $rule->replaceActions([[
-                'type' => PreferAction::KEY,
-                'config' => [
-                    'shopify_auto' => false,
-                    'sold_through' => ShippingRuleSoldThrough::Any->value,
-                ],
-                'carrier_service_ids' => [$priority->id],
-            ]]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_HEAVY_REQUIRE_UPS, function (ShippingRule $rule): ?string {
-            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
-            $upsGround = CarrierService::query()
-                ->where('service_code', '03')
-                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::UPS))
-                ->first();
-
-            if (! $method || ! $upsGround) {
-                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or UPS Ground service';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Routing,
-                'conditions' => ShippingRule::allOf([[
-                    'type' => 'weight',
-                    'data' => ['operator' => '>=', 'value' => 10],
-                ]]),
-            ])->save();
-            $rule->syncShippingMethods([$method->id]);
-            $rule->replaceActions([[
-                'type' => RequireAction::KEY,
-                'config' => [
-                    'shopify_auto' => false,
-                    'sold_through' => ShippingRuleSoldThrough::Any->value,
-                ],
-                'carrier_service_ids' => [$upsGround->id],
-            ]]);
-
-            return null;
-        });
-
-        $this->provisionExampleRule(self::RULE_MEDIUM_ALSO_UPS, function (ShippingRule $rule): ?string {
-            $method = ShippingMethod::query()->where('name', self::AMAZON_SHIPPING_METHOD)->first();
-            $upsGround = CarrierService::query()
-                ->where('service_code', '03')
-                ->whereHas('carrier', fn ($q) => $q->where('name', Carrier::UPS))
-                ->first();
-
-            if (! $method || ! $upsGround) {
-                return 'no '.self::AMAZON_SHIPPING_METHOD.' method or UPS Ground service';
-            }
-
-            $rule->fill([
-                'group' => ShippingRuleGroup::Routing,
-                'conditions' => ShippingRule::allOf([[
-                    'type' => 'weight',
-                    'data' => ['operator' => '>=', 'value' => 5],
-                ]]),
-            ])->save();
-            $rule->syncShippingMethods([$method->id]);
-            $rule->replaceActions([[
-                'type' => AlsoRateShopAction::KEY,
-                'config' => [
-                    'sold_through' => ShippingRuleSoldThrough::Any->value,
-                ],
-                'carrier_service_ids' => [$upsGround->id],
-            ]]);
-
-            return null;
-        });
-    }
-
-    /**
-     * Make the rule named `$name` with `$build`, ranked last, unless it
-     * exists. `$build` saves the rule, or returns why it can't before
-     * writing anything.
-     *
-     * @param  Closure(ShippingRule): ?string  $build
-     */
-    private function provisionExampleRule(string $name, Closure $build): void
-    {
-        if (ShippingRule::query()->where('name', $name)->exists()) {
-            $this->components->twoColumnDetail("Rule {$name}", 'exists, unchanged');
-
-            return;
+        foreach (app(ExampleShippingRules::class)->provision() as $name => $outcome) {
+            match (true) {
+                $outcome === 'created' => $this->components->twoColumnDetail("Rule {$name}", 'created'),
+                $outcome === 'exists' => $this->components->twoColumnDetail("Rule {$name}", 'exists, unchanged'),
+                default => $this->components->warn("Rule {$name}: {$outcome}"),
+            };
         }
-
-        $problem = DB::transaction(function () use ($name, $build): ?string {
-            $rule = new ShippingRule([
-                'name' => $name,
-                'enabled' => true,
-                'priority' => ((int) ShippingRule::query()->max('priority')) + 1,
-            ]);
-
-            return $build($rule);
-        });
-
-        $problem === null
-            ? $this->components->twoColumnDetail("Rule {$name}", 'created')
-            : $this->components->warn("Rule {$name}: skipped, {$problem}");
     }
 
     private function provisionUsers(string $customerEmail, bool $requireMfa): void

@@ -361,6 +361,7 @@ php artisan app:create-user                   # Create admin user
 php artisan app:generate-ssh-key              # Keypair for import tunneling
 php artisan demo:provision                    # [Internal] Set up a demo tenant (users, sandbox accounts, catalog)
 php artisan demo:reset                        # [Internal] Reset demo data (APP_ENV demo/local/testing only)
+php artisan demo:screenshot-data <scene.json> # [Internal] Load a screenshot scene (FAKE_CARRIERS only); see .claude/skills/screenshots
 ```
 
 `composer run setup` is for initial setup and generates a new `APP_KEY`; do not use it

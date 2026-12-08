@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Channel;
 use App\Models\DataSource;
+use App\Models\ShippingMethod;
 use App\Services\Carriers\FakeAmazonSpApi;
 use App\Services\ClientContext;
 use App\Services\ShipmentImport\Sources\AmazonSource;
@@ -29,6 +30,7 @@ class DemoAmazonFixture extends Command
 
     protected $signature = 'demo:amazon-fixture
         {orders : Path to a JSON file holding a list of Orders v2026-01-01 orders}
+        {--shipping-method= : Name of the shipping method the orders default to}
         {--import : Import the orders once they are loaded}';
 
     protected $description = '[Internal] Load made-up Amazon orders into a demo fixture connection (needs FAKE_CARRIERS=true)';
@@ -45,6 +47,18 @@ class DemoAmazonFixture extends Command
 
         if ($orders === null) {
             return self::FAILURE;
+        }
+
+        $shippingMethod = null;
+
+        if (filled($this->option('shipping-method'))) {
+            $shippingMethod = ShippingMethod::query()->where('name', $this->option('shipping-method'))->first();
+
+            if (! $shippingMethod) {
+                $this->components->error("No shipping method is named '{$this->option('shipping-method')}'.");
+
+                return self::FAILURE;
+            }
         }
 
         $connection = DataSource::query()
@@ -69,7 +83,7 @@ class DemoAmazonFixture extends Command
                 'auth_mode' => 'manual',
                 'export_enabled' => false,
                 FakeAmazonSpApi::SETTING => true,
-            ]),
+            ], $shippingMethod ? ['shipping_method' => $shippingMethod->id] : []),
             // Never sent anywhere: the fixture's connector asks for no token.
             'secret_settings' => ['client_id' => 'fixture', 'client_secret' => 'fixture', 'refresh_token' => 'fixture'],
         ])->save();
