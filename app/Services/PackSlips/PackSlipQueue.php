@@ -53,13 +53,31 @@ class PackSlipQueue
      */
     public function tab(PackSlipQueueTab $tab, WaveFilters $filters = new WaveFilters): Builder
     {
-        $query = $this->inStates($tab, $filters)
-            ->whereDoesntHave('pickBatchShipments', $this->inActiveBatch(...));
+        $query = $this->onTab($tab, $filters);
 
         return match ($tab) {
             PackSlipQueueTab::NotPrinted => $this->inQueueOrder($query),
             PackSlipQueueTab::Printed => $this->inPrintedOrder($query),
         };
+    }
+
+    /**
+     * How many Shipments are waiting for a slip, per value of a Shipment column:
+     * the count `notPrinted()` gives for each value's wave, in one query.
+     * Shipments with no value are counted under `''`.
+     *
+     * @param  'client_id'|'channel_id'|'shipping_method_id'  $column
+     * @return array<int|string, int>
+     */
+    public function notPrintedCounts(string $column): array
+    {
+        return $this->onTab(PackSlipQueueTab::NotPrinted, new WaveFilters)
+            ->toBase()
+            ->groupBy("shipments.{$column}")
+            ->selectRaw("shipments.{$column} as group_key, count(*) as aggregate")
+            ->pluck('aggregate', 'group_key')
+            ->map(fn (mixed $count): int => (int) $count)
+            ->all();
     }
 
     /**
@@ -124,6 +142,18 @@ class PackSlipQueue
             ->all();
 
         return new PackSlipRun($ids);
+    }
+
+    /**
+     * The Shipments on a tab, unordered: in one of its states and outside any
+     * in-progress pick batch.
+     *
+     * @return Builder<Shipment>
+     */
+    private function onTab(PackSlipQueueTab $tab, WaveFilters $filters): Builder
+    {
+        return $this->inStates($tab, $filters)
+            ->whereDoesntHave('pickBatchShipments', $this->inActiveBatch(...));
     }
 
     /**

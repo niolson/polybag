@@ -1,46 +1,46 @@
 <?php
 
+use App\DataTransferObjects\OpenShipmentsBreakdownRow;
 use App\Enums\Role;
+use App\Enums\ShipmentGrouping;
 use App\Enums\ShipmentStatus;
+use App\Filament\Resources\Clients\ClientResource;
+use App\Filament\Resources\ShipmentResource;
 use App\Filament\Widgets\OpenShipmentsPerClientWidget;
 use App\Models\Client;
 use App\Models\Shipment;
 use App\Models\User;
+use App\Services\OpenShipmentsBreakdown;
 use App\Services\SettingsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function (): void {
     app(SettingsService::class)->clearCache();
+    Cache::flush();
 });
 
 afterEach(function (): void {
+    config()->set('features.multi_client_enabled', false);
     app(SettingsService::class)->clearCache();
 });
 
 it('is hidden when multi_client_enabled is false', function (): void {
-    $this->actingAs(User::factory()->create());
+    $this->actingAs(User::factory()->create(['role' => Role::Admin]));
 
     expect(OpenShipmentsPerClientWidget::canView())->toBeFalse();
 });
 
-it('is visible when multi_client_enabled is true', function (): void {
+it('is shown to every role when multi_client_enabled is true', function (Role $role): void {
     config()->set('features.multi_client_enabled', true);
 
-    $this->actingAs(User::factory()->create(['role' => Role::Manager]));
+    $this->actingAs(User::factory()->create(['role' => $role]));
 
     expect(OpenShipmentsPerClientWidget::canView())->toBeTrue();
-});
-
-it('is hidden from shippers even when multi_client_enabled is true', function (): void {
-    config()->set('features.multi_client_enabled', true);
-
-    $this->actingAs(User::factory()->create(['role' => Role::Packer]));
-
-    expect(OpenShipmentsPerClientWidget::canView())->toBeFalse();
-});
+})->with([Role::Packer, Role::Manager, Role::Admin]);
 
 it('shows client names and open shipment counts', function (): void {
     config()->set('features.multi_client_enabled', true);
@@ -52,37 +52,56 @@ it('shows client names and open shipment counts', function (): void {
     Shipment::factory()->count(1)->create(['client_id' => $clientA->id, 'status' => ShipmentStatus::Shipped]);
     Shipment::factory()->count(2)->create(['client_id' => $clientB->id, 'status' => ShipmentStatus::Open]);
 
-    Livewire::actingAs(User::factory()->manager()->create())
-        ->test(OpenShipmentsPerClientWidget::class)
-        ->assertSee('Acme Corp')
-        ->assertSee('Beta LLC')
-        ->assertSee('3')
-        ->assertSee('2');
+    $this->actingAs(User::factory()->create(['role' => Role::Packer]));
+
+    $rows = collect(app(OpenShipmentsBreakdown::class)->rows(ShipmentGrouping::Client))
+        ->mapWithKeys(fn (OpenShipmentsBreakdownRow $row): array => [$row->name => $row->open])
+        ->all();
+
+    expect($rows)->toBe(['Acme Corp' => 3, 'Beta LLC' => 2]);
+
+    Livewire::test(OpenShipmentsPerClientWidget::class)
+        ->assertSeeInOrder(['Acme Corp', ShipmentResource::openShipmentsUrl(clientId: $clientA->id), 'Beta LLC', ShipmentResource::openShipmentsUrl(clientId: $clientB->id)]);
 });
 
-it('excludes inactive clients', function (): void {
+it('lists an inactive client that still has open shipments, marked inactive', function (): void {
     config()->set('features.multi_client_enabled', true);
 
     $active = Client::factory()->create(['name' => 'Active Co', 'active' => true]);
-    $inactive = Client::factory()->create(['name' => 'Inactive Co', 'active' => false]);
+    $inactive = Client::factory()->create(['name' => 'Retired Co', 'active' => false]);
+    Client::factory()->create(['name' => 'Gone Co', 'active' => false]);
 
-    Shipment::factory()->create(['client_id' => $active->id, 'status' => ShipmentStatus::Open]);
-    Shipment::factory()->create(['client_id' => $inactive->id, 'status' => ShipmentStatus::Open]);
+    Shipment::factory()->create(['client_id' => $active->id]);
+    Shipment::factory()->create(['client_id' => $inactive->id]);
 
-    Livewire::actingAs(User::factory()->manager()->create())
+    Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
         ->test(OpenShipmentsPerClientWidget::class)
         ->assertSee('Active Co')
-        ->assertDontSee('Inactive Co');
+        ->assertSee('Retired Co (inactive)')
+        ->assertDontSee('Gone Co');
 });
 
-it('shows zero for clients with no open shipments', function (): void {
+it('leaves out clients with no open shipments', function (): void {
     config()->set('features.multi_client_enabled', true);
 
     $client = Client::factory()->create(['name' => 'Empty Client', 'active' => true]);
     Shipment::factory()->create(['client_id' => $client->id, 'status' => ShipmentStatus::Shipped]);
 
-    Livewire::actingAs(User::factory()->manager()->create())
+    Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
         ->test(OpenShipmentsPerClientWidget::class)
-        ->assertSee('Empty Client')
-        ->assertSee('0');
+        ->assertDontSee('Empty Client');
 });
+
+it('links the client name to its edit page only for those who may edit it', function (Role $role): void {
+    config()->set('features.multi_client_enabled', true);
+
+    $client = Client::factory()->create(['name' => 'Acme Corp']);
+    Shipment::factory()->create(['client_id' => $client->id]);
+    $editUrl = ClientResource::getUrl('edit', ['record' => $client]);
+
+    $component = Livewire::actingAs(User::factory()->create(['role' => $role]))
+        ->test(OpenShipmentsPerClientWidget::class)
+        ->assertSee('Acme Corp');
+
+    $role === Role::Admin ? $component->assertSee($editUrl) : $component->assertDontSee($editUrl);
+})->with([Role::Packer, Role::Manager, Role::Admin]);

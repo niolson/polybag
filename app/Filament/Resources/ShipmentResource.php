@@ -74,17 +74,36 @@ class ShipmentResource extends Resource
     protected static ?string $recordTitleAttribute = 'shipment_reference';
 
     /**
-     * The URL of the Shipments list on its Open tab, optionally filtered by the
-     * Ship By filter. `02` adds Channel, Shipping Method and Client.
-     *
-     * @param  value-of<ShipByDue>|null  $shipByDue
+     * The URL of the Shipments list on its Open tab, narrowed by any of its
+     * filters given. Every link to open Shipments is built here, so none can
+     * name a filter the list does not read.
      */
-    public static function openShipmentsUrl(?string $shipByDue = null): string
-    {
+    public static function openShipmentsUrl(
+        ?int $clientId = null,
+        ?int $channelId = null,
+        ?int $shippingMethodId = null,
+        ?ShipByDue $shipByDue = null,
+        ?Deliverability $deliverability = null,
+        bool $withoutChannel = false,
+        bool $withoutShippingMethod = false,
+    ): string {
         $parameters = ['status_tab' => ShipmentStatus::Open->value];
 
-        if ($shipByDue !== null) {
-            $parameters['filters']['ship_by_due']['value'] = $shipByDue;
+        if ($deliverability !== null) {
+            $parameters['deliverability_tab'] = $deliverability->value;
+        }
+
+        $filters = array_filter([
+            'client' => $clientId === null ? null : ['value' => $clientId],
+            'channel' => $channelId === null ? null : ['value' => $channelId],
+            'shipping_method' => $shippingMethodId === null ? null : ['value' => $shippingMethodId],
+            'ship_by_due' => $shipByDue === null ? null : ['value' => $shipByDue->value],
+            'no_channel' => $withoutChannel ? ['isActive' => true] : null,
+            'needs_shipping_method' => $withoutShippingMethod ? ['isActive' => true] : null,
+        ], fn (?array $filter): bool => $filter !== null);
+
+        if ($filters !== []) {
+            $parameters['filters'] = $filters;
         }
 
         return static::getUrl('index', $parameters);
@@ -95,7 +114,7 @@ class ShipmentResource extends Resource
      */
     public static function needsShippingMethodUrl(): string
     {
-        return static::getUrl('index', ['filters' => ['needs_shipping_method' => ['isActive' => true]]]);
+        return static::openShipmentsUrl(withoutShippingMethod: true);
     }
 
     /**
@@ -702,6 +721,10 @@ class ShipmentResource extends Resource
                     ->label('Needs Shipping Method')
                     ->toggle()
                     ->query(fn (Builder $query): Builder => $query->scopes('needingShippingMethod')),
+                Tables\Filters\Filter::make('no_channel')
+                    ->label('No Channel')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->scopes('openWithoutChannel')),
                 Tables\Filters\Filter::make('created_at')
                     ->form([
                         Forms\Components\DatePicker::make('created_from')
@@ -737,7 +760,7 @@ class ShipmentResource extends Resource
             ->filtersFormSchema(fn (array $filters): array => array_values(array_filter([
                 FilterSection::make('Contents', $filters, ['product', 'units', 'line_items']),
                 FilterSection::make('Fulfillment', $filters, ['ship_by_due', 'needs_shipping_method', 'picking_status', 'pack_slip']),
-                FilterSection::make('Order', $filters, ['client', 'location', 'channel', 'shipping_method', 'created_at']),
+                FilterSection::make('Order', $filters, ['client', 'location', 'channel', 'no_channel', 'shipping_method', 'created_at']),
             ])))
             ->defaultSort('created_at', 'desc')
             ->defaultPaginationPageOption(25)

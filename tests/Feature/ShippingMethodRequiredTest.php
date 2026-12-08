@@ -210,7 +210,7 @@ describe('the Shipments list', function (): void {
 
         Livewire::test(ExceptionsWidget::class)
             ->assertSee('Needs Shipping Method')
-            ->assertSee(ShipmentResource::needsShippingMethodUrl(), escape: false);
+            ->assertSee(ShipmentResource::needsShippingMethodUrl());
     });
 });
 

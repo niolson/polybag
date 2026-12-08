@@ -2,6 +2,10 @@
 
 namespace App\Listeners;
 
+use App\Enums\ShipmentGrouping;
+use App\Filament\Widgets\CostPerPackageTrend;
+use App\Filament\Widgets\ExceptionsWidget;
+use App\Filament\Widgets\StatsOverview;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\Cache;
 
@@ -13,13 +17,14 @@ class InvalidateDashboardCache implements ShouldQueue
      * All widget cache keys that should be invalidated when shipping data changes.
      */
     private const CACHE_KEYS = [
-        'widget:stats_overview:v2',
+        StatsOverview::CACHE_KEY,
+        StatsOverview::PACKER_CACHE_KEY,
         'widget:shipped_chart:week',
         'widget:shipped_chart:month',
-        'widget:cost_trend:v2',
+        CostPerPackageTrend::CACHE_KEY,
         'widget:carrier_breakdown:week',
         'widget:carrier_breakdown:month',
-        'widget:exceptions:v5',
+        ExceptionsWidget::CACHE_KEY,
     ];
 
     public function handle(object $event): void
@@ -34,7 +39,9 @@ class InvalidateDashboardCache implements ShouldQueue
      */
     public static function invalidateAll(): void
     {
-        foreach (self::CACHE_KEYS as $key) {
+        $breakdowns = array_map(fn (ShipmentGrouping $grouping): string => $grouping->cacheKey(), ShipmentGrouping::cases());
+
+        foreach ([...self::CACHE_KEYS, ...$breakdowns] as $key) {
             Cache::forget($key);
         }
     }

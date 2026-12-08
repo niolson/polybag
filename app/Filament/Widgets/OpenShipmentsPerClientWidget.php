@@ -2,61 +2,39 @@
 
 namespace App\Filament\Widgets;
 
-use App\Enums\Role;
-use App\Enums\ShipmentStatus;
+use App\Enums\ShipmentGrouping;
 use App\Filament\Resources\Clients\ClientResource;
-use App\Filament\Resources\ShipmentResource;
 use App\Models\Client;
 use App\Services\SettingsService;
-use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Table;
-use Filament\Widgets\TableWidget as BaseWidget;
-use Illuminate\Database\Eloquent\Builder;
 
-class OpenShipmentsPerClientWidget extends BaseWidget
+class OpenShipmentsPerClientWidget extends OpenShipmentsBreakdownWidget
 {
-    protected static ?int $sort = -2;
+    protected static ?int $sort = 0;
 
-    protected int|string|array $columnSpan = 'full';
-
-    protected ?string $pollingInterval = '60s';
+    protected static function grouping(): ShipmentGrouping
+    {
+        return ShipmentGrouping::Client;
+    }
 
     public static function canView(): bool
     {
-        if (! (auth()->user()?->role?->isAtLeast(Role::Manager) ?? false)) {
-            return false;
-        }
-
-        /** @var SettingsService $settings */
-        $settings = app(SettingsService::class);
-
-        return $settings->get('multi_client_enabled', false);
+        return parent::canView()
+            && (bool) app(SettingsService::class)->get('multi_client_enabled', false);
     }
 
-    public function table(Table $table): Table
+    /**
+     * The Client's edit page, for those who may edit it (Admins).
+     *
+     * @param  array<string, mixed>  $record
+     */
+    protected function nameUrl(array $record): ?string
     {
-        return $table
-            ->heading('Open Shipments by Client')
-            ->query(
-                Client::query()
-                    ->withCount([
-                        'shipments as open_shipments_count' => fn (Builder $query) => $query->where('status', ShipmentStatus::Open),
-                    ])
-                    ->where('active', true)
-                    ->orderByDesc('open_shipments_count')
-            )
-            ->columns([
-                TextColumn::make('name')
-                    ->label('Client')
-                    ->url(fn (Client $record): string => ClientResource::getUrl('edit', ['record' => $record]))
-                    ->weight('medium'),
-                TextColumn::make('open_shipments_count')
-                    ->label('Open Shipments')
-                    ->numeric()
-                    ->sortable()
-                    ->url(fn (Client $record): string => ShipmentResource::getUrl('index').'?status_tab='.ShipmentStatus::Open->value.'&filters[client][value]='.$record->id)
-                    ->color(fn (int $state): string => $state > 0 ? 'warning' : 'success'),
-            ])
-            ->paginated(false);
+        // The policy decides by role, so an unsaved Client with the row's key
+        // stands in for loading each row's Client.
+        $client = (new Client)->forceFill(['id' => $record['record_id']]);
+
+        return ClientResource::canEdit($client)
+            ? ClientResource::getUrl('edit', ['record' => $record['record_id']])
+            : null;
     }
 }

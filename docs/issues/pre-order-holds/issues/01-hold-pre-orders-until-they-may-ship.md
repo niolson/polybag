@@ -17,11 +17,11 @@ the moment it is imported. When a pre-order reaches PolyBag before its release d
 nothing keeps it out of a pick batch, the pack-slip queue, or Batch Ship.
 
 The urgency-bucketed queue in
-[`ship-by-priority/01`](../../ship-by-priority/issues/01-work-orders-in-ship-by-order.md)
+[`ship-by-priority/01`](../../archive/ship-by-priority/issues/01-work-orders-in-ship-by-order.md)
 makes this sharper. It orders by the channel's order time, which is oldest for a
 pre-order, so an early pre-order goes to the front of every unfiltered run. Its old
 order time would also pin the Dashboard's "Oldest Waiting"
-([`ship-by-priority/02`](../../ship-by-priority/issues/02-dashboard-open-shipments-breakdowns.md))
+([`ship-by-priority/02`](../../archive/ship-by-priority/issues/02-dashboard-open-shipments-breakdowns.md))
 for as long as it waits.
 
 ## What is known
@@ -101,7 +101,7 @@ Each point needs a maintainer to confirm it:
     delivery.
   - The Shipments list gets a "Held" view.
 - **Dashboard:** held Shipments are open but not waiting.
-  [`ship-by-priority/02`](../../ship-by-priority/issues/02-dashboard-open-shipments-breakdowns.md)
+  [`ship-by-priority/02`](../../archive/ship-by-priority/issues/02-dashboard-open-shipments-breakdowns.md)
   counts every open Shipment, so either its breakdowns gain a Held column and leave held
   Shipments out of "Oldest Waiting", or held Shipments are left out entirely. Settle that
   with whichever issue lands second.
@@ -132,7 +132,7 @@ Each point needs a maintainer to confirm it:
 ## Out of scope
 
 - Holding or blocking a Shipment past its `ship_by` date (deferred in
-  [`ship-by-priority`](../../ship-by-priority/PRD.md))
+  [`ship-by-priority`](../../archive/ship-by-priority/PRD.md))
 - Splitting an order that mixes in-stock and pre-order items. Shopify's selling plans
   already give the pre-order items their own fulfillment order
 - Inventory or release-date tracking for products
@@ -140,7 +140,7 @@ Each point needs a maintainer to confirm it:
 ## Comments
 
 - 2026-12-07 — Opened from the
-  [`ship-by-priority`](../../ship-by-priority/PRD.md) review: ordering by the channel's
+  [`ship-by-priority`](../../archive/ship-by-priority/PRD.md) review: ordering by the channel's
   order time puts an early pre-order at the front of the queue, and PolyBag has no way to
   hold one. Sources: Shopify's `FulfillmentOrderStatus` and `FulfillmentHoldReason`
   references, Amazon's Orders API migration guide, and Seller Central's pre-order help

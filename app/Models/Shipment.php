@@ -535,6 +535,15 @@ class Shipment extends Model
     }
 
     /**
+     * Open shipments with no Channel: the Shipments list's *No channel* view and
+     * the Dashboard's "No channel" row.
+     */
+    public function scopeOpenWithoutChannel(Builder $query): Builder
+    {
+        return $query->where('status', ShipmentStatus::Open)->whereNull('channel_id');
+    }
+
+    /**
      * Shipments whose latest pack slip is in any of the given states.
      */
     public function scopeWithPackSlipState(Builder $query, PackSlipState ...$states): Builder

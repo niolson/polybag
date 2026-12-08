@@ -47,7 +47,7 @@ Warehouses also rarely work from a single universal priority queue across every 
      `SCHEDULED` and `ON_HOLD` fulfillment orders). The risk is a pre-order that arrives
      *before* it may ship: an Amazon pre-order, or one from a Shopify pre-order app that
      doesn't use selling plans. PolyBag cannot hold those yet; see
-     [`pre-order-holds/01`](../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
+     [`pre-order-holds/01`](../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
    - **Not configurable.** A per-tenant sort setting and a re-sortable queue page were
      considered and rejected. The Print Pack Slips table and "Print next N" must read
      one order, and principle 1 argues against queue configuration.
@@ -82,7 +82,7 @@ Warehouses also rarely work from a single universal priority queue across every 
   Print Pack Slips only).
 - **Holding or blocking** a Shipment past its `ship_by` date.
 - **Holding a pre-order until it may ship**, in
-  [`pre-order-holds/01`](../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
+  [`pre-order-holds/01`](../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md).
 - **Configurable queue order**, whether a per-tenant setting or a per-page sort (see
   principle 2).
 - **Late-order indicators on the Pick Batches list.** A batch in progress is already being

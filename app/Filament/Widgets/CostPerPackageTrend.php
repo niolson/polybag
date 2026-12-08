@@ -15,6 +15,8 @@ class CostPerPackageTrend extends ChartWidget
 
     protected static ?int $sort = 3;
 
+    public const CACHE_KEY = 'widget:cost_trend:v3';
+
     protected int|string|array $columnSpan = 1;
 
     protected ?string $pollingInterval = '60s';
@@ -61,7 +63,7 @@ class CostPerPackageTrend extends ChartWidget
      */
     private function cachedPayload(): array
     {
-        return Cache::remember('widget:cost_trend:v3', 60, fn (): array => $this->buildData());
+        return Cache::remember(self::CACHE_KEY, 60, fn (): array => $this->buildData());
     }
 
     /**

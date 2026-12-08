@@ -21,6 +21,10 @@ class StatsOverview extends BaseWidget
 
     protected int|array|null $columns = 3;
 
+    public const CACHE_KEY = 'widget:stats_overview:v5';
+
+    public const PACKER_CACHE_KEY = 'widget:stats_overview:packer:v1';
+
     /**
      * Packages counted but never priced.
      */
@@ -30,7 +34,7 @@ class StatsOverview extends BaseWidget
     {
         if (auth()->user()?->role === Role::Packer) {
             $pending = Cache::remember(
-                'widget:stats_overview:packer:v1',
+                self::PACKER_CACHE_KEY,
                 60,
                 fn (): int => Shipment::query()->where('status', ShipmentStatus::Open)->count(),
             );
@@ -40,11 +44,11 @@ class StatsOverview extends BaseWidget
                     ->description('Not shipped yet')
                     ->descriptionIcon('heroicon-m-clock')
                     ->color('warning')
-                    ->url(ShipmentResource::getUrl('index').'?status_tab='.ShipmentStatus::Open->value),
+                    ->url(ShipmentResource::openShipmentsUrl()),
             ];
         }
 
-        $data = Cache::remember('widget:stats_overview:v5', 60, function (): array {
+        $data = Cache::remember(self::CACHE_KEY, 60, function (): array {
             $tz = Location::timezone();
             $localToday = now($tz)->startOfDay();
             $thisWeekStart = now($tz)->startOfWeek();
@@ -84,7 +88,7 @@ class StatsOverview extends BaseWidget
                 ->description('Awaiting shipment')
                 ->descriptionIcon('heroicon-m-clock')
                 ->color('warning')
-                ->url(ShipmentResource::getUrl('index').'?status_tab='.ShipmentStatus::Open->value),
+                ->url(ShipmentResource::openShipmentsUrl()),
             $this->buildCostStat(
                 $data['cost_this_week'],
                 $data['cost_last_week'],
