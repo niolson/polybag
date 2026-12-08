@@ -75,6 +75,16 @@ const context = await browser.newContext({
 });
 await context.addInitScript({ path: join(here, 'fake-hardware.js') });
 
+// The panel's topbar is frosted glass (85% opaque, blurred). In a still frame
+// whatever is scrolled under it reads as smudges, so captures make it opaque.
+await context.addInitScript(() => {
+    document.addEventListener('DOMContentLoaded', () => {
+        const style = document.createElement('style');
+        style.textContent = '.fi-topbar { background: rgb(255 255 255) !important; } .dark .fi-topbar { background: rgb(15 23 42) !important; }';
+        document.head.append(style);
+    });
+});
+
 // The panel builds its font URLs with secure_asset(), which always says https.
 // An instance served over plain http gets those requests sent back over http.
 if (baseUrl.startsWith('http://')) {

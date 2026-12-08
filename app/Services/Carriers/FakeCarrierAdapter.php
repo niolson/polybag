@@ -14,9 +14,11 @@ use App\DataTransferObjects\Shipping\RateRequest;
 use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
+use App\DataTransferObjects\Tracking\TrackingEventData;
 use App\DataTransferObjects\Tracking\TrackShipmentResponse;
 use App\Enums\CustomsDocumentDelivery;
 use App\Enums\ServiceCapability;
+use App\Enums\TrackingStatus;
 use App\Models\Carrier;
 use App\Models\Package;
 use App\Services\Carriers\Concerns\ConsultsCarrierPolicyForOffers;
@@ -271,12 +273,43 @@ class FakeCarrierAdapter implements CreatesCarrierManifest, DirectCarrierAdapter
 
     public function supportsTracking(): bool
     {
-        return false;
+        return true;
     }
 
+    /**
+     * Track the parcel by the clock: picked up four hours after it shipped,
+     * and delivered once its service's quoted transit days have passed, so
+     * fake mode's Dashboard, exceptions and delivery report read like a
+     * carrier's. Nothing is asked of anyone.
+     */
     public function trackShipment(Package $package): TrackShipmentResponse
     {
-        return TrackShipmentResponse::unsupported();
+        if (! $package->shipped_at) {
+            return TrackShipmentResponse::success(TrackingStatus::PreTransit, statusLabel: 'Label created');
+        }
+
+        $services = [...self::RATES[$this->carrierName] ?? [], ...self::INTERNATIONAL_RATES[$this->carrierName] ?? []];
+        $days = collect($services)->firstWhere('name', $package->service)['days'] ?? 5;
+        $shippedAt = $package->shipped_at->toImmutable();
+        $pickedUpAt = $shippedAt->addHours(4);
+        $deliveredAt = $shippedAt->addWeekdays($days);
+
+        if ($pickedUpAt->isFuture()) {
+            return TrackShipmentResponse::success(TrackingStatus::PreTransit, estimatedDeliveryAt: $deliveredAt, statusLabel: 'Label created');
+        }
+
+        $events = [new TrackingEventData($pickedUpAt, null, 'Picked up', status: TrackingStatus::InTransit->value)];
+
+        if ($deliveredAt->isFuture()) {
+            return TrackShipmentResponse::success(TrackingStatus::InTransit, $events, estimatedDeliveryAt: $deliveredAt, statusLabel: 'In transit');
+        }
+
+        return TrackShipmentResponse::success(
+            TrackingStatus::Delivered,
+            [new TrackingEventData($deliveredAt, null, 'Delivered', status: TrackingStatus::Delivered->value), ...$events],
+            deliveredAt: $deliveredAt,
+            statusLabel: 'Delivered',
+        );
     }
 
     public function supportsMultiPackage(): bool
