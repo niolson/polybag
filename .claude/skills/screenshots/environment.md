@@ -55,7 +55,8 @@ done
 ## 4. The screenshot user
 
 One admin, named as you want them to appear in the top bar, with app MFA already set up:
-the Amazon scene turns `require_mfa` on, because Amazon imports refuse to run without it.
+the Amazon scene turns `require_mfa` on, because Amazon imports refuse to run without it,
+and the generic scene does too, so the Dashboard shows no "MFA is off" banner.
 This writes the credentials to the gitignored `.scratch/screenshots/instance.env` that the
 runner reads:
 
@@ -69,6 +70,19 @@ $user->saveAppAuthenticationSecret($secret);
 file_put_contents(".scratch/screenshots/instance.env", "SHOTS_URL=http://127.0.0.1:8010\nSHOTS_USERNAME=jordan\nSHOTS_PASSWORD={$password}\nSHOTS_TOTP_SECRET={$secret}\nSHOTS_APP_DIR=".getcwd()."\n");'
 chmod 600 .scratch/screenshots/instance.env
 ```
+
+## A second instance
+
+Each scene wants its own database: an active Amazon connection turns on Amazon UI
+everywhere, so the generic scene cannot share the Amazon one. The generic set runs from
+`polybag_screenshots_generic` on port 8011, in its own worktree, with these differences:
+
+- `APP_URL=http://127.0.0.1:8011`, `DB_DATABASE=polybag_screenshots_generic`, and the
+  same in `SHOTS_URL`.
+- Leave `ChannelSeeder` out of step 3: its "Test Channel", "Amazon US" and "Shopify
+  Store" would show in channel filters. The scene makes the channels it names.
+- Step 5 takes a few minutes: the scene buys about two months of history through Batch
+  Ship, then runs `stats:aggregate`.
 
 ## 5. Scene and server
 

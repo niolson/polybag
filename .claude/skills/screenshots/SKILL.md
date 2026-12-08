@@ -13,9 +13,9 @@ Three parts:
 
 | Part | Where | What it is for |
 |---|---|---|
-| Scene | `scenes/<set>.json`, loaded by `php artisan demo:screenshot-data` | Products, orders and settings chosen for the pictures. Order dates are relative to now. |
+| Scene | `scenes/<name>.json`, loaded by `php artisan demo:screenshot-data` | Products, orders, shipped history and settings chosen for the pictures. Order dates are relative to now. `amazon.json` is an Amazon seller's store; `generic.json` sells through its own channels on direct USPS/UPS/FedEx accounts, with no Amazon or Shopify in sight. |
 | Recipes | `sets/<set>/NN-name.mjs` | Drive one page into the state to capture: scan, weigh, open a panel. |
-| Runner | `browser/capture.mjs` | Signs in (TOTP included), fakes the scale, hides the QZ banner, sets ratio and pixel density, runs a recipe. |
+| Runner | `browser/capture.mjs` | Signs in (TOTP included), fakes the scale and names a label and a document printer, hides the QZ banner, makes the frosted topbar opaque so scrolled content does not smudge through it, sets ratio and pixel density, runs a recipe. |
 
 The recipes are a starting point, not a contract. Expect to adjust them: the app changes,
 and a new ratio or audience changes what belongs in the frame.
@@ -30,6 +30,8 @@ and a new ratio or audience changes what belongs in the frame.
    `php artisan demo:screenshot-data .claude/skills/screenshots/scenes/amazon.json`
    (run in the instance's directory). New pages may need new scene content; add it to
    the scene file, not to the database by hand, so the next run reproduces it.
+   A scene's `history` is bought once, with the clock set back; to move it forward,
+   rebuild the database (environment.md steps 3–5).
 3. **Brief.** Read the set file (`sets/<set>.md`) for what each shot has to prove. If
    the user gave a shot list, treat it as the brief and update the set file to match.
 4. **Capture.** For each shot:
@@ -48,7 +50,8 @@ wide capture down. When one page frames best at its own width, put that in the r
 | Target | Suggested flags | Notes |
 |---|---|---|
 | Amazon listing (square) | `--ratio=1:1` | 1440 for tables and long pages; short pages such as Pack set `widths = { '1:1': 1080 }` in their recipe, with the sidebar collapsed. |
-| Website hero / G2 | `--ratio=16:10 --width=1440` | |
+| Website hero | `--ratio=16:10 --width=1440` | |
+| G2 / Capterra | `--ratio=16:9 --width=1440` | Neither site publishes a pixel size (checked 2026-12-08). G2 takes JPG, PNG or GIF under 5 MB; Capterra, Software Advice and GetApp take five screenshots. See `sets/review-sites.md`. |
 | LinkedIn / social card | `--ratio=1.91:1 --width=1440` | |
 | Detail crop | any ratio + `shot(name, { selector, padding })` | Crops to one panel, such as the rate list. |
 
@@ -101,6 +104,7 @@ runs at 1× and without the fake scale: capture finals with the runner.
 
 Prefer data over trickery: a scene order, a rule, a setting. Amazon Buy Shipping comes
 from the fixture connection (`FakeAmazonSpApi`): three offers, two OTDR-protected. Direct
-USPS/UPS/FedEx rates come from `FakeCarrierAdapter`. If a shot needs something neither can
+USPS/UPS/FedEx rates come from `FakeCarrierAdapter`, which also tracks by the clock: in
+transit four hours after shipping, delivered after the service's quoted transit days. If a shot needs something neither can
 produce, change the fake or the scene and say so; do not edit the page's DOM to invent UI
 the product does not have.

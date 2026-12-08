@@ -7,6 +7,9 @@
  *   read it through `<x-scale-script>` exactly as they read a real one.
  *   Set the weight from a recipe with `page.evaluate(() => __fakeScale.set(2.35))`,
  *   or show a settling parcel with `__fakeScale.motion()`.
+ * - printers chosen: a label printer and a document printer are named in
+ *   Workstation Settings' keys, so no page says none is selected. Nothing
+ *   prints: the print bridge is not running.
  * - no QZ Tray banner: the print bridge is not running, and its "cannot
  *   connect" banner is not part of any picture.
  * - the panel's default layout: Filament keeps the sidebar's open/collapsed
@@ -23,6 +26,8 @@
     localStorage.setItem('scaleBackend', 'webhid');
     localStorage.setItem('scaleVendorId', '0x0EB8');
     localStorage.setItem('scaleProductId', '0xF000');
+    localStorage.setItem('imageLabelPrinter', 'Label Printer 4x6');
+    localStorage.setItem('reportPrinter', 'Office Printer');
 
     if (!sessionStorage.getItem('shots:fresh')) {
         sessionStorage.setItem('shots:fresh', '1');

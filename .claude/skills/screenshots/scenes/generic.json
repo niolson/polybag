@@ -1,0 +1,286 @@
+{
+    "shipping_method": "Standard Ground",
+    "example_rules": true,
+    "settings": {
+        "require_mfa": true,
+        "sandbox_mode": false,
+        "transparency_enabled": false,
+        "picking_enabled": true
+    },
+    "products": [
+        { "sku": "OT-SOCK-TRAIL-3", "name": "Merino Trail Socks, 3-Pack", "barcode": "209337000015", "weight": 0.4, "value": 24.00 },
+        { "sku": "OT-BEANIE-CHAR", "name": "Merino Wool Beanie, Charcoal", "barcode": "209337000022", "weight": 0.2, "value": 28.00 },
+        { "sku": "OT-BOTTLE-32", "name": "Insulated Water Bottle, 32 oz", "barcode": "209337000039", "weight": 1.1, "value": 34.00 },
+        { "sku": "OT-MUG-ENAMEL", "name": "Enamel Camp Mug, 12 oz", "barcode": "209337000046", "weight": 0.5, "value": 16.00 },
+        { "sku": "OT-HEADLAMP-400", "name": "Rechargeable Headlamp, 400 Lumen", "barcode": "209337000053", "weight": 0.3, "value": 39.00 },
+        { "sku": "OT-DRYBAG-10", "name": "Roll-Top Dry Bag, 10 L", "barcode": "209337000060", "weight": 0.4, "value": 22.00 },
+        { "sku": "OT-FIRSTAID", "name": "Trail First Aid Kit", "barcode": "209337000077", "weight": 0.7, "value": 29.00 },
+        { "sku": "OT-SHELL-M", "name": "Packable Rain Shell, Men's M", "barcode": "209337000084", "weight": 0.8, "value": 119.00 },
+        { "sku": "OT-PAD-INFL", "name": "Inflatable Sleeping Pad, Regular", "barcode": "209337000091", "weight": 1.3, "value": 89.00 },
+        { "sku": "OT-POLES-PR", "name": "Carbon Trekking Poles, Pair", "barcode": "209337000107", "weight": 1.0, "value": 149.00 },
+        { "sku": "OT-STOVE-CPT", "name": "Compact Backpacking Stove", "barcode": "209337000114", "weight": 0.6, "value": 54.00 },
+        { "sku": "OT-DAYPACK-22", "name": "Hiking Daypack, 22 L", "barcode": "209337000121", "weight": 1.9, "value": 79.00 },
+        { "sku": "OT-CHAIR-FOLD", "name": "Folding Camp Chair", "barcode": "209337000138", "weight": 5.6, "value": 64.00 },
+        { "sku": "OT-OVEN-5QT", "name": "Cast Iron Dutch Oven, 5 qt", "barcode": "209337000145", "weight": 11.8, "value": 72.00 },
+        { "sku": "OT-TENT-2P", "name": "Backpacking Tent, 2-Person", "barcode": "209337000152", "weight": 4.2, "value": 329.00 },
+        { "sku": "OT-LANTERN", "name": "LED Camp Lantern", "barcode": "209337000169", "weight": 0.9, "value": 32.00 }
+    ],
+    "shipments": [
+        {
+            "reference": "SO-20412",
+            "purpose": "Pack: five lines, due today",
+            "channel": "Web Store",
+            "placed_minutes_ago": 150,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Nora Lindqvist", "address1": "2214 N Clark St", "city": "Chicago", "state": "IL", "postal_code": "60614" },
+            "lines": [
+                { "sku": "OT-SOCK-TRAIL-3", "quantity": 2 },
+                { "sku": "OT-BOTTLE-32", "quantity": 1 },
+                { "sku": "OT-HEADLAMP-400", "quantity": 1 },
+                { "sku": "OT-DRYBAG-10", "quantity": 1 },
+                { "sku": "OT-FIRSTAID", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20415",
+            "purpose": "Ship: 12.8 lb, so Service Routing requires UPS Ground; deliver-by leaves room for five-day ground",
+            "channel": "Web Store",
+            "placed_minutes_ago": 130,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Caleb Brennan", "address1": "845 Pearl St", "city": "Boulder", "state": "CO", "postal_code": "80302" },
+            "lines": [
+                { "sku": "OT-OVEN-5QT", "quantity": 1 },
+                { "sku": "OT-MUG-ENAMEL", "quantity": 2 }
+            ]
+        },
+        {
+            "reference": "SO-20418",
+            "purpose": "High-value residential: rule adds Signature Required",
+            "channel": "Web Store",
+            "placed_minutes_ago": 95,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Alicia Sandoval", "address1": "1350 S 1100 E", "city": "Salt Lake City", "state": "UT", "postal_code": "84105" },
+            "lines": [{ "sku": "OT-TENT-2P", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20409",
+            "purpose": "One of three identical sock orders",
+            "channel": "Web Store",
+            "placed_minutes_ago": 240,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Owen Fitzgerald", "address1": "77 Bow St", "city": "Portsmouth", "state": "NH", "postal_code": "03801" },
+            "lines": [{ "sku": "OT-SOCK-TRAIL-3", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20421",
+            "purpose": "One of three identical sock orders",
+            "channel": "Web Store",
+            "placed_minutes_ago": 70,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Maya Castellanos", "address1": "3120 Mission Blvd", "city": "San Diego", "state": "CA", "postal_code": "92109" },
+            "lines": [{ "sku": "OT-SOCK-TRAIL-3", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20424",
+            "purpose": "One of three identical sock orders",
+            "channel": "Web Store",
+            "placed_minutes_ago": 40,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Felix Andersen", "address1": "610 W Main St", "city": "Bozeman", "state": "MT", "postal_code": "59715" },
+            "lines": [{ "sku": "OT-SOCK-TRAIL-3", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20410",
+            "purpose": "One of two identical bottle orders",
+            "channel": "Web Store",
+            "placed_minutes_ago": 220,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Ruth Okonkwo", "address1": "1802 Fairmount Ave", "city": "Philadelphia", "state": "PA", "postal_code": "19130" },
+            "lines": [{ "sku": "OT-BOTTLE-32", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20425",
+            "purpose": "One of two identical bottle orders",
+            "channel": "Web Store",
+            "placed_minutes_ago": 25,
+            "ship_by_business_days": 2,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Daniel Kowalski", "address1": "455 Grand Ave", "city": "Saint Paul", "state": "MN", "postal_code": "55102" },
+            "lines": [{ "sku": "OT-BOTTLE-32", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20413",
+            "purpose": "2 Day: FedEx 2Day is the cheapest on-time rate",
+            "channel": "Web Store",
+            "shipping_method": "2 Day",
+            "placed_minutes_ago": 140,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 2,
+            "recipient": { "name": "Imani Carter", "address1": "920 Peachtree St NE", "city": "Atlanta", "state": "GA", "postal_code": "30309" },
+            "lines": [{ "sku": "OT-SHELL-M", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20419",
+            "purpose": "2 Day",
+            "channel": "Web Store",
+            "shipping_method": "2 Day",
+            "placed_minutes_ago": 85,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 2,
+            "recipient": { "name": "Gabriel Rossi", "address1": "38 Cambridge St", "city": "Burlington", "state": "VT", "postal_code": "05401" },
+            "lines": [
+                { "sku": "OT-POLES-PR", "quantity": 1 },
+                { "sku": "OT-SOCK-TRAIL-3", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20416",
+            "purpose": "Overnight phone order",
+            "channel": "Phone Orders",
+            "shipping_method": "Overnight",
+            "placed_minutes_ago": 110,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 1,
+            "recipient": { "name": "Harold Jennings", "address1": "2407 Lake Shore Dr", "city": "Ashland", "state": "WI", "postal_code": "54806" },
+            "lines": [
+                { "sku": "OT-LANTERN", "quantity": 1 },
+                { "sku": "OT-FIRSTAID", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20411",
+            "purpose": "Wholesale restock: 12 lb, so UPS Ground",
+            "channel": "Wholesale",
+            "placed_minutes_ago": 200,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Erin Walsh", "company": "Cedar Pass Outfitters", "address1": "118 Main St", "city": "Leavenworth", "state": "WA", "postal_code": "98826", "residential": false },
+            "lines": [
+                { "sku": "OT-SOCK-TRAIL-3", "quantity": 24 },
+                { "sku": "OT-BEANIE-CHAR", "quantity": 12 }
+            ]
+        },
+        {
+            "reference": "SO-20417",
+            "purpose": "Wholesale restock",
+            "channel": "Wholesale",
+            "placed_minutes_ago": 100,
+            "ship_by_business_days": 2,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Marcus Lund", "company": "Blue Fork Mercantile", "address1": "402 N Wallace Ave", "city": "Bozeman", "state": "MT", "postal_code": "59715", "residential": false },
+            "lines": [
+                { "sku": "OT-BOTTLE-32", "quantity": 6 },
+                { "sku": "OT-MUG-ENAMEL", "quantity": 12 }
+            ]
+        },
+        {
+            "reference": "SO-20420",
+            "purpose": "Phone order, two lines",
+            "channel": "Phone Orders",
+            "placed_minutes_ago": 80,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Beatrice Nolan", "address1": "57 Church St", "city": "Asheville", "state": "NC", "postal_code": "28801" },
+            "lines": [
+                { "sku": "OT-STOVE-CPT", "quantity": 1 },
+                { "sku": "OT-MUG-ENAMEL", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20423",
+            "purpose": "Ordinary one-line order",
+            "channel": "Web Store",
+            "placed_minutes_ago": 50,
+            "ship_by_business_days": 2,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Theo Marchetti", "address1": "1210 SE Hawthorne Blvd", "city": "Portland", "state": "OR", "postal_code": "97214" },
+            "lines": [{ "sku": "OT-DAYPACK-22", "quantity": 1 }]
+        },
+        {
+            "reference": "SO-20426",
+            "purpose": "Ordinary two-line order",
+            "channel": "Web Store",
+            "placed_minutes_ago": 15,
+            "ship_by_business_days": 2,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Lena Hoffmann", "address1": "714 E Johnson St", "city": "Madison", "state": "WI", "postal_code": "53703" },
+            "lines": [
+                { "sku": "OT-PAD-INFL", "quantity": 1 },
+                { "sku": "OT-DRYBAG-10", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20414",
+            "purpose": "Hawaii: Service Routing prefers USPS Priority Mail",
+            "channel": "Web Store",
+            "placed_minutes_ago": 135,
+            "ship_by_business_days": 1,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Kai Nakamura", "address1": "1520 Makaloa St", "city": "Honolulu", "state": "HI", "postal_code": "96814" },
+            "lines": [
+                { "sku": "OT-HEADLAMP-400", "quantity": 1 },
+                { "sku": "OT-BEANIE-CHAR", "quantity": 1 }
+            ]
+        },
+        {
+            "reference": "SO-20422",
+            "purpose": "Midweight: Service Routing also rate-shops UPS Ground",
+            "channel": "Web Store",
+            "placed_minutes_ago": 60,
+            "ship_by_business_days": 0,
+            "deliver_by_business_days": 5,
+            "recipient": { "name": "Simone Ashby", "address1": "2930 Grand Ave", "city": "Des Moines", "state": "IA", "postal_code": "50312" },
+            "lines": [{ "sku": "OT-CHAIR-FOLD", "quantity": 1 }]
+        }
+    ],
+    "history": {
+        "purpose": "Shipped history for the Dashboard and Label Batches: each weekday's orders bought through Batch Ship that afternoon",
+        "days": 60,
+        "box": "12x12x12",
+        "reference_prefix": "SO-",
+        "reference_start": 19000,
+        "packages_per_weekday": [12, 24, 21, 26, 22, 17, 20, 23, 15, 19, 18, 14, 21, 16, 19, 13],
+        "orders": [
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-SOCK-TRAIL-3", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-BOTTLE-32", "quantity": 1 }, { "sku": "OT-MUG-ENAMEL", "quantity": 2 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-HEADLAMP-400", "quantity": 1 }] },
+            { "channel": "Web Store", "shipping_method": "2 Day", "deliver_by_business_days": 2, "lines": [{ "sku": "OT-SHELL-M", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-PAD-INFL", "quantity": 1 }, { "sku": "OT-DRYBAG-10", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-OVEN-5QT", "quantity": 1 }] },
+            { "channel": "Phone Orders", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-BEANIE-CHAR", "quantity": 2 }] },
+            { "channel": "Web Store", "shipping_method": "2 Day", "deliver_by_business_days": 2, "lines": [{ "sku": "OT-POLES-PR", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-STOVE-CPT", "quantity": 1 }, { "sku": "OT-MUG-ENAMEL", "quantity": 1 }] },
+            { "channel": "Wholesale", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-CHAIR-FOLD", "quantity": 2 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-DAYPACK-22", "quantity": 1 }] },
+            { "channel": "Phone Orders", "shipping_method": "Overnight", "deliver_by_business_days": 1, "lines": [{ "sku": "OT-LANTERN", "quantity": 1 }, { "sku": "OT-FIRSTAID", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-SOCK-TRAIL-3", "quantity": 2 }, { "sku": "OT-BEANIE-CHAR", "quantity": 1 }] },
+            { "channel": "Web Store", "deliver_by_business_days": 5, "lines": [{ "sku": "OT-TENT-2P", "quantity": 1 }] }
+        ],
+        "recipients": [
+            { "name": "Clara Benson", "address1": "1418 Elm St", "city": "Dallas", "state": "TX", "postal_code": "75201" },
+            { "name": "Victor Huang", "address1": "260 Divisadero St", "city": "San Francisco", "state": "CA", "postal_code": "94117" },
+            { "name": "Megan O'Rourke", "address1": "92 Commercial St", "city": "Portland", "state": "ME", "postal_code": "04101" },
+            { "name": "Andre Baptiste", "address1": "3315 Magazine St", "city": "New Orleans", "state": "LA", "postal_code": "70115" },
+            { "name": "Sofia Delgado", "address1": "1845 E Speedway Blvd", "city": "Tucson", "state": "AZ", "postal_code": "85719" },
+            { "name": "Patrick Sullivan", "address1": "501 Massachusetts Ave", "city": "Lawrence", "state": "KS", "postal_code": "66044" },
+            { "name": "Hana Yoshida", "address1": "4120 Brooklyn Ave NE", "city": "Seattle", "state": "WA", "postal_code": "98105" },
+            { "name": "Jonah Weiss", "address1": "275 Park Ave", "city": "Brooklyn", "state": "NY", "postal_code": "11205" },
+            { "name": "Rosa Jimenez", "address1": "1120 Central Ave SW", "city": "Albuquerque", "state": "NM", "postal_code": "87102" },
+            { "name": "Ethan Price", "address1": "88 S Main St", "city": "Moab", "state": "UT", "postal_code": "84532" },
+            { "name": "Leah Abrams", "address1": "610 W 5th St", "city": "Charlotte", "state": "NC", "postal_code": "28202" },
+            { "name": "Malik Johnson", "address1": "2200 W Grand Blvd", "city": "Detroit", "state": "MI", "postal_code": "48208" },
+            { "name": "Ingrid Solberg", "address1": "315 N Main St", "city": "Driggs", "state": "ID", "postal_code": "83422" },
+            { "name": "Carmen Ortiz", "address1": "1600 S Federal Blvd", "city": "Denver", "state": "CO", "postal_code": "80219" },
+            { "name": "Wesley Grant", "address1": "47 Market St", "city": "Charleston", "state": "SC", "postal_code": "29401" },
+            { "name": "Tessa Morgan", "address1": "905 W Riverside Ave", "city": "Spokane", "state": "WA", "postal_code": "99201" },
+            { "name": "Ravi Menon", "address1": "1201 N High St", "city": "Columbus", "state": "OH", "postal_code": "43201" }
+        ]
+    }
+}
