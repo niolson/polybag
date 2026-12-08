@@ -1,5 +1,6 @@
 <?php
 
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\PickBatchStatus;
 use App\Enums\PickingStatus;
 use App\Enums\ShipmentStatus;
@@ -114,8 +115,7 @@ it('auto-generates a batch of the requested size', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 5,
-        channelId: null,
-        shippingMethodId: null,
+        filters: new WaveFilters,
         user: $this->user,
     );
 
@@ -130,8 +130,7 @@ it('does not create a batch when auto-generation finds no eligible shipments', f
 
     $batch = $this->service->autoGenerate(
         batchSize: 5,
-        channelId: null,
-        shippingMethodId: null,
+        filters: new WaveFilters,
         user: $this->user,
     );
 
@@ -145,8 +144,7 @@ it('selects oldest shipments first', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 1,
-        channelId: null,
-        shippingMethodId: null,
+        filters: new WaveFilters,
         user: $this->user,
     );
 
@@ -164,8 +162,7 @@ it('filters by channel', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        channelId: $channelB->id,
-        shippingMethodId: null,
+        filters: new WaveFilters(channelIds: [$channelB->id]),
         user: $this->user,
     );
 
@@ -183,8 +180,7 @@ it('filters by shipping method', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        channelId: null,
-        shippingMethodId: $methodB->id,
+        filters: new WaveFilters(shippingMethodIds: [$methodB->id]),
         user: $this->user,
     );
 
@@ -208,10 +204,8 @@ it('filters generated batches by client', function (): void {
 
     $batch = $this->service->autoGenerate(
         batchSize: 10,
-        channelId: null,
-        shippingMethodId: null,
+        filters: new WaveFilters(clientId: $clientB->id),
         user: $this->user,
-        clientId: $clientB->id,
     );
 
     $included = $batch->pickBatchShipments()->pluck('shipment_id')->all();

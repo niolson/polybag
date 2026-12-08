@@ -2,8 +2,8 @@
 
 namespace App\Services\PackSlips;
 
-use App\DataTransferObjects\PackSlips\PackSlipQueueFilters;
 use App\DataTransferObjects\PackSlips\PackSlipRun;
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\PickBatchStatus;
 use App\Enums\ShipmentStatus;
@@ -30,7 +30,7 @@ class PackSlipQueue
      *
      * @return Builder<Shipment>
      */
-    public function notPrinted(PackSlipQueueFilters $filters = new PackSlipQueueFilters): Builder
+    public function notPrinted(WaveFilters $filters = new WaveFilters): Builder
     {
         return $this->tab(PackSlipQueueTab::NotPrinted, $filters);
     }
@@ -41,7 +41,7 @@ class PackSlipQueue
      *
      * @return Builder<Shipment>
      */
-    public function printed(PackSlipQueueFilters $filters = new PackSlipQueueFilters): Builder
+    public function printed(WaveFilters $filters = new WaveFilters): Builder
     {
         return $this->tab(PackSlipQueueTab::Printed, $filters);
     }
@@ -51,7 +51,7 @@ class PackSlipQueue
      *
      * @return Builder<Shipment>
      */
-    public function tab(PackSlipQueueTab $tab, PackSlipQueueFilters $filters = new PackSlipQueueFilters): Builder
+    public function tab(PackSlipQueueTab $tab, WaveFilters $filters = new WaveFilters): Builder
     {
         $query = $this->inStates($tab, $filters)
             ->whereDoesntHave('pickBatchShipments', $this->inActiveBatch(...));
@@ -67,7 +67,7 @@ class PackSlipQueue
      *
      * @return list<int>
      */
-    public function next(int $count, PackSlipQueueFilters $filters = new PackSlipQueueFilters): array
+    public function next(int $count, WaveFilters $filters = new WaveFilters): array
     {
         return $this->notPrinted($filters)
             ->limit(max(0, $count))
@@ -83,7 +83,7 @@ class PackSlipQueue
      * @return array{count: int, batches: EloquentCollection<int, PickBatch>}
      */
     public function leftOffForPickBatches(
-        PackSlipQueueFilters $filters = new PackSlipQueueFilters,
+        WaveFilters $filters = new WaveFilters,
         PackSlipQueueTab $tab = PackSlipQueueTab::NotPrinted,
     ): array {
         $shipmentIds = $this->inStates($tab, $filters)
@@ -131,14 +131,12 @@ class PackSlipQueue
      *
      * @return Builder<Shipment>
      */
-    private function inStates(PackSlipQueueTab $tab, PackSlipQueueFilters $filters): Builder
+    private function inStates(PackSlipQueueTab $tab, WaveFilters $filters): Builder
     {
         return Shipment::query()
             ->where('shipments.status', ShipmentStatus::Open)
             ->withPackSlipState(...$tab->states())
-            ->when($filters->clientId, fn (Builder $query, int $id) => $query->where('shipments.client_id', $id))
-            ->when($filters->channelId, fn (Builder $query, int $id) => $query->where('shipments.channel_id', $id))
-            ->when($filters->shippingMethodId, fn (Builder $query, int $id) => $query->where('shipments.shipping_method_id', $id));
+            ->inWave($filters);
     }
 
     /**

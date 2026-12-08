@@ -11,6 +11,7 @@ use App\Enums\PackSlipState;
 use App\Enums\PickingStatus;
 use App\Enums\RecipientTaxIdType;
 use App\Enums\Role;
+use App\Enums\ShipByDue;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Enums\TaxRegistrationRegime;
@@ -76,7 +77,7 @@ class ShipmentResource extends Resource
      * The URL of the Shipments list on its Open tab, optionally filtered by the
      * Ship By filter. `02` adds Channel, Shipping Method and Client.
      *
-     * @param  'today'|'overdue'|'today_or_overdue'|null  $shipByDue
+     * @param  value-of<ShipByDue>|null  $shipByDue
      */
     public static function openShipmentsUrl(?string $shipByDue = null): string
     {
@@ -602,17 +603,8 @@ class ShipmentResource extends Resource
                     ->preload(),
                 Tables\Filters\SelectFilter::make('ship_by_due')
                     ->label('Ship By')
-                    ->options([
-                        'today' => 'Due to ship today',
-                        'overdue' => 'Past ship-by date',
-                        'today_or_overdue' => 'Today or past due',
-                    ])
-                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
-                        'today' => $query->scopes('shipByToday'),
-                        'overdue' => $query->scopes(['dueToShip' => [false]]),
-                        'today_or_overdue' => $query->scopes('dueToShip'),
-                        default => $query,
-                    }),
+                    ->options(ShipByDue::class)
+                    ->query(fn (Builder $query, array $data): Builder => ShipByDue::fromState($data['value'] ?? null)?->apply($query) ?? $query),
                 Tables\Filters\Filter::make('product')
                     ->schema([
                         Forms\Components\Select::make('products')

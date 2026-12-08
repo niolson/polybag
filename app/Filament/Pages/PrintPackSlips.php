@@ -2,22 +2,22 @@
 
 namespace App\Filament\Pages;
 
-use App\DataTransferObjects\PackSlips\PackSlipQueueFilters;
 use App\DataTransferObjects\PackSlips\PackSlipRun;
+use App\DataTransferObjects\WaveFilters;
+use App\Enums\OrderShape;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\PackSlipState;
+use App\Enums\ShipByDue;
 use App\Filament\Resources\PickBatches\PickBatchResource;
 use App\Filament\Resources\ShipmentResource;
-use App\Models\Channel;
-use App\Models\Client;
 use App\Models\PickBatch;
 use App\Models\Shipment;
-use App\Models\ShippingMethod;
 use App\Models\User;
 use App\Services\PackSlips\PackSlipPrintRuns;
 use App\Services\PackSlips\PackSlipQueue;
 use App\Services\PackSlips\PackSlipViews;
 use App\Services\SettingsService;
+use App\Services\WaveFilterOptions;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -63,9 +63,59 @@ class PrintPackSlips extends Page implements HasTable
     #[Url(as: 'tab')]
     public string $activeTab = PackSlipQueueTab::NotPrinted->value;
 
+    /**
+     * The filters live in the URL, in the shape the Shipments list reads, so a
+     * Dashboard link (`waveUrl()`) opens the queue already narrowed.
+     *
+     * @var array<string, mixed>|null
+     */
+    #[Url(as: 'filters')]
+    public ?array $tableFilters = null;
+
+    /**
+     * Read once per request: the filter options, the warning and its message
+     * all ask it.
+     */
+    private ?WaveFilterOptions $waveFilterOptions = null;
+
+    /**
+     * The queue with a Dashboard row's slice already selected.
+     */
+    public static function waveUrl(?int $clientId = null, ?int $channelId = null, ?int $shippingMethodId = null): string
+    {
+        $filters = array_filter([
+            'client' => $clientId === null ? null : ['value' => $clientId],
+            'channel' => $channelId === null ? null : ['values' => [$channelId]],
+            'shipping_method' => $shippingMethodId === null ? null : ['values' => [$shippingMethodId]],
+        ], fn (mixed $filter): bool => $filter !== null);
+
+        return static::getUrl($filters === [] ? [] : ['filters' => $filters]);
+    }
+
     public static function canAccess(): bool
     {
         return auth()->check() && app(SettingsService::class)->packSlipsEnabled();
+    }
+
+    /**
+     * Takes a link's Client, Channel and Shipping Method IDs as `WaveFilters` reads
+     * them, before Filament's option casts see them. Those casts drop a value that
+     * is not a list of whole numbers, which would leave the filter empty, "All", one
+     * click from "Print next N"; read here, it becomes 0 and matches nothing.
+     */
+    public function mount(): void
+    {
+        foreach (['client' => 'value', 'channel' => 'values', 'shipping_method' => 'values'] as $filter => $key) {
+            if (! is_array($this->tableFilters[$filter] ?? null) || ! array_key_exists($key, $this->tableFilters[$filter])) {
+                continue;
+            }
+
+            $state = $this->tableFilters[$filter][$key];
+
+            $this->tableFilters[$filter][$key] = $key === 'value'
+                ? (blank($state) ? null : (string) WaveFilters::id($state))
+                : array_map(strval(...), WaveFilters::ids($state));
+        }
     }
 
     /**
@@ -125,7 +175,7 @@ class PrintPackSlips extends Page implements HasTable
 
     public function table(Table $table): Table
     {
-        $multiClient = (bool) app(SettingsService::class)->get('multi_client_enabled', false);
+        $multiClient = $this->multiClient();
 
         return $table
             ->query(fn (): Builder => app(PackSlipQueue::class)->tab($this->activeTab(), $this->queueFilters()))
@@ -175,15 +225,25 @@ class PrintPackSlips extends Page implements HasTable
             ->filters([
                 // The queue applies these, so the table and "Print next N" read the same state.
                 Tables\Filters\SelectFilter::make('client')
-                    ->options(fn (): array => Client::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->options(fn (): array => $this->waveFilterOptions()->clients())
                     ->query(fn (Builder $query): Builder => $query)
                     ->visible($multiClient),
                 Tables\Filters\SelectFilter::make('channel')
-                    ->options(fn (): array => Channel::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->multiple()
+                    ->options(fn (): array => $this->waveFilterOptions()->channels())
                     ->query(fn (Builder $query): Builder => $query),
                 Tables\Filters\SelectFilter::make('shipping_method')
                     ->label('Shipping Method')
-                    ->options(fn (): array => ShippingMethod::query()->orderBy('name')->pluck('name', 'id')->all())
+                    ->multiple()
+                    ->options(fn (): array => $this->waveFilterOptions()->shippingMethods())
+                    ->query(fn (Builder $query): Builder => $query),
+                Tables\Filters\SelectFilter::make('ship_by_due')
+                    ->label('Ship By')
+                    ->options(ShipByDue::class)
+                    ->query(fn (Builder $query): Builder => $query),
+                Tables\Filters\SelectFilter::make('order_shape')
+                    ->label('Order Shape')
+                    ->options(OrderShape::class)
                     ->query(fn (Builder $query): Builder => $query),
             ])
             ->deferFilters(false)
@@ -283,17 +343,49 @@ class PrintPackSlips extends Page implements HasTable
         $this->dispatch('print-pack-slips', jobs: app(PackSlipPrintRuns::class)->stage($run, $this->user()));
     }
 
-    private function queueFilters(): PackSlipQueueFilters
+    /**
+     * The filters naming a Client, Channel or Shipping Method the page does not
+     * offer, as a link to a since-deleted record would. They stay applied and
+     * match nothing, since "Print next N" is one click away.
+     *
+     * @return list<string>
+     */
+    public function unresolvedFilters(): array
     {
-        $value = fn (string $filter): ?int => filled($state = $this->getTableFilterState($filter)['value'] ?? null)
-            ? (int) $state
-            : null;
+        return $this->waveFilterOptions()->unresolvedIn($this->queueFilters());
+    }
 
-        return new PackSlipQueueFilters(
-            clientId: $value('client'),
-            channelId: $value('channel'),
-            shippingMethodId: $value('shipping_method'),
+    public function unresolvedFiltersMessage(): string
+    {
+        return WaveFilterOptions::describeUnresolved($this->unresolvedFilters(), 'no Shipments match');
+    }
+
+    /**
+     * The table's filters as the queue reads them. The Client filter is hidden
+     * with one Client, so a Client a link carries then is ignored: nothing on the
+     * page would show or clear it.
+     */
+    private function queueFilters(): WaveFilters
+    {
+        $state = fn (string $filter, string $key): mixed => $this->getTableFilterState($filter)[$key] ?? null;
+
+        return new WaveFilters(
+            clientId: $this->multiClient() ? WaveFilters::id($state('client', 'value')) : null,
+            channelIds: WaveFilters::ids($state('channel', 'values')),
+            shippingMethodIds: WaveFilters::ids($state('shipping_method', 'values')),
+            shipByDue: ShipByDue::fromState($state('ship_by_due', 'value')),
+            orderShape: OrderShape::fromState($state('order_shape', 'value')),
         );
+    }
+
+    private function waveFilterOptions(): WaveFilterOptions
+    {
+        return $this->waveFilterOptions ??= app(WaveFilterOptions::class);
+    }
+
+    private function multiClient(): bool
+    {
+        return (bool) app(SettingsService::class)->get('multi_client_enabled', false);
     }
 
     private function user(): User

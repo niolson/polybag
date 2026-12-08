@@ -1,6 +1,6 @@
 <?php
 
-use App\DataTransferObjects\PackSlips\PackSlipQueueFilters;
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\ShipmentStatus;
 use App\Models\Channel;
@@ -16,9 +16,9 @@ afterEach(function (): void {
     app(SettingsService::class)->clearCache();
 });
 
-function queuedIds(?PackSlipQueueFilters $filters = null): array
+function queuedIds(?WaveFilters $filters = null): array
 {
-    return app(PackSlipQueue::class)->notPrinted($filters ?? new PackSlipQueueFilters)
+    return app(PackSlipQueue::class)->notPrinted($filters ?? new WaveFilters)
         ->pluck('shipments.id')
         ->map(fn (mixed $id): int => (int) $id)
         ->all();
@@ -130,7 +130,7 @@ it('takes the next N within the filters, and fewer when fewer are waiting', func
     $shipment = Shipment::factory()->create(['channel_id' => $amazon->id]);
     Shipment::factory()->count(2)->create();
 
-    expect(app(PackSlipQueue::class)->next(25, new PackSlipQueueFilters(channelId: $amazon->id)))
+    expect(app(PackSlipQueue::class)->next(25, new WaveFilters(channelIds: [$amazon->id])))
         ->toBe([$shipment->id]);
 });
 
@@ -143,9 +143,9 @@ it('filters by Client, Channel and Shipping Method', function (): void {
     $byChannel = Shipment::factory()->create(['channel_id' => $channel->id]);
     $byMethod = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
-    expect(queuedIds(new PackSlipQueueFilters(clientId: $client->id)))->toBe([$byClient->id])
-        ->and(queuedIds(new PackSlipQueueFilters(channelId: $channel->id)))->toBe([$byChannel->id])
-        ->and(queuedIds(new PackSlipQueueFilters(shippingMethodId: $method->id)))->toBe([$byMethod->id]);
+    expect(queuedIds(new WaveFilters(clientId: $client->id)))->toBe([$byClient->id])
+        ->and(queuedIds(new WaveFilters(channelIds: [$channel->id])))->toBe([$byChannel->id])
+        ->and(queuedIds(new WaveFilters(shippingMethodIds: [$method->id])))->toBe([$byMethod->id]);
 });
 
 it('groups a run by Client name, keeping oldest-first order within each Client', function (): void {
@@ -169,9 +169,9 @@ it('drops Shipments no longer open from a run', function (): void {
     expect(app(PackSlipQueue::class)->run([$open->id, $shipped->id])->shipmentIds)->toBe([$open->id]);
 });
 
-function printedIds(?PackSlipQueueFilters $filters = null): array
+function printedIds(?WaveFilters $filters = null): array
 {
-    return app(PackSlipQueue::class)->printed($filters ?? new PackSlipQueueFilters)
+    return app(PackSlipQueue::class)->printed($filters ?? new WaveFilters)
         ->pluck('shipments.id')
         ->map(fn (mixed $id): int => (int) $id)
         ->all();
@@ -222,5 +222,5 @@ it('filters the Printed tab by Client, Channel and Shipping Method', function ()
     $match = printedShipment(['client_id' => $client->id, 'channel_id' => $channel->id, 'shipping_method_id' => $method->id]);
     printedShipment(['client_id' => $client->id, 'channel_id' => $channel->id]);
 
-    expect(printedIds(new PackSlipQueueFilters($client->id, $channel->id, $method->id)))->toBe([$match->id]);
+    expect(printedIds(new WaveFilters(clientId: $client->id, channelIds: [$channel->id], shippingMethodIds: [$method->id])))->toBe([$match->id]);
 });

@@ -313,7 +313,7 @@ it('filters the Printed tab like the Not printed tab', function (): void {
 
     Livewire::test(PrintPackSlips::class)
         ->set('activeTab', 'printed')
-        ->filterTable('channel', $channel->id)
+        ->filterTable('channel', [$channel->id])
         ->assertCanSeeTableRecords([$match])
         ->assertCanNotSeeTableRecords([$other]);
 });

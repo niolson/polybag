@@ -12,6 +12,21 @@
         @endforeach
     </x-filament::tabs>
 
+    @if ($this->unresolvedFilters() !== [])
+        <x-filament::callout
+            color="warning"
+            icon="heroicon-o-exclamation-triangle"
+            heading="A filter could not be applied"
+            :description="$this->unresolvedFiltersMessage()"
+        >
+            <x-slot name="footer">
+                <x-filament::button color="gray" size="sm" wire:click="removeTableFilters">
+                    Reset filters
+                </x-filament::button>
+            </x-slot>
+        </x-filament::callout>
+    @endif
+
     @php($leftOff = $this->leftOffForPickBatches())
 
     @if ($leftOff['count'] > 0)

@@ -3,14 +3,19 @@
 namespace App\Services;
 
 use App\DataTransferObjects\PackSlips\PackSlipRun;
+use App\DataTransferObjects\PickBatchPreview;
+use App\DataTransferObjects\WaveFilters;
 use App\Enums\PickBatchStatus;
 use App\Enums\PickingStatus;
 use App\Enums\ShipmentStatus;
+use App\Models\Location;
 use App\Models\PickBatch;
 use App\Models\PickBatchShipment;
 use App\Models\Shipment;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use DomainException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -84,26 +89,55 @@ class PickBatchService
 
     /**
      * Auto-generate a pick batch by selecting up to $batchSize pending shipments
-     * in work order (see `Shipment::scopeInWorkOrder()`). Tote codes follow that
-     * order, so `T01` is the most urgent.
+     * in the wave, in work order (see `Shipment::scopeInWorkOrder()`). Tote codes
+     * follow that order, so `T01` is the most urgent.
      */
-    public function autoGenerate(
-        int $batchSize,
-        ?int $channelId,
-        ?int $shippingMethodId,
-        User $user,
-        ?int $clientId = null,
-    ): ?PickBatch {
-        $shipments = Shipment::where('picking_status', PickingStatus::Pending)
-            ->where('status', ShipmentStatus::Open)
-            ->when($channelId, fn ($q) => $q->where('channel_id', $channelId))
-            ->when($shippingMethodId, fn ($q) => $q->where('shipping_method_id', $shippingMethodId))
-            ->when($clientId, fn ($q) => $q->where('client_id', $clientId))
+    public function autoGenerate(int $batchSize, WaveFilters $filters, User $user): ?PickBatch
+    {
+        $shipments = $this->pendingInWave($filters)
             ->inWorkOrder()
             ->limit($batchSize)
             ->get();
 
-        return $this->createFromShipments($shipments, $user, $clientId);
+        return $this->createFromShipments($shipments, $user, $filters->clientId);
+    }
+
+    /**
+     * What a batch generated now from the wave would draw on: every pending
+     * Shipment in it, how many are past their ship-by date or due today, and the
+     * oldest order time, in the default location's timezone.
+     */
+    public function preview(WaveFilters $filters): PickBatchPreview
+    {
+        $today = now(Location::timezone())->toDateString();
+
+        $row = $this->pendingInWave($filters)
+            ->toBase()
+            ->selectRaw('count(*) as matching')
+            ->selectRaw('coalesce(sum(case when date(shipments.ship_by) < ? then 1 else 0 end), 0) as past_ship_by', [$today])
+            ->selectRaw('coalesce(sum(case when date(shipments.ship_by) = ? then 1 else 0 end), 0) as due_today', [$today])
+            ->selectRaw('min(coalesce(shipments.ordered_at, shipments.created_at)) as oldest')
+            ->first();
+
+        return new PickBatchPreview(
+            matching: (int) $row->matching,
+            pastShipBy: (int) $row->past_ship_by,
+            dueToday: (int) $row->due_today,
+            oldestOrderedAt: $row->oldest === null
+                ? null
+                : CarbonImmutable::parse($row->oldest, config('app.timezone'))->setTimezone(Location::timezone()),
+        );
+    }
+
+    /**
+     * @return Builder<Shipment>
+     */
+    private function pendingInWave(WaveFilters $filters): Builder
+    {
+        return Shipment::query()
+            ->where('shipments.picking_status', PickingStatus::Pending)
+            ->where('shipments.status', ShipmentStatus::Open)
+            ->inWave($filters);
     }
 
     /**
