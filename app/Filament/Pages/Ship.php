@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Session;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\Rule;
+use Livewire\Attributes\Locked;
 
 class Ship extends Page
 {
@@ -190,6 +191,13 @@ class Ship extends Page
     public bool $confirmedBlindPurchase = false;
 
     public string $returnUrl = '/pack';
+
+    /**
+     * The title of the toast raised when this page bought or found its label,
+     * kept so returnAfterPrint() can raise it again; null until then.
+     */
+    #[Locked]
+    public ?string $labelBoughtTitle = null;
 
     public bool $overrideCustomsWeights = false;
 
@@ -978,10 +986,26 @@ class Ship extends Page
         $this->package->refresh();
 
         if ($result->printRequest) {
-            $this->dispatchPrint($result->printRequest, redirectTo: $this->returnUrl);
+            $this->labelBoughtTitle = $title;
+            $this->dispatchPrint($result->printRequest, redirectTo: $this->returnUrl, afterPrint: 'returnAfterPrint');
         } else {
             $this->redirect($this->returnUrl);
         }
+    }
+
+    /**
+     * Called by the browser once the label bought here has printed. The toast
+     * shown at purchase is gone when the browser changes page itself, so it is
+     * raised again here and the redirect made from the server, which Filament
+     * carries the toast across to the page returned to.
+     */
+    public function returnAfterPrint(): void
+    {
+        if ($this->labelBoughtTitle !== null && $this->package->refresh()->status === PackageStatus::Shipped) {
+            $this->notifyLabelBought($this->labelBoughtTitle, $this->package);
+        }
+
+        $this->redirect($this->returnUrl);
     }
 
     /**
