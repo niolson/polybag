@@ -215,11 +215,13 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
      */
     public function prepareRateRequest(RateRequest $request, array $serviceCodes): ?PreparedRateRequest
     {
-        [$source, $rateRequest] = $this->rateRequestFor($request) ?? [null, null];
+        $prepared = $this->rateRequestFor($request);
 
-        if (! $source || ! $rateRequest) {
+        if ($prepared === null) {
             return null;
         }
+
+        [$source, $rateRequest] = $prepared;
 
         return new PreparedRateRequest(
             pendingRequest: app(AmazonBuyShippingService::class)->connectorFor($source)->createPendingRequest($rateRequest),
@@ -315,11 +317,13 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
      */
     public function getRates(RateRequest $request, array $serviceCodes): Collection
     {
-        [$source, $rateRequest] = $this->rateRequestFor($request) ?? [null, null];
+        $prepared = $this->rateRequestFor($request);
 
-        if (! $source || ! $rateRequest) {
+        if ($prepared === null) {
             return collect();
         }
+
+        [$source, $rateRequest] = $prepared;
 
         try {
             $response = app(AmazonBuyShippingService::class)->connectorFor($source)->send($rateRequest);
