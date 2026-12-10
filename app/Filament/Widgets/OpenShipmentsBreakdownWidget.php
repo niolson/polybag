@@ -8,7 +8,10 @@ use App\Enums\ShipByDue;
 use App\Enums\ShipmentGrouping;
 use App\Filament\Pages\GeneratePickBatch;
 use App\Filament\Pages\PrintPackSlips;
+use App\Filament\Resources\Clients\ClientResource;
 use App\Filament\Resources\ShipmentResource;
+use App\Models\Channel;
+use App\Models\Client;
 use App\Models\Location;
 use App\Services\OpenShipmentsBreakdown;
 use App\Services\SettingsService;
@@ -17,17 +20,20 @@ use Filament\Support\Enums\FontWeight;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Filament\Widgets\TableWidget as BaseWidget;
+use Illuminate\Contracts\View\View;
 
 /**
- * A Dashboard table of every open Shipment, one row per Channel, Shipping
- * Method or Client (`ShipmentGrouping`). Each count links to the Shipments it
- * counts; Pending and To Print link to the wave pages for the row.
+ * A single Dashboard table of every open Shipment, switchable between
+ * Shipping Method, Channel (only when the tenant has more than one channel),
+ * and Client (only when multi-client mode is enabled).
  */
-abstract class OpenShipmentsBreakdownWidget extends BaseWidget
+class OpenShipmentsBreakdownWidget extends BaseWidget
 {
+    protected static ?int $sort = -2;
+
     protected int|string|array $columnSpan = 'full';
 
-    abstract protected static function grouping(): ShipmentGrouping;
+    public string $grouping = ShipmentGrouping::ShippingMethod->value;
 
     public static function canView(): bool
     {
@@ -35,33 +41,70 @@ abstract class OpenShipmentsBreakdownWidget extends BaseWidget
     }
 
     /**
-     * Where the row's name links, if anywhere.
+     * Groupings offered by the switcher, in display order.
      *
-     * @param  array<string, mixed>  $record
+     * Channel is omitted for single-channel tenants unless open shipments are
+     * actually split across multiple channel rows (e.g. an inactive channel or
+     * unmapped orders). Client is shown only in multi-client mode.
+     *
+     * @return list<ShipmentGrouping>
      */
-    protected function nameUrl(array $record): ?string
+    public function availableGroupings(): array
     {
-        return null;
+        $groupings = [ShipmentGrouping::ShippingMethod];
+
+        if ($this->hasMultipleChannels()) {
+            $groupings[] = ShipmentGrouping::Channel;
+        }
+
+        if ((bool) app(SettingsService::class)->get('multi_client_enabled', false)) {
+            $groupings[] = ShipmentGrouping::Client;
+        }
+
+        return $groupings;
+    }
+
+    public function activeGrouping(): ShipmentGrouping
+    {
+        $selected = ShipmentGrouping::tryFrom($this->grouping);
+        $available = $this->availableGroupings();
+
+        if ($selected !== null && in_array($selected, $available, true)) {
+            return $selected;
+        }
+
+        return $available[0];
+    }
+
+    public function setGrouping(string $grouping): void
+    {
+        $selected = ShipmentGrouping::tryFrom($grouping);
+
+        if ($selected !== null && in_array($selected, $this->availableGroupings(), true)) {
+            $this->grouping = $selected->value;
+        }
     }
 
     public function table(Table $table): Table
     {
-        $grouping = static::grouping();
         $settings = app(SettingsService::class);
 
         return $table
-            ->heading("Open Shipments by {$grouping->label()}")
+            ->header(fn (): View => view('filament.widgets.open-shipments-header', [
+                'groupings' => $this->availableGroupings(),
+                'active' => $this->activeGrouping(),
+            ]))
             // A table widget polls through its table, not `$pollingInterval`.
             ->poll('60s')
             ->records(fn (): array => $this->records())
             ->columns([
                 TextColumn::make('name')
-                    ->label($grouping->label())
+                    ->label(fn (): string => $this->activeGrouping()->label())
                     ->weight(FontWeight::Medium)
                     ->formatStateUsing(fn (string $state, array $record): string => $record['inactive'] ? "{$state} (inactive)" : $state)
                     // A Shipment with no method cannot have a label bought.
-                    ->color(fn (array $record): ?string => $record['record_id'] === null && $grouping === ShipmentGrouping::ShippingMethod ? 'warning' : null)
-                    ->icon(fn (array $record): ?string => $record['record_id'] === null && $grouping === ShipmentGrouping::ShippingMethod ? 'heroicon-m-exclamation-triangle' : null)
+                    ->color(fn (array $record): ?string => $record['record_id'] === null && $this->activeGrouping() === ShipmentGrouping::ShippingMethod ? 'warning' : null)
+                    ->icon(fn (array $record): ?string => $record['record_id'] === null && $this->activeGrouping() === ShipmentGrouping::ShippingMethod ? 'heroicon-m-exclamation-triangle' : null)
                     ->url(fn (array $record): ?string => $this->nameUrl($record)),
                 TextColumn::make('open')
                     ->label('Open')
@@ -130,6 +173,35 @@ abstract class OpenShipmentsBreakdownWidget extends BaseWidget
         };
     }
 
+    private function hasMultipleChannels(): bool
+    {
+        if (Channel::query()->where('active', true)->limit(2)->count() > 1) {
+            return true;
+        }
+
+        return count(app(OpenShipmentsBreakdown::class)->rows(ShipmentGrouping::Channel)) > 1;
+    }
+
+    /**
+     * Where the row's name links, if anywhere.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private function nameUrl(array $record): ?string
+    {
+        if ($this->activeGrouping() !== ShipmentGrouping::Client || $record['record_id'] === null) {
+            return null;
+        }
+
+        // The policy decides by role, so an unsaved Client with the row's key
+        // stands in for loading each row's Client.
+        $client = (new Client)->forceFill(['id' => $record['record_id']]);
+
+        return ClientResource::canEdit($client)
+            ? ClientResource::getUrl('edit', ['record' => $record['record_id']])
+            : null;
+    }
+
     /**
      * The breakdown as table records, keyed by record ID and `none`. A count of 0
      * is null, so it shows as a dash with no link.
@@ -140,7 +212,7 @@ abstract class OpenShipmentsBreakdownWidget extends BaseWidget
     {
         $records = [];
 
-        foreach (app(OpenShipmentsBreakdown::class)->rows(static::grouping()) as $row) {
+        foreach (app(OpenShipmentsBreakdown::class)->rows($this->activeGrouping()) as $row) {
             $records[$row->recordId === null ? 'none' : (string) $row->recordId] = self::toRecord($row);
         }
 
@@ -176,7 +248,7 @@ abstract class OpenShipmentsBreakdownWidget extends BaseWidget
     private function shipmentsUrl(array $record, ?ShipByDue $shipByDue = null): string
     {
         return ShipmentResource::openShipmentsUrl(
-            ...static::grouping()->listFilters($record['record_id']),
+            ...$this->activeGrouping()->listFilters($record['record_id']),
             shipByDue: $shipByDue,
         );
     }
@@ -194,7 +266,7 @@ abstract class OpenShipmentsBreakdownWidget extends BaseWidget
             return null;
         }
 
-        $filters = static::grouping()->waveFilters($record['record_id']);
+        $filters = $this->activeGrouping()->waveFilters($record['record_id']);
 
         return $count === 'pending'
             ? GeneratePickBatch::waveUrl(...$filters)

@@ -6,7 +6,7 @@ use App\Enums\ShipmentGrouping;
 use App\Enums\ShipmentStatus;
 use App\Filament\Resources\Clients\ClientResource;
 use App\Filament\Resources\ShipmentResource;
-use App\Filament\Widgets\OpenShipmentsPerClientWidget;
+use App\Filament\Widgets\OpenShipmentsBreakdownWidget;
 use App\Models\Client;
 use App\Models\Shipment;
 use App\Models\User;
@@ -28,18 +28,24 @@ afterEach(function (): void {
     app(SettingsService::class)->clearCache();
 });
 
-it('is hidden when multi_client_enabled is false', function (): void {
+it('omits the Client grouping when multi_client_enabled is false', function (): void {
     $this->actingAs(User::factory()->create(['role' => Role::Admin]));
 
-    expect(OpenShipmentsPerClientWidget::canView())->toBeFalse();
+    $instance = Livewire::test(OpenShipmentsBreakdownWidget::class)->instance();
+    assert($instance instanceof OpenShipmentsBreakdownWidget);
+
+    expect($instance->availableGroupings())->not->toContain(ShipmentGrouping::Client);
 });
 
-it('is shown to every role when multi_client_enabled is true', function (Role $role): void {
+it('offers the Client grouping to every role when multi_client_enabled is true', function (Role $role): void {
     config()->set('features.multi_client_enabled', true);
 
     $this->actingAs(User::factory()->create(['role' => $role]));
 
-    expect(OpenShipmentsPerClientWidget::canView())->toBeTrue();
+    $instance = Livewire::test(OpenShipmentsBreakdownWidget::class)->instance();
+    assert($instance instanceof OpenShipmentsBreakdownWidget);
+
+    expect($instance->availableGroupings())->toContain(ShipmentGrouping::Client);
 })->with([Role::Packer, Role::Manager, Role::Admin]);
 
 it('shows client names and open shipment counts', function (): void {
@@ -60,7 +66,7 @@ it('shows client names and open shipment counts', function (): void {
 
     expect($rows)->toBe(['Acme Corp' => 3, 'Beta LLC' => 2]);
 
-    Livewire::test(OpenShipmentsPerClientWidget::class)
+    Livewire::test(OpenShipmentsBreakdownWidget::class, ['grouping' => ShipmentGrouping::Client->value])
         ->assertSeeInOrder(['Acme Corp', ShipmentResource::openShipmentsUrl(clientId: $clientA->id), 'Beta LLC', ShipmentResource::openShipmentsUrl(clientId: $clientB->id)]);
 });
 
@@ -75,7 +81,7 @@ it('lists an inactive client that still has open shipments, marked inactive', fu
     Shipment::factory()->create(['client_id' => $inactive->id]);
 
     Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
-        ->test(OpenShipmentsPerClientWidget::class)
+        ->test(OpenShipmentsBreakdownWidget::class, ['grouping' => ShipmentGrouping::Client->value])
         ->assertSee('Active Co')
         ->assertSee('Retired Co (inactive)')
         ->assertDontSee('Gone Co');
@@ -88,7 +94,7 @@ it('leaves out clients with no open shipments', function (): void {
     Shipment::factory()->create(['client_id' => $client->id, 'status' => ShipmentStatus::Shipped]);
 
     Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
-        ->test(OpenShipmentsPerClientWidget::class)
+        ->test(OpenShipmentsBreakdownWidget::class, ['grouping' => ShipmentGrouping::Client->value])
         ->assertDontSee('Empty Client');
 });
 
@@ -100,7 +106,7 @@ it('links the client name to its edit page only for those who may edit it', func
     $editUrl = ClientResource::getUrl('edit', ['record' => $client]);
 
     $component = Livewire::actingAs(User::factory()->create(['role' => $role]))
-        ->test(OpenShipmentsPerClientWidget::class)
+        ->test(OpenShipmentsBreakdownWidget::class, ['grouping' => ShipmentGrouping::Client->value])
         ->assertSee('Acme Corp');
 
     $role === Role::Admin ? $component->assertSee($editUrl) : $component->assertDontSee($editUrl);

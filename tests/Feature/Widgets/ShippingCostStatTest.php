@@ -1,6 +1,6 @@
 <?php
 
-use App\Filament\Widgets\StatsOverview;
+use App\Filament\Widgets\AnalyticsStatsOverview;
 use App\Models\DailyShippingStat;
 use App\Models\Location;
 use App\Models\User;
@@ -24,19 +24,19 @@ it('shows shipping cost this week', function (): void {
         'total_weight' => 0,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('Shipping Cost This Week')
         ->assertSee('$25.75');
 });
 
 it('shows zero when no packages shipped this week', function (): void {
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('$0.00');
 });
 
@@ -49,10 +49,10 @@ it('discloses packages the weekly cost could not price', function (): void {
         'total_weight' => 20.00,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('$60.00')
         ->assertSee('excludes 4 with no reported cost');
 });
@@ -66,10 +66,10 @@ it('leaves the weekly cost unqualified when every package was priced', function 
         'total_weight' => 20.00,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('$60.00')
         ->assertDontSee('no reported cost');
 });
@@ -93,10 +93,10 @@ it('withholds the week-over-week change when last week left postage unpriced', f
         'total_weight' => 20.00,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('$100.00')
         ->assertSee('no comparison — the same days last week exclude 6 with no reported cost')
         ->assertDontSee('vs same days last week');
@@ -119,10 +119,10 @@ it('names both weeks when neither priced everything', function (): void {
         'total_weight' => 20.00,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('excludes 3 this week and 6 in the same days last week with no reported cost')
         ->assertDontSee('vs same days last week');
 });
@@ -144,10 +144,10 @@ it('still compares the weeks when both priced everything', function (): void {
         'total_weight' => 20.00,
     ]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
-        ->test(StatsOverview::class)
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('+100.0% vs same days last week')
         ->assertDontSee('no reported cost');
 });
@@ -161,7 +161,7 @@ it('compares this week so far with the same days of last week', function (): voi
     DailyShippingStat::create(['date' => $lastMonday->copy()->addDays(4)->toDateString(), 'package_count' => 5, 'costed_package_count' => 5, 'total_cost' => 500.00, 'total_weight' => 0]);
     DailyShippingStat::create(['date' => now(Location::timezone())->startOfWeek()->toDateString(), 'package_count' => 5, 'costed_package_count' => 5, 'total_cost' => 100.00, 'total_weight' => 0]);
 
-    Livewire::actingAs(User::factory()->create())
-        ->test(StatsOverview::class)
+    Livewire::actingAs(User::factory()->manager()->create())
+        ->test(AnalyticsStatsOverview::class)
         ->assertSee('+100.0% vs same days last week');
 });

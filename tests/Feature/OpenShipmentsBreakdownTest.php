@@ -12,9 +12,6 @@ use App\Filament\Pages\PrintPackSlips;
 use App\Filament\Resources\ShipmentResource;
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
 use App\Filament\Widgets\OpenShipmentsBreakdownWidget;
-use App\Filament\Widgets\OpenShipmentsByChannelWidget;
-use App\Filament\Widgets\OpenShipmentsByShippingMethodWidget;
-use App\Filament\Widgets\OpenShipmentsPerClientWidget;
 use App\Models\Channel;
 use App\Models\Client;
 use App\Models\Location;
@@ -31,6 +28,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -61,15 +59,23 @@ function breakdownByName(ShipmentGrouping $grouping): array
 }
 
 /**
- * @return class-string<OpenShipmentsBreakdownWidget>
+ * Mount the unified Open Shipments breakdown widget on a given grouping.
+ *
+ * When testing the Channel grouping with only one channel present in the
+ * database, ensure a second active channel exists so the grouping is offered
+ * (single-channel tenants hide the Channel grouping).
  */
-function breakdownWidget(ShipmentGrouping $grouping): string
+function testBreakdownWidget(ShipmentGrouping $grouping): Testable
 {
-    return match ($grouping) {
-        ShipmentGrouping::Channel => OpenShipmentsByChannelWidget::class,
-        ShipmentGrouping::ShippingMethod => OpenShipmentsByShippingMethodWidget::class,
-        ShipmentGrouping::Client => OpenShipmentsPerClientWidget::class,
-    };
+    if ($grouping === ShipmentGrouping::Channel) {
+        $missing = 2 - Channel::query()->where('active', true)->count();
+
+        if ($missing > 0) {
+            Channel::factory()->count($missing)->create(['active' => true]);
+        }
+    }
+
+    return Livewire::test(OpenShipmentsBreakdownWidget::class, ['grouping' => $grouping->value]);
 }
 
 /**
@@ -291,7 +297,7 @@ it('links each row\'s counts to the Shipments list showing exactly those Shipmen
     Shipment::factory()->shipped()->create(['client_id' => $client->id, 'channel_id' => null, 'shipping_method_id' => null]);
 
     $rows = app(OpenShipmentsBreakdown::class)->rows($grouping);
-    $html = Livewire::test(breakdownWidget($grouping))->html();
+    $html = testBreakdownWidget($grouping)->html();
 
     foreach ($rows as $row) {
         $filters = $grouping->listFilters($row->recordId);
@@ -319,7 +325,7 @@ it('links Pending and To Print to the wave pages for rows they can select', func
     Shipment::factory()->create(['channel_id' => $channel->id]);
     Shipment::factory()->create(['channel_id' => $onlyBatched->id, 'picking_status' => PickingStatus::Batched, 'items_version' => 1, 'pack_slip_items_version' => 1]);
 
-    Livewire::test(OpenShipmentsByChannelWidget::class)
+    testBreakdownWidget(ShipmentGrouping::Channel)
         ->assertSee(GeneratePickBatch::waveUrl(channelId: $channel->id))
         ->assertSee(PrintPackSlips::waveUrl(channelId: $channel->id))
         // Nothing for a batch to take or a slip to print: no link.
@@ -335,7 +341,7 @@ it('gives the "none" rows no wave links', function (ShipmentGrouping $grouping):
     expect($rows[$grouping->noneLabel()]->pending)->toBe(1);
     expect($rows[$grouping->noneLabel()]->toPrint)->toBe(1);
 
-    Livewire::test(breakdownWidget($grouping))
+    testBreakdownWidget($grouping)
         ->assertSee($grouping->noneLabel())
         ->assertDontSee(GeneratePickBatch::getUrl())
         ->assertDontSee(PrintPackSlips::getUrl());
@@ -348,14 +354,14 @@ it('carries no Client from a Channel or Method row in multi-client mode, and a C
     $method = ShippingMethod::factory()->create();
     Shipment::factory()->create(['client_id' => $client->id, 'channel_id' => $channel->id, 'shipping_method_id' => $method->id]);
 
-    Livewire::test(OpenShipmentsByChannelWidget::class)
+    testBreakdownWidget(ShipmentGrouping::Channel)
         ->assertSee(GeneratePickBatch::waveUrl(channelId: $channel->id))
         ->assertDontSee('client_id')
         ->assertDontSee('filters[client]', escape: false);
-    Livewire::test(OpenShipmentsByShippingMethodWidget::class)
+    testBreakdownWidget(ShipmentGrouping::ShippingMethod)
         ->assertSee(PrintPackSlips::waveUrl(shippingMethodId: $method->id))
         ->assertDontSee('client_id');
-    Livewire::test(OpenShipmentsPerClientWidget::class)
+    testBreakdownWidget(ShipmentGrouping::Client)
         ->assertSee(GeneratePickBatch::waveUrl(clientId: $client->id))
         ->assertSee(PrintPackSlips::waveUrl(clientId: $client->id));
 });
@@ -365,7 +371,7 @@ it('shows the stage columns the enabled features call for', function (bool $pick
     app(SettingsService::class)->set('pack_slips_enabled', $packSlips, 'boolean');
     Shipment::factory()->create();
 
-    $component = Livewire::test(OpenShipmentsByChannelWidget::class);
+    $component = testBreakdownWidget(ShipmentGrouping::ShippingMethod);
 
     foreach (['pending', 'batched', 'picked'] as $column) {
         $picking ? $component->assertTableColumnVisible($column) : $component->assertTableColumnHidden($column);
@@ -384,7 +390,7 @@ it('marks an inactive record and the "No shipping method" row', function (): voi
     Shipment::factory()->create(['shipping_method_id' => $retired->id]);
     Shipment::factory()->withoutShippingMethod()->create();
 
-    $html = Livewire::test(OpenShipmentsByShippingMethodWidget::class)
+    $html = testBreakdownWidget(ShipmentGrouping::ShippingMethod)
         ->assertSee('Retired Ground (inactive)')
         ->assertSee('No shipping method')
         ->html();
@@ -398,7 +404,7 @@ it('links Oldest Waiting to the oldest Shipment and shows its order time', funct
     $oldest = Shipment::factory()->create(['channel_id' => $channel->id, 'ordered_at' => '2026-10-04 19:15:00']);
     Shipment::factory()->create(['channel_id' => $channel->id, 'ordered_at' => '2026-10-19 15:42:00']);
 
-    Livewire::test(OpenShipmentsByChannelWidget::class)
+    testBreakdownWidget(ShipmentGrouping::Channel)
         ->assertSee(ShipmentResource::getUrl('view', ['record' => $oldest]))
         ->assertSee('Oct 4, 3:15 PM')
         ->assertSee('Oct 4, 2026 3:15 PM EDT');
@@ -412,12 +418,42 @@ it('formats an order time as today, this year or another year', function (string
     'last year' => ['2025-12-04 15:15:00 America/New_York', 'Dec 4, 2025, 3:15 PM'],
 ]);
 
-it('shows the Channel and Method breakdowns to every role', function (Role $role): void {
+it('shows the breakdown widget to every role', function (Role $role): void {
     $this->actingAs(User::factory()->create(['role' => $role]));
 
-    expect(OpenShipmentsByChannelWidget::canView())->toBeTrue();
-    expect(OpenShipmentsByShippingMethodWidget::canView())->toBeTrue();
+    expect(OpenShipmentsBreakdownWidget::canView())->toBeTrue();
 })->with([Role::Packer, Role::Manager, Role::Admin]);
+
+it('hides the Channel grouping for single-channel tenants and shows it for multi-channel tenants', function (): void {
+    $onlyChannel = Channel::factory()->create(['name' => 'Shopify', 'active' => true]);
+    Shipment::factory()->create(['channel_id' => $onlyChannel->id]);
+
+    $single = Livewire::test(OpenShipmentsBreakdownWidget::class);
+    $singleWidget = $single->instance();
+    assert($singleWidget instanceof OpenShipmentsBreakdownWidget);
+
+    expect($singleWidget->availableGroupings())->toBe([ShipmentGrouping::ShippingMethod]);
+    $single->assertSee('Open Shipments by Shipping Method')
+        ->assertDontSee('role="tablist"', escape: false);
+
+    // Attempting to switch to Channel when single-channel falls back to Shipping Method.
+    $single->call('setGrouping', ShipmentGrouping::Channel->value);
+    $singleAfter = $single->instance();
+    assert($singleAfter instanceof OpenShipmentsBreakdownWidget);
+    expect($singleAfter->activeGrouping())->toBe(ShipmentGrouping::ShippingMethod);
+
+    // Adding a second active channel exposes the Channel tab in the switcher.
+    Channel::factory()->create(['name' => 'Amazon', 'active' => true]);
+
+    $multi = Livewire::test(OpenShipmentsBreakdownWidget::class);
+    $multiWidget = $multi->instance();
+    assert($multiWidget instanceof OpenShipmentsBreakdownWidget);
+
+    expect($multiWidget->availableGroupings())->toBe([ShipmentGrouping::ShippingMethod, ShipmentGrouping::Channel]);
+    $multi->assertSee('role="tablist"', escape: false)
+        ->call('setGrouping', ShipmentGrouping::Channel->value)
+        ->assertSee('Shopify');
+});
 
 it('lists open Shipments with no Channel on the Shipments list', function (): void {
     $none = Shipment::factory()->create(['channel_id' => null]);
@@ -449,19 +485,17 @@ it('reads a breakdown back from a cache that will not unserialize objects', func
     expect($cached)->toEqual($fresh);
     expect($cached[0]->oldestWaitingAt?->format('M j, Y g:i A T'))->toBe('Oct 4, 2026 3:15 PM EDT');
 
-    Livewire::test(OpenShipmentsByChannelWidget::class)
+    testBreakdownWidget(ShipmentGrouping::Channel)
         ->assertSee('Amazon')
         ->assertSee('Oct 4, 2026 3:15 PM EDT');
 });
 
-it('refreshes each breakdown table every minute', function (): void {
-    foreach ([OpenShipmentsByChannelWidget::class, OpenShipmentsByShippingMethodWidget::class] as $widget) {
-        $instance = Livewire::test($widget)->instance();
+it('refreshes the breakdown table every minute', function (): void {
+    $instance = Livewire::test(OpenShipmentsBreakdownWidget::class)->instance();
 
-        if (! $instance instanceof OpenShipmentsBreakdownWidget) {
-            throw new LogicException('Expected a breakdown widget.');
-        }
-
-        expect($instance->getTable()->getPollingInterval())->toBe('60s');
+    if (! $instance instanceof OpenShipmentsBreakdownWidget) {
+        throw new LogicException('Expected a breakdown widget.');
     }
+
+    expect($instance->getTable()->getPollingInterval())->toBe('60s');
 });

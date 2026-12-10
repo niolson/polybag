@@ -37,24 +37,16 @@ it('shows shipped today count', function (): void {
         ->assertSee('2');
 });
 
-it('shows shipped last 7 days count', function (): void {
+it('shows shipped last 7 and 30 days counts on operations', function (): void {
     Package::factory()->shipped()->count(2)->create(['shipped_at' => now()]);
 
-    $user = User::factory()->create();
+    $user = User::factory()->manager()->create();
 
     Livewire::actingAs($user)
         ->test(StatsOverview::class)
-        ->assertSee('Shipped Last 7 Days');
-});
-
-it('shows shipped last 30 days count', function (): void {
-    Package::factory()->shipped()->count(3)->create(['shipped_at' => now()]);
-
-    $user = User::factory()->create();
-
-    Livewire::actingAs($user)
-        ->test(StatsOverview::class)
-        ->assertSee('Shipped Last 30 Days');
+        ->assertSee('Shipped Last 7 Days')
+        ->assertSee('Shipped Last 30 Days')
+        ->assertDontSee('Shipping Cost This Week');
 });
 
 it('totals the last 7 and 30 days from the daily counts, today included', function (): void {
