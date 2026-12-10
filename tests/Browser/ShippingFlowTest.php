@@ -12,6 +12,7 @@ use App\Models\ShippingMethod;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
+use App\Services\SettingsService;
 
 /**
  * A packed Package ready for the Ship page, with fake carrier rates to choose from.
@@ -105,6 +106,36 @@ it('buys through the Buy button when the SHIP barcode is scanned', function (): 
 
     $page->waitForEvent('load');
     $page->assertPathIs('/pack');
+
+    expect($package->fresh()->status)->toBe(PackageStatus::Shipped);
+});
+
+it('carries the label-bought toast to Pack after the label prints', function (): void {
+    $package = packageWithFakeRates();
+    Setting::where('key', 'suppress_printing')->update(['value' => '0']);
+    app(SettingsService::class)->clearCache();
+
+    $this->actingAs(User::factory()->create(['role' => Role::Admin]));
+    $page = visitShipPage($package);
+
+    // Let the page's own QZ Tray connection attempt settle, then stand in for a
+    // printer that takes the job.
+    $page->script("localStorage.setItem('imageLabelPrinter', 'Zebra 4x6');");
+    $page->wait(2);
+    $page->script('
+        window.qz = window.qz || {};
+        qz.websocket = { isActive: () => true };
+        qz.configs = { create: (printer) => ({ getPrinter: () => ({ name: printer }) }) };
+        qz.print = async () => {};
+        true;
+    ');
+
+    $page->click('.fi-ac-btn-action:has-text("Buy & Print Label")')
+        ->waitForEvent('load');
+
+    $page->assertPathIs('/pack')
+        ->assertSee('Label Bought')
+        ->assertNoJavaScriptErrors();
 
     expect($package->fresh()->status)->toBe(PackageStatus::Shipped);
 });

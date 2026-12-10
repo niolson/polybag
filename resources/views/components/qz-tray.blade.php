@@ -807,6 +807,19 @@
                     warn('The label printed but its customs form did not. Reprint the package before the parcel leaves.');
                 }
 
+                if (event.afterPrint) {
+                    // The page redirects from the server, which lets the toast it
+                    // raised at purchase follow the operator to the next page.
+                    // If that call fails, leave anyway: the label is bought and printed.
+                    try {
+                        await Livewire.find(event.afterPrint.component).$call(event.afterPrint.method);
+
+                        return;
+                    } catch (error) {
+                        console.error('Failed to finish after printing:', error);
+                    }
+                }
+
                 if (event.redirectTo) {
                     window.location.href = event.redirectTo;
                 }

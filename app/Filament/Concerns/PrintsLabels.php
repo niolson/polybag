@@ -74,8 +74,13 @@ trait PrintsLabels
      * When suppressed: shows a sandbox-mode notification and redirects if a URL is given.
      * When not suppressed: dispatches the event (QZ Tray JS picks it up; redirectTo is
      * handled client-side after printing completes).
+     *
+     * $afterPrint names a public method of this component that the browser calls once
+     * the print is done, instead of going to $redirectTo itself; the method does the
+     * redirect, from the server. $redirectTo is then where the browser goes only if
+     * that call fails.
      */
-    protected function dispatchPrint(PrintRequest $request, ?string $redirectTo = null): void
+    protected function dispatchPrint(PrintRequest $request, ?string $redirectTo = null, ?string $afterPrint = null): void
     {
         if (app(SettingsService::class)->get('suppress_printing', false)) {
             Notification::make()
@@ -102,7 +107,8 @@ trait PrintsLabels
             'customsForm' => $request->customsForm,
             'customsFormFormat' => $request->customsForm === null ? null : ($request->customsFormFormat ?? 'pdf'),
             'redirectTo' => $redirectTo,
+            'afterPrint' => $afterPrint === null ? null : ['component' => $this->getId(), 'method' => $afterPrint],
         ], fn (mixed $value, string $key): bool => $value !== null
-            || ! in_array($key, ['customsForm', 'customsFormFormat', 'redirectTo'], true), ARRAY_FILTER_USE_BOTH));
+            || ! in_array($key, ['customsForm', 'customsFormFormat', 'redirectTo', 'afterPrint'], true), ARRAY_FILTER_USE_BOTH));
     }
 }

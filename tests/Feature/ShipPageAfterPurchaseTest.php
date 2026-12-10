@@ -17,6 +17,7 @@ use App\Models\ShippingMethod;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageLabels\SessionLastLabel;
+use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -226,3 +227,49 @@ it('buys with the label printer offline when printing is suppressed', function (
 
     expect($purchases)->toBe(1);
 });
+
+it('has the browser hand back to the page after printing, instead of leaving on its own', function (): void {
+    $purchases = 0;
+    registerCountingUspsAdapter($purchases);
+    $package = uspsPackage();
+
+    $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+
+    $component->set('selectedRateIndex', 0)
+        ->call('ship')
+        ->assertDispatched('print-label', fn (string $event, array $params): bool => $params['redirectTo'] === '/pack'
+            && $params['afterPrint'] === ['component' => $component->id(), 'method' => 'returnAfterPrint'])
+        ->assertNoRedirect();
+});
+
+it('raises the label-bought toast again with the redirect, so it reaches the page returned to', function (): void {
+    $purchases = 0;
+    registerCountingUspsAdapter($purchases);
+    $package = uspsPackage();
+
+    // Filament holds a toast raised with a server redirect for the next page;
+    // the one raised at purchase is shown, and lost, on this one.
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->set('selectedRateIndex', 0)
+        ->call('ship')
+        ->assertNotified('Label Bought')
+        ->call('returnAfterPrint')
+        ->assertNotified('Label Bought')
+        ->assertRedirect('/pack');
+});
+
+it('only leaves when asked to return before this page bought a label', function (): void {
+    $package = uspsPackage();
+
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->call('returnAfterPrint')
+        ->assertNotNotified('Label Bought')
+        ->assertRedirect('/pack');
+});
+
+it('does not let the browser set the toast title', function (): void {
+    $package = uspsPackage();
+
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->set('labelBoughtTitle', 'Anything');
+})->throws(CannotUpdateLockedPropertyException::class);
