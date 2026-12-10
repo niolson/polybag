@@ -18,6 +18,23 @@ class ShippedShipmentsChart extends ChartWidget
 
     protected int|string|array $columnSpan = 1;
 
+    public bool $fullWidth = false;
+
+    public function getColumnSpan(): int|string|array
+    {
+        return $this->fullWidth ? 'full' : $this->columnSpan;
+    }
+
+    protected function getMaxHeight(): ?string
+    {
+        return $this->fullWidth ? '260px' : null;
+    }
+
+    protected function getOptions(): ?array
+    {
+        return $this->fullWidth ? ['maintainAspectRatio' => false] : null;
+    }
+
     public ?string $filter = 'week';
 
     protected ?string $pollingInterval = '60s';

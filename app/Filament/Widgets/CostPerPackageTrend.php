@@ -17,7 +17,9 @@ class CostPerPackageTrend extends ChartWidget
 
     public const CACHE_KEY = 'widget:cost_trend:v3';
 
-    protected int|string|array $columnSpan = 1;
+    protected int|string|array $columnSpan = 'full';
+
+    protected ?string $maxHeight = '260px';
 
     protected ?string $pollingInterval = '60s';
 
@@ -124,6 +126,7 @@ class CostPerPackageTrend extends ChartWidget
     {
         return RawJs::make(<<<'JS'
         {
+            maintainAspectRatio: false,
             plugins: { legend: { display: false } },
             scales: {
                 y: {

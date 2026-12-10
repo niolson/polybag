@@ -10,6 +10,7 @@ use App\Enums\Role;
 use App\Enums\ShipByDue;
 use App\Enums\ShipmentStatus;
 use App\Enums\TrackingStatus;
+use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\UnmappedShippingReferences;
 use App\Filament\Resources\LabelBatchResource;
 use App\Filament\Resources\PackageResource;
@@ -18,17 +19,25 @@ use App\Models\LabelBatchItem;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Services\PostageSources\UnresolvedPurchaseResolver;
-use Filament\Widgets\StatsOverviewWidget as BaseWidget;
-use Filament\Widgets\StatsOverviewWidget\Stat;
+use App\Services\ShippingCostSpikeDetector;
+use Filament\Widgets\Concerns\CanPoll;
+use Filament\Widgets\Widget;
 use Illuminate\Support\Facades\Cache;
 
-class ExceptionsWidget extends BaseWidget
+class ExceptionsWidget extends Widget
 {
+    use CanPoll;
+
     protected static ?int $sort = -3;
 
     protected int|string|array $columnSpan = 'full';
 
-    protected ?string $pollingInterval = '300s';
+    protected string $view = 'filament.widgets.exceptions';
+
+    protected function getPollingInterval(): ?string
+    {
+        return '300s';
+    }
 
     /**
      * Bump the version when a count is added or changes meaning: an entry cached
@@ -38,68 +47,151 @@ class ExceptionsWidget extends BaseWidget
     public const CACHE_KEY = 'widget:exceptions:v6';
 
     /**
-     * The cards a Packer sees: the open Shipments that have to ship or are stuck.
+     * The checks a Packer sees: the open Shipments that have to ship or are stuck.
      * The rest are post-shipping Package exceptions and Manager work.
      */
-    private const PACKER_CARDS = ['past_ship_by', 'undeliverable', 'needs_shipping_method'];
+    private const PACKER_CHECKS = ['past_ship_by', 'undeliverable', 'needs_shipping_method'];
+
+    public bool $showClear = false;
 
     public static function canView(): bool
     {
         return auth()->user()?->role?->isAtLeast(Role::Packer) ?? false;
     }
 
-    protected function getStats(): array
+    public function toggleClear(): void
+    {
+        $this->showClear = ! $this->showClear;
+    }
+
+    /**
+     * @return array{active: list<array<string, mixed>>, clear: list<array<string, mixed>>}
+     */
+    public function getItems(): array
     {
         $counts = Cache::remember(self::CACHE_KEY, 300, fn (): array => $this->queryCounts());
+        $isManager = auth()->user()?->role?->isAtLeast(Role::Manager) ?? false;
 
-        $stats = [
-            'past_ship_by' => Stat::make('Past Ship-By', $counts['past_ship_by'])
-                ->description('Open shipments past their ship-by date')
-                ->descriptionIcon('heroicon-m-calendar')
-                ->color($counts['past_ship_by'] > 0 ? 'danger' : 'success')
-                ->url(ShipmentResource::openShipmentsUrl(shipByDue: ShipByDue::Overdue)),
-            'undeliverable' => Stat::make('Undeliverable Shipments', $counts['undeliverable'])
-                ->description('Open shipments marked not deliverable')
-                ->descriptionIcon('heroicon-m-x-circle')
-                ->color($counts['undeliverable'] > 0 ? 'danger' : 'success')
-                ->url(ShipmentResource::openShipmentsUrl(deliverability: Deliverability::No)),
-            'failed_batch_items' => Stat::make('Failed Batch Items', $counts['failed_batch_items'])
-                ->description('Last 7 days')
-                ->descriptionIcon('heroicon-m-exclamation-triangle')
-                ->color($counts['failed_batch_items'] > 0 ? 'danger' : 'success')
-                ->url(LabelBatchResource::getUrl('index').'?status_tab='.LabelBatchStatus::CompletedWithErrors->value),
-            'tracking_exceptions' => Stat::make('Tracking Exceptions', $counts['tracking_exceptions'])
-                ->description('Shipped packages needing attention')
-                ->descriptionIcon('heroicon-m-truck')
-                ->color($counts['tracking_exceptions'] > 0 ? 'danger' : 'success')
-                ->url(PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::Exception->value),
-            'stuck_pre_transit' => Stat::make('Stuck Pre-Transit', $counts['stuck_pre_transit'])
-                ->description('Pre-transit for more than 48 hours')
-                ->descriptionIcon('heroicon-m-clock')
-                ->color($counts['stuck_pre_transit'] > 0 ? 'warning' : 'success')
-                ->url(PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::PreTransit->value),
-            'needs_shipping_method' => Stat::make('Needs Shipping Method', $counts['needs_shipping_method'])
-                ->description('Open shipments with no shipping method that can buy a label')
-                ->descriptionIcon('heroicon-m-exclamation-circle')
-                ->color($counts['needs_shipping_method'] > 0 ? 'warning' : 'success')
-                ->url(ShipmentResource::needsShippingMethodUrl()),
-            'unresolved_purchases' => Stat::make('Unfinished Label Purchases', $counts['unresolved_purchases'])
-                ->description('Purchases waiting on a carrier answer before the package can ship')
-                ->descriptionIcon('heroicon-m-question-mark-circle')
-                ->color($counts['unresolved_purchases'] > 0 ? 'danger' : 'success')
-                ->url(PackageResource::unresolvedPurchasesUrl()),
-            'unmapped_references' => Stat::make('Unmapped Shipping References', $counts['unmapped_references'])
-                ->description('Order references with no shipping method')
-                ->descriptionIcon('heroicon-m-link')
-                ->color($counts['unmapped_references'] > 0 ? 'warning' : 'success')
-                ->url(UnmappedShippingReferences::getUrl()),
+        $checks = [
+            'past_ship_by' => [
+                'key' => 'past_ship_by',
+                'label' => 'Past Ship-By',
+                'description' => 'Open shipments past their ship-by date',
+                'value' => number_format($counts['past_ship_by']),
+                'active' => $counts['past_ship_by'] > 0,
+                'severity' => 'danger',
+                'icon' => 'heroicon-m-calendar',
+                'url' => ShipmentResource::openShipmentsUrl(shipByDue: ShipByDue::Overdue),
+            ],
+            'undeliverable' => [
+                'key' => 'undeliverable',
+                'label' => 'Undeliverable Shipments',
+                'description' => 'Open shipments marked not deliverable',
+                'value' => number_format($counts['undeliverable']),
+                'active' => $counts['undeliverable'] > 0,
+                'severity' => 'danger',
+                'icon' => 'heroicon-m-x-circle',
+                'url' => ShipmentResource::openShipmentsUrl(deliverability: Deliverability::No),
+            ],
+            'unresolved_purchases' => [
+                'key' => 'unresolved_purchases',
+                'label' => 'Unfinished Label Purchases',
+                'description' => 'Waiting on a carrier answer before shipping',
+                'value' => number_format($counts['unresolved_purchases']),
+                'active' => $counts['unresolved_purchases'] > 0,
+                'severity' => 'danger',
+                'icon' => 'heroicon-m-question-mark-circle',
+                'url' => PackageResource::unresolvedPurchasesUrl(),
+            ],
+            'failed_batch_items' => [
+                'key' => 'failed_batch_items',
+                'label' => 'Failed Batch Items',
+                'description' => 'Last 7 days',
+                'value' => number_format($counts['failed_batch_items']),
+                'active' => $counts['failed_batch_items'] > 0,
+                'severity' => 'danger',
+                'icon' => 'heroicon-m-exclamation-triangle',
+                'url' => LabelBatchResource::getUrl('index').'?status_tab='.LabelBatchStatus::CompletedWithErrors->value,
+            ],
+            'needs_shipping_method' => [
+                'key' => 'needs_shipping_method',
+                'label' => 'Needs Shipping Method',
+                'description' => 'Open shipments with no usable shipping method',
+                'value' => number_format($counts['needs_shipping_method']),
+                'active' => $counts['needs_shipping_method'] > 0,
+                'severity' => 'warning',
+                'icon' => 'heroicon-m-exclamation-circle',
+                'url' => ShipmentResource::needsShippingMethodUrl(),
+            ],
+            'unmapped_references' => [
+                'key' => 'unmapped_references',
+                'label' => 'Unmapped Shipping References',
+                'description' => 'Order references with no shipping method',
+                'value' => number_format($counts['unmapped_references']),
+                'active' => $counts['unmapped_references'] > 0,
+                'severity' => 'warning',
+                'icon' => 'heroicon-m-link',
+                'url' => UnmappedShippingReferences::getUrl(),
+            ],
+            'stuck_pre_transit' => [
+                'key' => 'stuck_pre_transit',
+                'label' => 'Stuck Pre-Transit',
+                'description' => 'Pre-transit for more than 48 hours',
+                'value' => number_format($counts['stuck_pre_transit']),
+                'active' => $counts['stuck_pre_transit'] > 0,
+                'severity' => 'warning',
+                'icon' => 'heroicon-m-clock',
+                'url' => PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::PreTransit->value,
+            ],
+            'tracking_exceptions' => [
+                'key' => 'tracking_exceptions',
+                'label' => 'Tracking Exceptions',
+                'description' => 'Shipped packages needing attention',
+                'value' => number_format($counts['tracking_exceptions']),
+                'active' => $counts['tracking_exceptions'] > 0,
+                'severity' => 'danger',
+                'icon' => 'heroicon-m-truck',
+                'url' => PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::Exception->value,
+            ],
         ];
 
-        if (! (auth()->user()?->role?->isAtLeast(Role::Manager) ?? false)) {
-            $stats = array_intersect_key($stats, array_flip(self::PACKER_CARDS));
+        if (! $isManager) {
+            $checks = array_intersect_key($checks, array_flip(self::PACKER_CHECKS));
+        } else {
+            $costSummary = app(ShippingCostSpikeDetector::class)->summary();
+
+            if ($costSummary->isSpike && $costSummary->recentAverage !== null && $costSummary->baselineAverage !== null && $costSummary->percentChange !== null) {
+                $checks['avg_cost_spike'] = [
+                    'key' => 'avg_cost_spike',
+                    'label' => 'Avg Package Cost Spike',
+                    'description' => '$'.number_format($costSummary->recentAverage, 2).'/pkg (7d) vs $'.number_format($costSummary->baselineAverage, 2).' prior 30d',
+                    'value' => '+'.number_format($costSummary->percentChange, 0).'%',
+                    'active' => true,
+                    'severity' => 'danger',
+                    'icon' => 'heroicon-m-arrow-trending-up',
+                    'url' => Dashboard::getUrl(['tab' => 'analytics']),
+                ];
+            }
         }
 
-        return array_values($stats);
+        $active = [];
+        $clear = [];
+
+        foreach ($checks as $item) {
+            if ($item['active']) {
+                $active[] = $item;
+            } else {
+                $clear[] = $item;
+            }
+        }
+
+        // Danger items surface ahead of warnings while preserving relative order.
+        usort($active, fn (array $a, array $b): int => ($a['severity'] === 'danger' ? 0 : 1) <=> ($b['severity'] === 'danger' ? 0 : 1));
+
+        return [
+            'active' => $active,
+            'clear' => $clear,
+        ];
     }
 
     private function queryCounts(): array

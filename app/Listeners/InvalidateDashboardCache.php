@@ -3,9 +3,12 @@
 namespace App\Listeners;
 
 use App\Enums\ShipmentGrouping;
+use App\Filament\Pages\Dashboard;
+use App\Filament\Widgets\AnalyticsStatsOverview;
 use App\Filament\Widgets\CostPerPackageTrend;
 use App\Filament\Widgets\ExceptionsWidget;
 use App\Filament\Widgets\StatsOverview;
+use App\Services\ShippingCostSpikeDetector;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Support\Facades\Cache;
 
@@ -19,9 +22,12 @@ class InvalidateDashboardCache implements ShouldQueue
     private const CACHE_KEYS = [
         StatsOverview::CACHE_KEY,
         StatsOverview::PACKER_CACHE_KEY,
+        AnalyticsStatsOverview::CACHE_KEY,
         'widget:shipped_chart:week',
         'widget:shipped_chart:month',
         CostPerPackageTrend::CACHE_KEY,
+        ShippingCostSpikeDetector::CACHE_KEY,
+        Dashboard::CARRIER_COUNT_CACHE_KEY,
         'widget:carrier_breakdown:week',
         'widget:carrier_breakdown:month',
         ExceptionsWidget::CACHE_KEY,

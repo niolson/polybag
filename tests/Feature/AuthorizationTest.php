@@ -45,11 +45,11 @@ use App\Filament\Resources\SpecialServices\Pages\ListSpecialServices;
 use App\Filament\Resources\SpecialServices\SpecialServiceResource;
 use App\Filament\Resources\UserResource\Pages\EditUser;
 use App\Filament\Resources\UserResource\Pages\ListUsers;
+use App\Filament\Widgets\AnalyticsStatsOverview;
 use App\Filament\Widgets\CarrierBreakdownChart;
 use App\Filament\Widgets\CostPerPackageTrend;
 use App\Filament\Widgets\ExceptionsWidget;
-use App\Filament\Widgets\OpenShipmentsByChannelWidget;
-use App\Filament\Widgets\OpenShipmentsByShippingMethodWidget;
+use App\Filament\Widgets\OpenShipmentsBreakdownWidget;
 use App\Filament\Widgets\ShippedShipmentsChart;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
@@ -92,7 +92,7 @@ it('shows reporting widgets to managers and admins but not shippers', function (
     $this->actingAs(User::factory()->create(['role' => $role]));
     $isManager = $role->isAtLeast(Role::Manager);
 
-    foreach ([CarrierBreakdownChart::class, CostPerPackageTrend::class, ShippedShipmentsChart::class] as $widget) {
+    foreach ([AnalyticsStatsOverview::class, CarrierBreakdownChart::class, CostPerPackageTrend::class, ShippedShipmentsChart::class] as $widget) {
         expect($widget::canView())->toBe($isManager);
     }
 })->with([Role::Packer, Role::Manager, Role::Admin]);
@@ -100,7 +100,7 @@ it('shows reporting widgets to managers and admins but not shippers', function (
 it('shows the open-work widgets to every role', function (Role $role): void {
     $this->actingAs(User::factory()->create(['role' => $role]));
 
-    foreach ([ExceptionsWidget::class, OpenShipmentsByChannelWidget::class, OpenShipmentsByShippingMethodWidget::class] as $widget) {
+    foreach ([ExceptionsWidget::class, OpenShipmentsBreakdownWidget::class] as $widget) {
         expect($widget::canView())->toBeTrue();
     }
 })->with([Role::Packer, Role::Manager, Role::Admin]);

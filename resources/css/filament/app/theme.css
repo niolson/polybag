@@ -216,6 +216,12 @@
         box-shadow: none;
     }
 
+    /* Full-width charts opt out of Filament's 1.5 aspect-ratio box via $maxHeight;
+       give the frame an explicit height so Chart.js fills 100% width cleanly. */
+    .fi-wi-chart-frame.fi-wi-chart-frame-no-aspect-ratio {
+        height: 260px;
+    }
+
     /* ═══════════════════════════════════════════
        BUTTONS — Crisp interactions
        ═══════════════════════════════════════════ */

@@ -7,23 +7,26 @@ use App\Enums\Role;
 use App\Enums\ShipmentGrouping;
 use App\Enums\ShipmentStatus;
 use App\Enums\TrackingStatus;
+use App\Filament\Pages\Dashboard;
 use App\Filament\Pages\UnmappedShippingReferences;
 use App\Filament\Resources\PackageResource;
 use App\Filament\Resources\ShipmentResource;
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
+use App\Filament\Widgets\AnalyticsStatsOverview;
 use App\Filament\Widgets\CarrierBreakdownChart;
 use App\Filament\Widgets\CostPerPackageTrend;
-use App\Filament\Widgets\DatabaseHealthWidget;
 use App\Filament\Widgets\ExceptionsWidget;
-use App\Filament\Widgets\OpenShipmentsByChannelWidget;
-use App\Filament\Widgets\OpenShipmentsByShippingMethodWidget;
-use App\Filament\Widgets\OpenShipmentsPerClientWidget;
+use App\Filament\Widgets\OpenShipmentsBreakdownWidget;
 use App\Filament\Widgets\ShippedShipmentsChart;
 use App\Filament\Widgets\StatsOverview;
 use App\Listeners\InvalidateDashboardCache;
+use App\Models\DailyShippingStat;
 use App\Models\LabelBatchItem;
+use App\Models\Location;
+use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\User;
+use App\Services\ShippingCostSpikeDetector;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -34,7 +37,19 @@ use function Livewire\invade;
 
 uses(RefreshDatabase::class);
 
-it('shows undeliverable shipments count', function (): void {
+it('shows a compact all-clear state when there are no exceptions', function (): void {
+    $user = User::factory()->manager()->create();
+
+    Livewire::actingAs($user)
+        ->test(ExceptionsWidget::class)
+        ->assertSee('All clear')
+        ->assertDontSee('Needs Attention')
+        ->assertDontSee('Undeliverable Shipments')
+        ->call('toggleClear')
+        ->assertSee('Undeliverable Shipments');
+});
+
+it('shows only active exceptions by default and hides zero-count checks until expanded', function (): void {
     Shipment::factory()->count(2)->create([
         'status' => ShipmentStatus::Open,
         'deliverability' => Deliverability::No,
@@ -52,8 +67,13 @@ it('shows undeliverable shipments count', function (): void {
 
     $component = Livewire::actingAs($user)
         ->test(ExceptionsWidget::class)
+        ->assertSee('Needs Attention')
         ->assertSee('Undeliverable Shipments')
-        ->assertSee('2');
+        ->assertSee('2')
+        ->assertDontSee('Failed Batch Items')
+        ->assertSee('7 other checks clear')
+        ->call('toggleClear')
+        ->assertSee('Failed Batch Items');
 
     expect(invade($component->instance())->queryCounts()['undeliverable'])->toBe(2);
 });
@@ -108,6 +128,18 @@ it('renders when an entry cached before the shipping method count still exists',
 });
 
 it('links each count to a list filtered to what it counts', function (): void {
+    Shipment::factory()->create([
+        'status' => ShipmentStatus::Open,
+        'deliverability' => Deliverability::No,
+    ]);
+    Package::factory()->shipped()->create([
+        'tracking_status' => TrackingStatus::Exception,
+    ]);
+    Package::factory()->shipped()->create([
+        'tracking_status' => TrackingStatus::PreTransit,
+        'shipped_at' => now()->subHours(72),
+    ]);
+
     Livewire::actingAs(User::factory()->manager()->create())
         ->test(ExceptionsWidget::class)
         ->assertSee(ShipmentResource::getUrl('index').'?status_tab='.ShipmentStatus::Open->value.'&deliverability_tab='.Deliverability::No->value)
@@ -139,28 +171,53 @@ it('counts unmapped references the way the Map Shipping Refs page lists them', f
         ->assertSeeInOrder(['Unmapped Shipping References', '2']);
 });
 
-it('puts the exceptions between the stats and the charts', function (): void {
-    $sorts = fn (string $class): int => (new ReflectionClass($class))->getStaticPropertyValue('sort');
-
-    expect($sorts(StatsOverview::class))->toBeLessThan($sorts(ExceptionsWidget::class))
-        ->and($sorts(ExceptionsWidget::class))->toBeLessThan($sorts(ShippedShipmentsChart::class))
-        ->and($sorts(ShippedShipmentsChart::class))->toBeLessThan($sorts(CarrierBreakdownChart::class))
-        ->and($sorts(CarrierBreakdownChart::class))->toBeLessThan($sorts(CostPerPackageTrend::class))
-        ->and($sorts(CostPerPackageTrend::class))->toBeLessThan($sorts(DatabaseHealthWidget::class));
-});
-
-it('shows Packers only the open-shipment cards, and Managers every card', function (Role $role): void {
+it('shows Packers only the open-shipment checks, and Managers every check', function (Role $role): void {
     $cards = ['Past Ship-By', 'Undeliverable Shipments', 'Needs Shipping Method'];
     $managerCards = ['Failed Batch Items', 'Tracking Exceptions', 'Stuck Pre-Transit', 'Unfinished Label Purchases', 'Unmapped Shipping References'];
 
     $component = Livewire::actingAs(User::factory()->create(['role' => $role]))
         ->test(ExceptionsWidget::class)
+        ->call('toggleClear')
         ->assertSee($cards);
 
     foreach ($managerCards as $card) {
         $role === Role::Packer ? $component->assertDontSee($card) : $component->assertSee($card);
     }
 })->with([Role::Packer, Role::Manager, Role::Admin]);
+
+it('surfaces an average package cost spike for Managers linking to Analytics, and hides it from Packers', function (): void {
+    $today = now(Location::timezone())->startOfDay();
+
+    // Baseline (days 8..37 ago): 30 packages at $10.00 avg.
+    DailyShippingStat::create([
+        'date' => $today->copy()->subDays(15)->toDateString(),
+        'package_count' => 30,
+        'costed_package_count' => 30,
+        'total_cost' => '300.00',
+        'total_weight' => '30.00',
+    ]);
+
+    // Recent (days 1..7 ago): 15 packages at $14.00 avg (+40%, +$4.00).
+    DailyShippingStat::create([
+        'date' => $today->copy()->subDays(2)->toDateString(),
+        'package_count' => 15,
+        'costed_package_count' => 15,
+        'total_cost' => '210.00',
+        'total_weight' => '15.00',
+    ]);
+
+    Cache::flush();
+
+    Livewire::actingAs(User::factory()->manager()->create())
+        ->test(ExceptionsWidget::class)
+        ->assertSee('Avg Package Cost Spike')
+        ->assertSee('+40%')
+        ->assertSee(Dashboard::getUrl(['tab' => Dashboard::TAB_ANALYTICS]));
+
+    Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
+        ->test(ExceptionsWidget::class)
+        ->assertDontSee('Avg Package Cost Spike');
+});
 
 it('counts every open undeliverable Shipment, however old, as its link lists them', function (): void {
     $old = Shipment::factory()->create(['status' => ShipmentStatus::Open, 'deliverability' => Deliverability::No, 'created_at' => now()->subDays(200)]);
@@ -192,7 +249,15 @@ it('clears every cache entry the Dashboard writes when shipping data changes', f
     });
     Shipment::factory()->create();
 
-    $widgets = [StatsOverview::class, ExceptionsWidget::class, ShippedShipmentsChart::class, CarrierBreakdownChart::class, CostPerPackageTrend::class, OpenShipmentsByChannelWidget::class, OpenShipmentsByShippingMethodWidget::class, OpenShipmentsPerClientWidget::class];
+    $widgets = [
+        StatsOverview::class,
+        AnalyticsStatsOverview::class,
+        ExceptionsWidget::class,
+        ShippedShipmentsChart::class,
+        CarrierBreakdownChart::class,
+        CostPerPackageTrend::class,
+        OpenShipmentsBreakdownWidget::class,
+    ];
 
     foreach ([Role::Packer, Role::Admin] as $role) {
         $user = User::factory()->create(['role' => $role]);
@@ -206,10 +271,23 @@ it('clears every cache entry the Dashboard writes when shipping data changes', f
         }
     }
 
-    // Database health is about the database, not shipping data, and keeps its hour.
-    $dashboard = array_values(array_unique(array_filter($written, fn (string $key): bool => str_starts_with($key, 'widget:') && $key !== 'widget:database_health')));
+    // Also exercise the Dashboard page's analytics carrier-count cache.
+    Livewire::actingAs(User::factory()->admin()->create())
+        ->test(Dashboard::class)
+        ->call('setTab', Dashboard::TAB_ANALYTICS);
 
-    expect($dashboard)->toContain(StatsOverview::CACHE_KEY, StatsOverview::PACKER_CACHE_KEY, ExceptionsWidget::CACHE_KEY, CostPerPackageTrend::CACHE_KEY, ShipmentGrouping::Channel->cacheKey());
+    $dashboard = array_values(array_unique(array_filter($written, fn (string $key): bool => str_starts_with($key, 'widget:'))));
+
+    expect($dashboard)->toContain(
+        StatsOverview::CACHE_KEY,
+        StatsOverview::PACKER_CACHE_KEY,
+        AnalyticsStatsOverview::CACHE_KEY,
+        ExceptionsWidget::CACHE_KEY,
+        CostPerPackageTrend::CACHE_KEY,
+        ShippingCostSpikeDetector::CACHE_KEY,
+        Dashboard::CARRIER_COUNT_CACHE_KEY,
+        ShipmentGrouping::ShippingMethod->cacheKey(),
+    );
 
     InvalidateDashboardCache::invalidateAll();
 
