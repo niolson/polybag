@@ -6232,16 +6232,16 @@
         },
         {
             "name": "saloonphp/laravel-plugin",
-            "version": "v5.0.1",
+            "version": "v5.0.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/saloonphp/laravel-plugin.git",
-                "reference": "47d06ef8621a5a25a2041e4a9004d96539db3f34"
+                "reference": "20eb9fdd1aa38da68095b33063b876e0b8b59a21"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/saloonphp/laravel-plugin/zipball/47d06ef8621a5a25a2041e4a9004d96539db3f34",
-                "reference": "47d06ef8621a5a25a2041e4a9004d96539db3f34",
+                "url": "https://api.github.com/repos/saloonphp/laravel-plugin/zipball/20eb9fdd1aa38da68095b33063b876e0b8b59a21",
+                "reference": "20eb9fdd1aa38da68095b33063b876e0b8b59a21",
                 "shasum": ""
             },
             "require": {
@@ -6296,22 +6296,22 @@
                 "sdk"
             ],
             "support": {
-                "source": "https://github.com/saloonphp/laravel-plugin/tree/v5.0.1"
+                "source": "https://github.com/saloonphp/laravel-plugin/tree/v5.0.2"
             },
-            "time": "2026-09-24T15:22:45+00:00"
+            "time": "2026-12-02T22:00:44+00:00"
         },
         {
             "name": "saloonphp/saloon",
-            "version": "v4.5.2",
+            "version": "v4.5.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/saloonphp/saloon.git",
-                "reference": "378856e6b51abec6c938b054dc7943c394f9051e"
+                "reference": "18b1103ebf30a2bb325ed31ce72f04b3865c1df9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/saloonphp/saloon/zipball/378856e6b51abec6c938b054dc7943c394f9051e",
-                "reference": "378856e6b51abec6c938b054dc7943c394f9051e",
+                "url": "https://api.github.com/repos/saloonphp/saloon/zipball/18b1103ebf30a2bb325ed31ce72f04b3865c1df9",
+                "reference": "18b1103ebf30a2bb325ed31ce72f04b3865c1df9",
                 "shasum": ""
             },
             "require": {
@@ -6372,7 +6372,7 @@
             ],
             "support": {
                 "issues": "https://github.com/saloonphp/saloon/issues",
-                "source": "https://github.com/saloonphp/saloon/tree/v4.5.2"
+                "source": "https://github.com/saloonphp/saloon/tree/v4.5.3"
             },
             "funding": [
                 {
@@ -6380,7 +6380,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-04T21:55:26+00:00"
+            "time": "2026-12-02T21:51:10+00:00"
         },
         {
             "name": "scrivo/highlight.php",
