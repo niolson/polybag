@@ -11,7 +11,13 @@ class RefreshPackageTrackingJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $timeout = 30;
+    /**
+     * Long enough for one carrier request's full retry run (3 tries at the
+     * 15-second `carrier_api_timeout`, plus backoff), so a stalled carrier ends
+     * in a recorded failed check rather than a killed job; kept below the Redis
+     * queue's 90-second `retry_after` so a running job is never handed out twice.
+     */
+    public int $timeout = 75;
 
     public function __construct(
         public int $packageId,
