@@ -100,7 +100,7 @@ class ArchiveShipments extends Command
             $totalDeleted += $chunkIds->count();
         } while (true);
 
-        $this->info("Archived {$totalDeleted} shipments and {$packageCount} packages to storage/app/archives/.");
+        $this->info("Archived {$totalDeleted} shipments and {$packageCount} packages to storage/app/private/archives/.");
 
         return self::SUCCESS;
     }

@@ -106,6 +106,11 @@
         // Initialize QZ Tray connection
         // showStatusOnSuccess: false for initial page load, true for reconnects during printing
         async function initQZTray(showStatusOnSuccess = false) {
+            if (!hasQzSecureContext()) {
+                showStatus(QZ_HTTPS_REQUIRED_MESSAGE, 'error', null, false);
+                return false;
+            }
+
             if (typeof qz === 'undefined') {
                 showStatus('QZ Tray library failed to load', 'error');
                 return false;

@@ -458,6 +458,14 @@
             async function initQZTray() {
                 loadSettings();
 
+                if (!hasQzSecureContext()) {
+                    updateQzStatus(false, QZ_HTTPS_REQUIRED_MESSAGE);
+                    printerSelects.forEach((select) => {
+                        select.innerHTML = '<option value="">HTTPS required</option>';
+                    });
+                    return;
+                }
+
                 if (typeof qz === 'undefined') {
                     updateQzStatus(false, 'QZ Tray library failed to load');
                     return;
@@ -499,6 +507,11 @@
 
             // Refresh printers list
             async function refreshPrinters() {
+                if (!hasQzSecureContext()) {
+                    updateQzStatus(false, QZ_HTTPS_REQUIRED_MESSAGE);
+                    return;
+                }
+
                 try {
                     refreshPrintersBtn.setAttribute('aria-disabled', 'true');
                     refreshPrintersBtn.classList.add('fi-disabled');

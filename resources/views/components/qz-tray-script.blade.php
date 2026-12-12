@@ -14,7 +14,17 @@
      */
     const qzSignPlaintexts = new Map();
 
+    const QZ_HTTPS_REQUIRED_MESSAGE = 'HTTPS is required for label printing and USB scales. Open PolyBag over https://.';
+
+    function hasQzSecureContext() {
+        return window.isSecureContext && Boolean(window.crypto?.subtle);
+    }
+
     async function sha256Hex(data) {
+        if (!hasQzSecureContext()) {
+            throw new Error(QZ_HTTPS_REQUIRED_MESSAGE);
+        }
+
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
         return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
     }

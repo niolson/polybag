@@ -12,6 +12,7 @@ PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 # --- Helpers ---
 
 info()  { echo -e "\033[1;34m[INFO]\033[0m  $*"; }
+warn()  { echo -e "\033[1;33m[WARN]\033[0m  $*"; }
 error() { echo -e "\033[1;31m[ERROR]\033[0m $*" >&2; }
 ok()    { echo -e "\033[1;32m[OK]\033[0m    $*"; }
 
@@ -45,32 +46,47 @@ if [ -f .env ]; then
 else
     SKIP_ENV=false
 
-    read -rp "Enter your domain or IP address (e.g. polybag.example.com or 192.168.1.100:8080): " APP_HOST
+    info "HTTPS is required for workstation printing (QZ Tray), USB scales (WebHID), and protecting customer PII in transit."
+    info "Put a TLS reverse proxy (such as Caddy, Nginx, or Traefik) in front of PolyBag."
+    echo ""
+    read -rp "Enter your HTTPS domain (e.g. polybag.example.com): " APP_HOST
 
     if [ -z "$APP_HOST" ]; then
-        error "Domain/IP is required."
+        error "Domain is required."
         exit 1
     fi
 
-    # Extract port if provided (e.g. 192.168.1.100:8080)
+    if [[ "$APP_HOST" == http://* ]]; then
+        error "Plain HTTP is not supported. PolyBag requires HTTPS (workstation printing, USB scales, and PII in transit)."
+        error "Enter an HTTPS domain (e.g. polybag.example.com) and terminate TLS in a reverse proxy."
+        exit 1
+    fi
+
+    # Strip optional https:// scheme and trailing slash
+    APP_HOST="${APP_HOST#https://}"
+    APP_HOST="${APP_HOST%/}"
+
+    # Extract port if provided (e.g. polybag.example.com:8443)
     if [[ "$APP_HOST" == *:* ]]; then
-        APP_PORT="${APP_HOST##*:}"
+        APP_URL_PORT="${APP_HOST##*:}"
         APP_HOST="${APP_HOST%%:*}"
     fi
 
-    # Determine protocol — IPs get http, domains get https
     if [[ "$APP_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        if [ -n "${APP_PORT:-}" ] && [ "$APP_PORT" != "80" ]; then
-            APP_URL="http://${APP_HOST}:${APP_PORT}"
-        else
-            APP_URL="http://${APP_HOST}"
-        fi
+        warn "Using an IP address (${APP_HOST}). A domain name with a trusted TLS certificate is strongly recommended so browsers accept HTTPS without warnings."
+    fi
+
+    if [ -n "${APP_URL_PORT:-}" ] && [ "$APP_URL_PORT" != "443" ]; then
+        APP_URL="https://${APP_HOST}:${APP_URL_PORT}"
     else
-        if [ -n "${APP_PORT:-}" ] && [ "$APP_PORT" != "443" ]; then
-            APP_URL="https://${APP_HOST}:${APP_PORT}"
-        else
-            APP_URL="https://${APP_HOST}"
-        fi
+        APP_URL="https://${APP_HOST}"
+    fi
+
+    read -rp "Local HTTP port for your TLS reverse proxy to forward to [8080]: " APP_PORT_INPUT
+    APP_PORT="${APP_PORT_INPUT:-8080}"
+    if ! [[ "$APP_PORT" =~ ^[0-9]+$ ]] || [ "$APP_PORT" -lt 1 ] || [ "$APP_PORT" -gt 65535 ]; then
+        error "Port must be a number between 1 and 65535."
+        exit 1
     fi
 fi
 
@@ -86,6 +102,7 @@ if [ "$SKIP_ENV" = false ]; then
     sed -i "s|^APP_ENV=.*|APP_ENV=production|" .env
     sed -i "s|^APP_DEBUG=.*|APP_DEBUG=false|" .env
     sed -i "s|^APP_URL=.*|APP_URL=${APP_URL}|" .env
+    sed -i "s|^LOG_LEVEL=.*|LOG_LEVEL=warning|" .env
     sed -i "s|^DB_HOST=.*|DB_HOST=mysql|" .env
     sed -i "s|^DB_DATABASE=.*|DB_DATABASE=polybag|" .env
     sed -i "s|^DB_USERNAME=.*|DB_USERNAME=polybag|" .env
@@ -94,15 +111,10 @@ if [ "$SKIP_ENV" = false ]; then
     sed -i "s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=${REDIS_PASSWORD}|" .env
     sed -i "s|^QUEUE_CONNECTION=.*|QUEUE_CONNECTION=redis|" .env
     sed -i "s|^SESSION_DRIVER=.*|SESSION_DRIVER=redis|" .env
-    # Match the secure-cookie flag to the resolved protocol: HTTPS installs must
-    # set it (so the session cookie carries `secure`), HTTP (IP) installs must
-    # not (or login breaks over plain HTTP). See pentest issue 05.
-    if [[ "$APP_URL" == https://* ]]; then
-        sed -i "s|^SESSION_SECURE_COOKIE=.*|SESSION_SECURE_COOKIE=true|" .env
-    else
-        sed -i "s|^SESSION_SECURE_COOKIE=.*|SESSION_SECURE_COOKIE=false|" .env
-    fi
+    sed -i "s|^SESSION_ENCRYPT=.*|SESSION_ENCRYPT=true|" .env
+    sed -i "s|^SESSION_SECURE_COOKIE=.*|SESSION_SECURE_COOKIE=true|" .env
     sed -i "s|^CACHE_STORE=.*|CACHE_STORE=redis|" .env
+    sed -i "s|^SCOUT_DRIVER=.*|SCOUT_DRIVER=database|" .env
     sed -i "s|^GOTENBERG_URL=.*|GOTENBERG_URL=http://gotenberg:3000|" .env
 
     # Generate the app key here, before the first container start, so the
@@ -113,12 +125,12 @@ if [ "$SKIP_ENV" = false ]; then
     # existing .env no longer rotates the key out from under encrypted data.
     sed -i "s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" .env
 
-    # Set custom port if specified
-    if [ -n "${APP_PORT:-}" ] && [ "$APP_PORT" != "80" ]; then
-        sed -i "s|^# APP_PORT=.*|APP_PORT=${APP_PORT}|" .env
-        sed -i "s|^APP_PORT=.*|APP_PORT=${APP_PORT}|" .env
-    fi
+    sed -i "s|^# APP_BIND_HOST=.*|APP_BIND_HOST=127.0.0.1|" .env
+    sed -i "s|^APP_BIND_HOST=.*|APP_BIND_HOST=127.0.0.1|" .env
+    sed -i "s|^# APP_PORT=.*|APP_PORT=${APP_PORT}|" .env
+    sed -i "s|^APP_PORT=.*|APP_PORT=${APP_PORT}|" .env
 
+    chmod 600 .env
     ok ".env created."
 fi
 
@@ -138,8 +150,9 @@ fi
 
 # --- Build & Start ---
 
-# Create placeholder QZ cert files so Docker doesn't mount them as directories
-mkdir -p storage/app/private
+# Create persistent storage directories and placeholder QZ cert files so Docker
+# doesn't auto-create bind mounts as root-owned directories.
+mkdir -p storage/app/private/ssh storage/app/private/archives storage/app/public
 touch storage/app/private/qz-private-key.pem
 touch public/qz-certificate.pem
 
@@ -236,36 +249,48 @@ fi
 
 # --- Generate QZ Tray certificate ---
 
-info "Generating QZ Tray certificate..."
-QZ_DOMAIN=$(grep '^APP_URL=' .env | sed 's|^APP_URL=https\?://||' | sed 's|:.*||')
-openssl genrsa -out storage/app/private/qz-private-key.pem 4096 2>/dev/null
-openssl req -x509 -new -sha256 -key storage/app/private/qz-private-key.pem \
-    -out public/qz-certificate.pem -days 3650 \
-    -subj "/CN=${QZ_DOMAIN}" 2>/dev/null
-# The container reads this key through a read-only bind mount as www-data
-# (uid 33). Hand ownership to that uid and restrict to 0600 when we have the
-# privileges; otherwise fall back to world-readable so the container can still
-# read it through the mount.
-if chown 33:33 storage/app/private/qz-private-key.pem 2>/dev/null; then
-    chmod 600 storage/app/private/qz-private-key.pem
+if [ -s storage/app/private/qz-private-key.pem ] && [ -s public/qz-certificate.pem ]; then
+    info "QZ Tray certificate already exists. Skipping generation."
 else
-    chmod 644 storage/app/private/qz-private-key.pem
-    info "QZ private key left world-readable; re-run as root to restrict it to the container user."
+    info "Generating QZ Tray certificate..."
+    QZ_DOMAIN=$(grep '^APP_URL=' .env | sed 's|^APP_URL=https\?://||' | sed 's|:.*||')
+    openssl genrsa -out storage/app/private/qz-private-key.pem 4096 2>/dev/null
+    openssl req -x509 -new -sha256 -key storage/app/private/qz-private-key.pem \
+        -out public/qz-certificate.pem -days 3650 \
+        -subj "/CN=${QZ_DOMAIN}" 2>/dev/null
+    # The container reads this key through a read-only bind mount as www-data
+    # (uid 33). Hand ownership to that uid and restrict to 0600 when we have the
+    # privileges; otherwise fall back to world-readable so the container can still
+    # read it through the mount.
+    if chown 33:33 storage/app/private/qz-private-key.pem 2>/dev/null; then
+        chmod 600 storage/app/private/qz-private-key.pem
+    else
+        chmod 644 storage/app/private/qz-private-key.pem
+        info "QZ private key left world-readable; re-run as root to restrict it to the container user."
+    fi
+    ok "QZ Tray certificate generated for ${QZ_DOMAIN}."
 fi
-ok "QZ Tray certificate generated for ${QZ_DOMAIN}."
 
 # --- Generate SSH keypair for import tunneling ---
 
-info "Generating SSH keypair for import tunneling..."
-docker compose --profile standalone \
-    -f docker-compose.yml \
-    -f docker-compose.onprem.yml \
-    exec app php artisan app:generate-ssh-key --force
-ok "SSH keypair generated."
+if [ -s storage/app/private/ssh/id_ed25519 ]; then
+    info "SSH keypair already exists. Skipping generation."
+else
+    info "Generating SSH keypair for import tunneling..."
+    docker compose --profile standalone \
+        -f docker-compose.yml \
+        -f docker-compose.onprem.yml \
+        exec app php artisan app:generate-ssh-key
+    ok "SSH keypair generated."
+fi
 
 # --- Summary ---
 
 APP_URL_DISPLAY=$(grep '^APP_URL=' .env | cut -d= -f2-)
+APP_BIND_DISPLAY=$(grep '^APP_BIND_HOST=' .env | cut -d= -f2- || true)
+APP_BIND_DISPLAY="${APP_BIND_DISPLAY:-127.0.0.1}"
+APP_PORT_DISPLAY=$(grep '^APP_PORT=' .env | cut -d= -f2- || true)
+APP_PORT_DISPLAY="${APP_PORT_DISPLAY:-8080}"
 
 echo ""
 echo "==========================================="
@@ -273,9 +298,18 @@ echo "  PolyBag installed successfully!"
 echo "  URL: ${APP_URL_DISPLAY}"
 echo "==========================================="
 echo ""
+if [[ "$APP_URL_DISPLAY" != https://* ]]; then
+    warn "APP_URL in .env is not HTTPS (${APP_URL_DISPLAY})."
+    warn "Workstation printing (QZ Tray), USB scales (WebHID), and PII transit require HTTPS."
+    echo ""
+fi
 echo "Next steps:"
-echo "  1. Create the first admin user:"
+echo "  1. Configure a TLS reverse proxy (e.g. Caddy, Nginx, or Traefik) terminating"
+echo "     HTTPS for ${APP_URL_DISPLAY} and forwarding to http://${APP_BIND_DISPLAY}:${APP_PORT_DISPLAY}"
+echo "     (HTTPS is required for QZ Tray printing, USB scales, and secure cookies)."
+echo ""
+echo "  2. Create the first admin user:"
 echo "     docker compose --profile standalone -f docker-compose.yml -f docker-compose.onprem.yml exec -it app php artisan app:create-user"
 echo ""
-echo "  2. Open ${APP_URL_DISPLAY} in your browser"
+echo "  3. Open ${APP_URL_DISPLAY} in your browser"
 echo ""

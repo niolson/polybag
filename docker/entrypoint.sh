@@ -1,8 +1,9 @@
 #!/bin/bash
 set -e
 
-# Fix ownership on mounted files (volume mounts bypass Dockerfile permissions)
+# Fix ownership on mounted files and directories (volume mounts bypass Dockerfile permissions)
 chown www-data:www-data storage/app/private/qz-private-key.pem 2>/dev/null || true
+chown -R www-data:www-data storage/app/private/ssh storage/app/private/archives storage/app/public 2>/dev/null || true
 
 # Size the worker pool from PHP_FPM_MAX_CHILDREN. Written here, not at build
 # time, so changing it takes a container recreate rather than a rebuild; and
@@ -23,7 +24,7 @@ fi
 
 php artisan migrate --force
 php artisan app:sync-reference-data
-php artisan db:encrypt-tables 2>/dev/null || true
+php artisan db:encrypt-tables || true
 php artisan optimize
 
 exec php-fpm
