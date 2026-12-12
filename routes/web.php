@@ -53,7 +53,9 @@ Route::get('/api/health', HealthController::class)
         PreventRequestForgery::class,
     ]);
 
-Route::post('/qz/sign', [QzSignController::class, 'sign'])->name('qz.sign')->middleware(['auth', 'throttle:60,1']);
+// Batch Ship prints up to 100 labels (plus customs forms) in a burst, and each
+// QZ Tray call is signed here, so match the label-acknowledgment rate cap.
+Route::post('/qz/sign', [QzSignController::class, 'sign'])->name('qz.sign')->middleware(['auth', 'throttle:300,1']);
 
 Route::get('/qz/provision-script/{platform}', [QzProvisionScriptController::class, 'download'])
     ->name('qz.provision-script')

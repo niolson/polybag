@@ -603,7 +603,8 @@ class Pack extends Page
         $this->hasDraft = false;
         $this->draftSavedAt = null;
 
-        // Refocus the scan input for the next shipment
+        // Reset Alpine state and refocus the scan input for the next shipment
+        $this->dispatch('pack-shipment-reset');
         $this->dispatch('focus-scan-input');
     }
 

@@ -27,21 +27,11 @@
                 $wire.set('hasReportPrinter', PrinterSettings.hasDocumentPrinter());
                 window.QzPrinterStatus.bindLabelPrinter($wire);
 
-                if (ScaleUtils.backend === 'webhid') {
-                    this.autoConnectScale();
-                } else {
-                    document.addEventListener('qz-tray:connected', () => this.autoConnectScale());
-                }
-            },
-
-            async autoConnectScale() {
-                const deviceInfo = ScaleUtils.getScaleDeviceInfo();
-                if (!deviceInfo) return;
-
-                try {
-                    await ScaleUtils.claimScale();
-
-                    await ScaleUtils.startScaleStream((result) => {
+                ScaleUtils.autoConnect({
+                    onConnect: () => {
+                        this.scaleConnected = true;
+                    },
+                    onReading: (result) => {
                         this.scaleStable = result.isStable;
                         this.scaleUnderZero = result.weight < 0;
                         this.scaleReadingIsZero = result.isStable && result.weight >= 0 && result.weight.toFixed(2) === '0.00';
@@ -54,13 +44,24 @@
                             this.lastScaleWeight = formatted;
                             $wire.data.weight = formatted;
                         }
-                    });
-
-                    this.scaleConnected = true;
-                } catch (error) {
-                    console.error('Failed to auto-connect scale:', error);
-                }
-            }
+                    },
+                    onDisconnect: () => {
+                        if (this.lastScaleWeight !== null && String($wire.data.weight) === this.lastScaleWeight) {
+                            $wire.data.weight = '';
+                        }
+                        this.scaleConnected = false;
+                        this.scaleStable = true;
+                        this.scaleUnderZero = false;
+                        this.scaleReadingIsZero = false;
+                        this.lastScaleWeight = null;
+                        new FilamentNotification()
+                            .title('Scale Disconnected')
+                            .body('The USB scale disconnected. Reconnect it or type the package weight.')
+                            .warning()
+                            .send();
+                    },
+                });
+            },
         }"
         x-effect="$wire.scaleReadsTooLight = usesMinimumWeight()"
     >

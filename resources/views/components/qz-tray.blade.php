@@ -22,10 +22,14 @@
         const statusText = document.getElementById('qz-status-text');
         const statusAction = document.getElementById('qz-status-action');
         const statusButton = document.getElementById('qz-status-button');
+        let statusHideTimer = null;
+        let closedCallbackRegistered = false;
 
         // Show status during initial connection. `button` is an in-page action,
         // `{ label, onClick }`, shown instead of the Workstation Settings link.
         function showStatus(message, type = 'info', actionLabel = null, autoHide = type === 'success', button = null) {
+            clearTimeout(statusHideTimer);
+            statusHideTimer = null;
             statusBanner.classList.remove(
                 'hidden', 'border-green-200', 'border-red-200', 'border-amber-200', 'border-gray-200',
                 'bg-green-50', 'bg-red-50', 'bg-amber-50', 'bg-gray-50',
@@ -52,13 +56,15 @@
 
             // Auto-hide success messages
             if (autoHide) {
-                setTimeout(hideStatus, 3000);
+                statusHideTimer = setTimeout(hideStatus, 3000);
             }
         }
 
         // `flex` and `hidden` both set display, so swap one for the other rather
         // than adding `hidden` on top.
         function hideStatus() {
+            clearTimeout(statusHideTimer);
+            statusHideTimer = null;
             statusBanner.classList.remove('flex');
             statusBanner.classList.add('hidden');
         }
@@ -120,6 +126,14 @@
                 // Set up certificate authentication
                 setupQzSecurity();
 
+                if (!closedCallbackRegistered && typeof qz.websocket?.setClosedCallbacks === 'function') {
+                    closedCallbackRegistered = true;
+                    qz.websocket.setClosedCallbacks(() => {
+                        document.dispatchEvent(new CustomEvent('qz-tray:disconnected'));
+                        showStatus('The label printing app disconnected. Reopen QZ Tray on this computer.', 'warning', null, false);
+                    });
+                }
+
                 if (!qz.websocket.isActive()) {
                     await qz.websocket.connect();
                 }
@@ -155,8 +169,9 @@
 
         // Rotate a base64 image 90° clockwise onto a fixed 4x6 canvas (600 DPI)
         function rotateImage90(base64Data) {
-            return new Promise((resolve) => {
+            return new Promise((resolve, reject) => {
                 const img = new Image();
+                img.onerror = () => reject(new Error('Could not decode label image for rotation.'));
                 img.onload = () => {
                     // Rotate to natural portrait dimensions
                     const rot = document.createElement('canvas');
@@ -431,7 +446,9 @@
 
             if (!qz.websocket.isActive()) {
                 showStatus('Reconnecting to QZ Tray...', 'info');
-                await initQZTray(true);
+                if (!await initQZTray(true)) {
+                    throw new Error('Could not connect to QZ Tray.');
+                }
             }
 
             await printWithTimeout(printer, labelStockConfig(printer), [{
@@ -471,7 +488,11 @@
             try {
                 if (!qz.websocket.isActive()) {
                     showStatus('Reconnecting to QZ Tray...', 'info');
-                    await initQZTray(true);
+                    if (!await initQZTray(true)) {
+                        const error = new Error('Could not connect to QZ Tray.');
+                        error.statusAlreadyShown = true;
+                        throw error;
+                    }
                 }
 
                 showStatus('Printing label...', 'info');
@@ -513,7 +534,9 @@
                 hideStatus();
             } catch (error) {
                 console.error('Print error:', error);
-                showStatus(`The label did not print${error.message ? `: ${error.message}` : ''}. Check the printer in Workstation Settings, then try again.`, 'error');
+                if (!error.statusAlreadyShown) {
+                    showStatus(`The label did not print${error.message ? `: ${error.message}` : ''}. Check the printer in Workstation Settings, then try again.`, 'error');
+                }
                 throw error;
             }
         }
@@ -534,7 +557,9 @@
             try {
                 if (!qz.websocket.isActive()) {
                     showStatus('Reconnecting to QZ Tray...', 'info');
-                    await initQZTray(true);
+                    if (!await initQZTray(true)) {
+                        return false;
+                    }
                 }
 
                 showStatus('Printing document...', 'info');

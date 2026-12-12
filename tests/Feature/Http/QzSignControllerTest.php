@@ -324,3 +324,9 @@ it('revalidates the signing certificate with the server so a rotated certificate
     $this->blade('<x-qz-tray-script />')
         ->assertSee("fetch('/qz-certificate.pem', { cache: 'no-cache' })", escape: false);
 });
+
+it('allows burst signing for 100-label batches', function (): void {
+    $route = app('router')->getRoutes()->getByName('qz.sign');
+
+    expect($route?->gatherMiddleware())->toContain('throttle:300,1');
+});

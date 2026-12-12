@@ -21,6 +21,21 @@
         /** @type {Function|null} Bound WebHID inputreport listener (for removal) */
         _webHidListener: null,
 
+        /** @type {Function|null} Bound WebHID disconnect listener (for removal) */
+        _webHidDisconnectListener: null,
+
+        /** @type {Function|null} Bound WebHID connect listener for auto-reconnect */
+        _webHidConnectListener: null,
+
+        /** @type {Function|null} Bound QZ disconnect listener (for removal) */
+        _qzDisconnectListener: null,
+
+        /** @type {boolean} True while a claim/stream attempt is in flight */
+        _connecting: false,
+
+        /** @type {boolean} True while a live scale stream is active */
+        _connected: false,
+
         /** @type {{weight: number, isStable: boolean, isUnderZero: boolean}|null} Last scale reading */
         _lastReading: null,
 
@@ -116,9 +131,11 @@
 
             let grossWeight = weightRaw * Math.pow(10, signedScaleFactor);
 
-            // Convert to pounds
-            if (unit === 2) grossWeight = grossWeight / 453.592;       // grams
-            else if (unit === 11) grossWeight = grossWeight / 16;       // ounces
+            // Convert to pounds (HID Point of Sale Usage Tables:
+            // 2 = gram, 3 = kilogram, 11 = ounce, 12 = pound)
+            if (unit === 2) grossWeight = grossWeight / 453.59237;       // grams
+            else if (unit === 3) grossWeight = grossWeight * 2.20462262; // kilograms
+            else if (unit === 11) grossWeight = grossWeight / 16;        // ounces
 
             if (isUnderZero) grossWeight = -Math.abs(grossWeight);
 
@@ -227,15 +244,47 @@
         },
 
         /**
-         * Start streaming scale data.
-         * Calls callback with { weight, status, isStable } on each reading.
+         * Best-effort close and release of the QZ HID device so a subsequent
+         * claimScale() after a disconnect or error is not rejected as still claimed.
+         * @private
          */
-        async startScaleStream(callback) {
+        _releaseQzDevice(deviceInfo) {
+            if (!deviceInfo || typeof qz === 'undefined' || !qz.websocket?.isActive()) return;
+
+            Promise.resolve()
+                .then(() => qz.hid.closeStream(deviceInfo))
+                .catch(() => {})
+                .then(() => qz.hid.releaseDevice(deviceInfo))
+                .catch(() => {});
+        },
+
+        /**
+         * Start streaming scale data.
+         * Calls callback with { weight, status, isStable, isUnderZero } on each reading,
+         * and optional onDisconnect if the USB scale or QZ connection drops.
+         */
+        async startScaleStream(callback, onDisconnect = null) {
             const deviceInfo = this.getScaleDeviceInfo();
             if (!deviceInfo) throw new Error('No scale configured');
 
+            let disconnected = false;
+            const notifyDisconnect = () => {
+                if (disconnected) return;
+                disconnected = true;
+                this._connected = false;
+                this.resetReading();
+                if (typeof onDisconnect === 'function') {
+                    onDisconnect();
+                }
+            };
+
             if (this.backend === 'webhid') {
                 if (!this._webHidDevice) throw new Error('The scale is not connected. Reconnect it and try again.');
+
+                if (this._webHidDisconnectListener && 'hid' in navigator) {
+                    navigator.hid.removeEventListener('disconnect', this._webHidDisconnectListener);
+                    this._webHidDisconnectListener = null;
+                }
 
                 this._webHidListener = (event) => {
                     const result = ScaleUtils.parseWebHidData(event.data);
@@ -243,11 +292,50 @@
                 };
 
                 this._webHidDevice.addEventListener('inputreport', this._webHidListener);
+
+                if ('hid' in navigator) {
+                    const trackedDevice = this._webHidDevice;
+                    this._webHidDisconnectListener = (event) => {
+                        if (event.device !== trackedDevice) return;
+                        if (this._webHidListener) {
+                            trackedDevice.removeEventListener('inputreport', this._webHidListener);
+                            this._webHidListener = null;
+                        }
+                        navigator.hid.removeEventListener('disconnect', this._webHidDisconnectListener);
+                        this._webHidDisconnectListener = null;
+                        this._webHidDevice = null;
+                        notifyDisconnect();
+                    };
+                    navigator.hid.addEventListener('disconnect', this._webHidDisconnectListener);
+                }
+
+                this._connected = true;
             } else if (this.backend === 'qztray') {
-                qz.hid.setHidCallbacks(function(streamEvent) {
+                if (this._qzDisconnectListener) {
+                    document.removeEventListener('qz-tray:disconnected', this._qzDisconnectListener);
+                    this._qzDisconnectListener = null;
+                }
+
+                this._qzDisconnectListener = () => {
+                    document.removeEventListener('qz-tray:disconnected', this._qzDisconnectListener);
+                    this._qzDisconnectListener = null;
+                    notifyDisconnect();
+                };
+                document.addEventListener('qz-tray:disconnected', this._qzDisconnectListener);
+
+                qz.hid.setHidCallbacks((streamEvent) => {
                     if (streamEvent.type === 'RECEIVE') {
                         const result = ScaleUtils.parseHexScaleData(streamEvent.output);
                         if (result) callback(result);
+                    } else if (streamEvent.type === 'ERROR' || streamEvent.exception) {
+                        // QZ Tray stops its HID polling stream on read errors, so release the
+                        // claimed device best-effort before reporting disconnect so the next
+                        // connect attempt can claim it again.
+                        this._releaseQzDevice(deviceInfo);
+                        notifyDisconnect();
+                    } else if (streamEvent.type === 'ACTION' && /detach|disconnect|close/i.test(String(streamEvent.actionType || streamEvent.output || ''))) {
+                        this._releaseQzDevice(deviceInfo);
+                        notifyDisconnect();
                     }
                 });
 
@@ -257,15 +345,85 @@
                     responseSize: 6,
                     interval: 50
                 });
+
+                this._connected = true;
             } else {
                 throw new Error('No scale is connected. Connect one in Workstation Settings.');
             }
         },
 
         /**
+         * Connect the configured scale and keep it connected across deferred QZ
+         * loads, WebHID plug/unplug events, and QZ reconnects without double-claiming.
+         */
+        autoConnect({ onReading, onConnect = null, onDisconnect = null }) {
+            const connect = async () => {
+                if (this._connected || this._connecting) return;
+
+                this.initBackend();
+                const deviceInfo = this.getScaleDeviceInfo();
+                if (!deviceInfo) return;
+
+                this._connecting = true;
+                try {
+                    await this.claimScale();
+                    await this.startScaleStream(onReading, onDisconnect);
+                    if (typeof onConnect === 'function') {
+                        onConnect();
+                    }
+                } catch (error) {
+                    this._connected = false;
+                    console.error('Failed to auto-connect scale:', error);
+                } finally {
+                    this._connecting = false;
+                }
+            };
+
+            this.initBackend();
+            if (this.backend === 'webhid') {
+                connect();
+
+                if ('hid' in navigator) {
+                    if (this._webHidConnectListener) {
+                        navigator.hid.removeEventListener('connect', this._webHidConnectListener);
+                    }
+                    this._webHidConnectListener = (event) => {
+                        const info = this.getScaleDeviceInfo();
+                        if (!info) return;
+                        const vendorInt = parseInt(info.vendorId, 16);
+                        const productInt = parseInt(info.productId, 16);
+                        if (event.device?.vendorId === vendorInt && event.device?.productId === productInt) {
+                            connect();
+                        }
+                    };
+                    navigator.hid.addEventListener('connect', this._webHidConnectListener);
+                }
+            } else {
+                document.addEventListener('qz-tray:connected', connect);
+                if (typeof qz !== 'undefined' && qz.websocket?.isActive()) {
+                    connect();
+                }
+            }
+
+            window.addEventListener('pagehide', () => this.stopScaleStream());
+        },
+
+        /**
          * Stop the scale stream and release the device.
          */
         async stopScaleStream() {
+            this._connected = false;
+            this._connecting = false;
+
+            if (this._webHidDisconnectListener && 'hid' in navigator) {
+                navigator.hid.removeEventListener('disconnect', this._webHidDisconnectListener);
+                this._webHidDisconnectListener = null;
+            }
+            if (this._qzDisconnectListener) {
+                document.removeEventListener('qz-tray:disconnected', this._qzDisconnectListener);
+                this._qzDisconnectListener = null;
+            }
+
             if (this.backend === 'webhid') {
                 if (this._webHidDevice) {
                     if (this._webHidListener) {
@@ -299,6 +457,8 @@
         }
     };
 
-    // Auto-detect backend on load
+    // Auto-detect backend on load and again once deferred qz.js / QZ Tray finishes loading
     ScaleUtils.initBackend();
+    document.addEventListener('DOMContentLoaded', () => ScaleUtils.initBackend());
+    document.addEventListener('qz-tray:connected', () => ScaleUtils.initBackend());
 </script>

@@ -272,6 +272,7 @@
             const webhidPairing = document.getElementById('webhid-pairing');
             const qztrayPairing = document.getElementById('qztray-pairing');
             const pairScaleWebhidBtn = document.getElementById('pair-scale-webhid');
+            let printersLoaded = false;
 
             // Load saved settings from localStorage
             function loadSettings() {
@@ -391,23 +392,32 @@
             // that was renamed or deleted vanishes from QZ Tray's list, and refusing
             // the save here would leave its stale key in place with no way to clear it.
             function saveSettings() {
-                updateLabelFormatChoices();
-
-                const keys = PrinterSettings.keys;
-                const storePrinter = (key, value) => value ? localStorage.setItem(key, value) : localStorage.removeItem(key);
-
-                storePrinter(keys.image, imageLabelPrinterSelect.value);
-                storePrinter(keys.raw, rawLabelPrinterSelect.value);
-                storePrinter(keys.document, reportPrinterSelect.value);
-                localStorage.setItem(keys.format, labelFormatSelect.value);
-                localStorage.setItem(keys.dpi, labelDpiSelect.value);
                 localStorage.setItem('scaleBackend', scaleBackendSelect.value);
+
+                if (printersLoaded) {
+                    updateLabelFormatChoices();
+
+                    const keys = PrinterSettings.keys;
+                    const storePrinter = (key, value) => value ? localStorage.setItem(key, value) : localStorage.removeItem(key);
+
+                    storePrinter(keys.image, imageLabelPrinterSelect.value);
+                    storePrinter(keys.raw, rawLabelPrinterSelect.value);
+                    storePrinter(keys.document, reportPrinterSelect.value);
+                    localStorage.setItem(keys.format, labelFormatSelect.value);
+                    localStorage.setItem(keys.dpi, labelDpiSelect.value);
+                }
 
                 saveStatus.textContent = 'Saved.';
                 saveStatus.classList.remove('hidden');
                 setTimeout(() => saveStatus.classList.add('hidden'), 3000);
 
-                if (!PrinterSettings.hasLabelPrinter()) {
+                if (!printersLoaded) {
+                    new FilamentNotification()
+                        .title('Settings Saved')
+                        .body('Saved scale settings. Existing printer selections were kept unchanged because QZ Tray is not connected.')
+                        .success()
+                        .send();
+                } else if (!PrinterSettings.hasLabelPrinter()) {
                     new FilamentNotification()
                         .title('Settings Saved — No Label Printer')
                         .body('This workstation cannot print labels until a PDF / Image or Raw ZPL printer is chosen.')
@@ -432,6 +442,7 @@
 
             // Populate printer dropdowns
             function populatePrinters(printers, saved) {
+                printersLoaded = true;
                 printerSelects.forEach((select) => {
                     const savedValue = saved[select.id];
                     select.innerHTML = '<option value="">-- None --</option>';
@@ -499,6 +510,7 @@
                     }
 
                     // Disable printer selects
+                    printersLoaded = false;
                     printerSelects.forEach((select) => {
                         select.innerHTML = '<option value="">QZ Tray not available</option>';
                     });
@@ -517,9 +529,14 @@
                     refreshPrintersBtn.classList.add('fi-disabled');
                     refreshPrintersBtn.textContent = 'Refreshing...';
 
+                    setupQzSecurity();
+
                     if (!qz.websocket.isActive()) {
                         await qz.websocket.connect();
                     }
+
+                    updateQzStatus(true, 'Connected to QZ Tray');
+                    document.dispatchEvent(new CustomEvent('qz-tray:connected'));
 
                     const printers = await qz.printers.find();
                     populatePrinters(printers, savedPrinters());
@@ -532,6 +549,7 @@
 
                 } catch (error) {
                     console.error('Failed to refresh printers:', error);
+                    updateQzStatus(false, 'Could not reach the label printing app. Check that it is running, then try again.');
                     new FilamentNotification()
                         .title('Refresh Failed')
                         .body('Could not refresh printer list')
@@ -642,7 +660,12 @@
 
                 try {
                     await ScaleUtils.claimScale();
-                    await ScaleUtils.startScaleStream(updateScaleDisplay);
+                    await ScaleUtils.startScaleStream(updateScaleDisplay, () => {
+                        scaleStreamActive = false;
+                        scaleStatusDiv.textContent = 'Scale disconnected';
+                        scaleStatusDiv.classList.remove('text-success-500');
+                        scaleStatusDiv.classList.add('text-warning-500');
+                    });
                     scaleStreamActive = true;
 
                     scaleReadingDiv.classList.remove('hidden');
