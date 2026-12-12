@@ -782,29 +782,48 @@ class DataSourceForm
 
                     TextInput::make('settings.ssh_host')
                         ->label('SSH Host')
-                        ->maxLength(255)
+                        ->maxLength(253)
+                        ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                            if (filled($value) && (! is_string($value) || ! SshTunnel::isValidHost($value))) {
+                                $fail('Enter a valid hostname or IP address for the SSH host.');
+                            }
+                        })
                         ->visible(fn (Get $get): bool => (bool) $get('settings.ssh_enabled')),
 
                     TextInput::make('settings.ssh_port')
                         ->label('SSH Port')
                         ->numeric()
+                        ->minValue(1)
+                        ->maxValue(65535)
                         ->default(22)
                         ->visible(fn (Get $get): bool => (bool) $get('settings.ssh_enabled')),
 
                     TextInput::make('settings.ssh_user')
                         ->label('SSH User')
-                        ->maxLength(255)
+                        ->maxLength(128)
+                        ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                            if (filled($value) && (! is_string($value) || ! SshTunnel::isValidUser($value))) {
+                                $fail('Enter a valid SSH username without spaces or a leading dash.');
+                            }
+                        })
                         ->visible(fn (Get $get): bool => (bool) $get('settings.ssh_enabled')),
 
                     TextInput::make('settings.ssh_remote_host')
                         ->label('Remote DB Host')
-                        ->maxLength(255)
+                        ->maxLength(253)
+                        ->rule(fn (): Closure => function (string $attribute, mixed $value, Closure $fail): void {
+                            if (filled($value) && (! is_string($value) || ! SshTunnel::isValidHost($value))) {
+                                $fail('Enter a valid hostname or IP address for the remote DB host.');
+                            }
+                        })
                         ->helperText('Override if DB runs on a different host than the SSH server.')
                         ->visible(fn (Get $get): bool => (bool) $get('settings.ssh_enabled')),
 
                     TextInput::make('settings.ssh_remote_port')
                         ->label('Remote DB Port')
                         ->numeric()
+                        ->minValue(1)
+                        ->maxValue(65535)
                         ->visible(fn (Get $get): bool => (bool) $get('settings.ssh_enabled')),
 
                     Textarea::make('settings.ssh_host_key')

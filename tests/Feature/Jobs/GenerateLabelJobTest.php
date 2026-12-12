@@ -31,6 +31,7 @@ use App\Models\ShippingOffer;
 use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
+use App\Services\PackageShipping\PurchaseLock;
 use Mockery\MockInterface;
 use Saloon\Exceptions\Request\Statuses\RequestTimeOutException;
 use Saloon\Http\Response;
@@ -340,6 +341,34 @@ it('does nothing when batch item not found', function (): void {
 
 it('makes one attempt, since a second only follows a process that died mid-purchase', function (): void {
     expect((new GenerateLabelJob(1, 'pdf', null))->tries)->toBe(1);
+});
+
+it('sets a timeout that fits within the Redis retry_after window', function (): void {
+    $timeout = (new GenerateLabelJob(1, 'pdf', null))->timeout;
+
+    expect($timeout)->toBeGreaterThan(60)
+        ->and($timeout)->toBeLessThan(config('queue.connections.redis.retry_after'));
+});
+
+it('keeps the package when failed() runs while another worker holds its purchase lock', function (): void {
+    $ctx = createBatchContext();
+    $ctx['item']->update(['status' => LabelBatchItemStatus::Processing]);
+
+    $lock = PurchaseLock::for($ctx['package']);
+    expect($lock->get())->toBeTrue();
+
+    try {
+        (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->failed(new RuntimeException('Worker timed out'));
+    } finally {
+        $lock->release();
+    }
+
+    $ctx['item']->refresh();
+
+    expect($ctx['item']->status)->toBe(LabelBatchItemStatus::Failed)
+        ->and($ctx['item']->error_message)->toContain('A label may already exist')
+        ->and($ctx['item']->package_id)->toBe($ctx['package']->id)
+        ->and(Package::find($ctx['package']->id))->not->toBeNull();
 });
 
 it('records a label job that died as failed in its batch', function (): void {

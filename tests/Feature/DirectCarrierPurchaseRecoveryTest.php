@@ -404,6 +404,35 @@ it('settles a FedEx purchase that got no answer as a decline and says to try aga
         ->and($offer->postage_source)->toBe(PostageSource::CarrierAccount);
 });
 
+it('sends a FedEx label purchase request only once on transient failure', function (string $failure): void {
+    // FedexConnector retries transient errors up to 3 times by default;
+    // CreateShipment must override $tries = 1 so a timeout or 5xx never creates
+    // duplicate shipments inside a single send().
+    expect((new FedexCreateShipment)->tries)->toBe(1);
+
+    $calls = 0;
+    Saloon::fake([
+        ...upsAuthFake(),
+        FedexCreateShipment::class => function (PendingRequest $pending) use (&$calls, $failure): MockResponse {
+            $calls++;
+
+            return $failure === 'timeout'
+                ? noAnswer()($pending)
+                : MockResponse::make(['errors' => [['code' => 'SERVICE.UNAVAILABLE', 'message' => 'Try again later']]], 503);
+        },
+    ]);
+
+    $rate = quotedDirectly($this->package, new RateResponse('FedEx', 'FEDEX_GROUND', 'FedEx Ground', 12.75, metadata: ['serviceType' => 'FEDEX_GROUND']));
+
+    $result = app(PackageShippingWorkflow::class)->ship($this->package, new PackageShippingRequest(selectedRate: $rate));
+
+    expect($result->success)->toBeFalse()
+        ->and($calls)->toBe(1);
+})->with([
+    'timeout / no answer' => 'timeout',
+    '503 service unavailable' => '503',
+]);
+
 // --- An unreadable 2xx (`project-review/11`) ---------------------------------
 
 /**

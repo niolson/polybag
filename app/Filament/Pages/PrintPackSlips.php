@@ -271,6 +271,7 @@ class PrintPackSlips extends Page implements HasTable
                     ->action(function (EloquentCollection $records): void {
                         $url = route('pack-slips.view', app(PackSlipViews::class)->put(
                             app(PackSlipQueue::class)->run($records->modelKeys()),
+                            $this->user(),
                         ));
 
                         $this->js('window.open('.json_encode($url, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG).', "_blank")');

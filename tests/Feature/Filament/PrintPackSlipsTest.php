@@ -149,11 +149,22 @@ it('says a view has expired once its key is gone', function (): void {
 
 it('keeps a stored view for an hour', function (): void {
     $shipment = Shipment::factory()->create();
-    $key = app(PackSlipViews::class)->put(new PackSlipRun([$shipment->id]));
+    $key = app(PackSlipViews::class)->put(new PackSlipRun([$shipment->id]), $this->shipper);
 
     $this->travel(PackSlipViews::LIFETIME_SECONDS + 1)->seconds();
 
     $this->get(route('pack-slips.view', $key))->assertStatus(410);
+});
+
+it('does not let another user open a stored pack slip view', function (): void {
+    $shipment = Shipment::factory()->create();
+    $key = app(PackSlipViews::class)->put(new PackSlipRun([$shipment->id]), $this->shipper);
+
+    $otherUser = User::factory()->create(['role' => Role::Packer]);
+
+    $this->actingAs($otherUser)
+        ->get(route('pack-slips.view', $key))
+        ->assertStatus(410);
 });
 
 it('returns a Shipment to the list when its items change after printing', function (): void {
