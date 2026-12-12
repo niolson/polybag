@@ -67,6 +67,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
         gd \
         intl \
         bcmath \
+        opcache \
         pcntl \
         sockets \
     && pie install phpredis/phpredis:6.3.0 \
@@ -104,8 +105,16 @@ RUN printf '[global]\ndaemonize = no\n\n[www]\nlisten = 0.0.0.0:9000\n' > /usr/l
 
 # Keep function arguments out of exception stack traces — they would carry
 # recipient PII (addresses, phones) into logs and error tracking, which
-# Amazon's data protection policy forbids.
-RUN printf 'zend.exception_ignore_args = 1\n' > /usr/local/etc/php/conf.d/zz-polybag.ini
+# Amazon's data protection policy forbids. Enable OPcache for PHP-FPM; the
+# image is immutable in production so timestamp validation is turned off.
+RUN printf '%s\n' \
+    'zend.exception_ignore_args = 1' \
+    'opcache.enable = 1' \
+    'opcache.memory_consumption = 192' \
+    'opcache.interned_strings_buffer = 16' \
+    'opcache.max_accelerated_files = 20000' \
+    'opcache.validate_timestamps = 0' \
+    > /usr/local/etc/php/conf.d/zz-polybag.ini
 
 # Copy application source
 COPY . .

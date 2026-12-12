@@ -369,6 +369,38 @@ processes against fake carriers, not live ones; if a carrier starts refusing pur
 under load, lower `LABEL_WORKERS`. Each process adds about 75 MB. Set it in the `.env`
 next to `docker-compose.yml` and recreate the container (`up -d label-queue`).
 
+## HTTPS
+
+PolyBag requires HTTPS in production. Both QZ Tray request signing (`crypto.subtle`) and
+WebHID scales require a browser secure context (`https://` or `localhost`), and serving
+customer addresses over plain HTTP violates carrier and marketplace data-protection
+policies (including Amazon's Data Protection Policy).
+
+The on-prem override (`docker-compose.onprem.yml`) binds Nginx to `127.0.0.1:8080` by
+default (`APP_BIND_HOST` and `APP_PORT`), keeping ports 80/443 free and avoiding plain
+HTTP exposure on the LAN. Put a TLS reverse proxy — Caddy, Nginx, or Traefik — in front of
+it, terminate HTTPS for your domain, forward to `http://127.0.0.1:8080`, and keep
+`APP_URL=https://...` and `SESSION_SECURE_COOKIE=true` in `.env`.
+
+## Storage and backups
+
+Three host directories under `storage/app/` are bind-mounted across the containers that
+need them:
+
+- `storage/app/private/ssh` — SSH keypair for database-source tunneling (`app`, `queue`,
+  `import-queue`, `scheduler`).
+- `storage/app/private/archives` — CSV exports written by `shipments:archive` when
+  archiving is enabled (`app`, `scheduler`).
+- `storage/app/public` — uploaded pack slip logos (`app`, read-only on `nginx`, `queue`,
+  and `scheduler`).
+
+If you back up the standalone MySQL volume (`mysql-data`) at the file or snapshot level,
+back up the `mysql-keyring` Docker volume and `APP_KEY` from `.env` alongside it. Without
+`mysql-keyring`, encrypted InnoDB tables cannot be decrypted; without `APP_KEY`, encrypted
+credentials in the database cannot be read. Logical `mysqldump` backups avoid the keyring
+dependency for table encryption, though they still require `APP_KEY` for app-encrypted
+columns.
+
 ## Upgrading
 
 The `app` container's entrypoint runs `php artisan migrate` before it starts php-fpm,
@@ -390,6 +422,17 @@ $COMPOSE up -d --build                # the workers start against the migrated s
 
 If a purchase did slip through, `php artisan app:verify-label-integrity` names it. The
 report runs nightly on the scheduler.
+
+Two operational notes to keep in mind during upgrades and config edits:
+
+- **Editing `.env`:** PHP OPcache runs with `opcache.validate_timestamps=0` in the Docker
+  image, so `php artisan config:cache` alone will not take effect in `app` until the
+  container restarts. After changing `.env`, clear the config cache and restart `app`,
+  `queue`, `import-queue`, `label-queue`, and `scheduler`.
+- **Standalone Redis AOF:** The standalone Redis service enables `--appendonly yes`. On an
+  existing install upgrading from RDB-only snapshots (no existing AOF file), Redis starts
+  with an empty AOF once — dropping active sessions and any queued jobs. Stopping the
+  workers before upgrading (as above) ensures no jobs are in flight.
 
 ## Internal tooling
 

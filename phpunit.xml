@@ -32,7 +32,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
-        <env name="SCOUT_DRIVER" value="collection"/>
+        <env name="SCOUT_DRIVER" value="database"/>
         <server name="FAKE_CARRIERS" value="false" force="true"/>
     </php>
 </phpunit>

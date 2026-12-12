@@ -6,7 +6,7 @@
 services:
   nginx:
     ports:
-      - "${APP_PORT:-80}:80"
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8080}:80"
 
   gotenberg:
     image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
