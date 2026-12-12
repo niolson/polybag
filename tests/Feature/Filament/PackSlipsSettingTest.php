@@ -85,10 +85,11 @@ describe('with pack slips off', function (): void {
     });
 
     it('refuses to render pack slips by any route', function (): void {
+        app(SettingsService::class)->set('picking_enabled', true, 'boolean');
         $shipment = Shipment::factory()->create();
         $batch = PickBatch::factory()->create(['total_shipments' => 1]);
         PickBatchShipment::factory()->create(['pick_batch_id' => $batch->id, 'shipment_id' => $shipment->id]);
-        $key = app(PackSlipViews::class)->put(new PackSlipRun([$shipment->id]));
+        $key = app(PackSlipViews::class)->put(new PackSlipRun([$shipment->id]), $this->manager);
 
         $this->get(route('shipments.pack-slip', $shipment))->assertForbidden();
         $this->get(route('pack-slips.view', $key))->assertForbidden();

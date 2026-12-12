@@ -7,10 +7,16 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\User;
 use App\Services\PickBatchService;
+use App\Services\SettingsService;
 use Picqer\Barcode\BarcodeGeneratorSVG;
 
 beforeEach(function (): void {
     $this->user = User::factory()->manager()->create();
+    app(SettingsService::class)->set('picking_enabled', true, 'boolean');
+});
+
+afterEach(function (): void {
+    app(SettingsService::class)->clearCache();
 });
 
 it('requires authentication for the summary route', function (): void {
@@ -114,4 +120,14 @@ it('shows tote codes on pack slips', function (): void {
 
     $response = $this->get(route('pick-batches.pack-slips', $batch));
     $response->assertOk()->assertSee('T01')->assertSee('T02');
+});
+
+it('forbids the summary and pack-slips routes when picking is disabled', function (): void {
+    $this->actingAs($this->user);
+    app(SettingsService::class)->set('picking_enabled', false, 'boolean');
+
+    $batch = PickBatch::factory()->create();
+
+    $this->get(route('pick-batches.summary', $batch))->assertForbidden();
+    $this->get(route('pick-batches.pack-slips', $batch))->assertForbidden();
 });
