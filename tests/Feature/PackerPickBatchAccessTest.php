@@ -33,10 +33,13 @@ it('lets a Packer open Pick Batches and Generate Pick Batch', function (): void 
 });
 
 it('still hides pick batches from everyone when picking is off', function (): void {
+    $batch = PickBatch::factory()->create();
     app(SettingsService::class)->set('picking_enabled', false, 'boolean');
 
     $this->get(PickBatchResource::getUrl('index'))->assertForbidden();
     $this->get(GeneratePickBatch::getUrl())->assertForbidden();
+    $this->get(route('pick-batches.summary', $batch))->assertForbidden();
+    $this->get(route('pick-batches.pack-slips', $batch))->assertForbidden();
 });
 
 it('lets a Packer generate a pick batch', function (): void {

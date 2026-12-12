@@ -106,3 +106,80 @@ it('closing a tunnel that never opened is a no-op', function (): void {
 
     expect(true)->toBeTrue();
 });
+
+it('builds an argv array with option termination and hardened ssh flags', function (): void {
+    $tunnel = new SshTunnel(
+        sshHost: 'bastion.example.com',
+        sshUser: 'polybag',
+        sshKey: '/var/www/html/storage/app/private/ssh/id_ed25519',
+        remoteHost: 'db.internal',
+        remotePort: 3306,
+        sshPort: 2222,
+    );
+
+    $command = invokePrivate($tunnel, 'buildCommand', [45123, '/tmp/known_hosts']);
+
+    expect($command)->toBe([
+        'ssh',
+        '-F', '/dev/null',
+        '-N',
+        '-L', '127.0.0.1:45123:db.internal:3306',
+        '-p', '2222',
+        '-i', '/var/www/html/storage/app/private/ssh/id_ed25519',
+        '-l', 'polybag',
+        '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'UserKnownHostsFile=/tmp/known_hosts',
+        '-o', 'GlobalKnownHostsFile=/dev/null',
+        '-o', 'BatchMode=yes',
+        '-o', 'ConnectTimeout=10',
+        '-o', 'ServerAliveInterval=15',
+        '-o', 'ServerAliveCountMax=2',
+        '-o', 'ExitOnForwardFailure=yes',
+        '-o', 'PermitLocalCommand=no',
+        '-o', 'ProxyCommand=none',
+        '--',
+        'bastion.example.com',
+    ]);
+});
+
+it('brackets IPv6 remote hosts in the port-forwarding argument', function (): void {
+    $tunnel = new SshTunnel(
+        sshHost: '2001:db8::1',
+        sshUser: 'polybag',
+        sshKey: '/tmp/key',
+        remoteHost: '::1',
+        remotePort: 5432,
+    );
+
+    $command = invokePrivate($tunnel, 'buildCommand', [45123, '/tmp/known_hosts']);
+
+    expect($command)->toContain('127.0.0.1:45123:[::1]:5432')
+        ->and(end($command))->toBe('2001:db8::1');
+});
+
+it('rejects ssh option injection and malformed tunnel arguments', function (array $overrides, string $expectedMessage): void {
+    $tunnel = new SshTunnel(...array_merge([
+        'sshHost' => 'bastion.example.com',
+        'sshUser' => 'polybag',
+        'sshKey' => '/tmp/key',
+        'remoteHost' => '127.0.0.1',
+        'remotePort' => 3306,
+        'sshPort' => 22,
+        'knownHostsEntry' => 'bastion.example.com ssh-ed25519 AAAA',
+    ], $overrides));
+
+    expect(fn (): int => $tunnel->open())->toThrow(InvalidArgumentException::class, $expectedMessage);
+})->with([
+    'option-injected user' => [['sshUser' => '-oProxyCommand=id'], 'Invalid SSH user.'],
+    'space in user' => [['sshUser' => 'user -oProxyCommand=id'], 'Invalid SSH user.'],
+    'empty user' => [['sshUser' => ''], 'Invalid SSH user.'],
+    'option-injected host' => [['sshHost' => '-oProxyCommand=id'], 'Invalid SSH host.'],
+    'host with spaces' => [['sshHost' => 'bastion.example.com -J evil'], 'Invalid SSH host.'],
+    'host with @' => [['sshHost' => 'evil@bastion.example.com'], 'Invalid SSH host.'],
+    'option-injected remote host' => [['remoteHost' => '-oProxyCommand=id'], 'Invalid SSH remote host.'],
+    'remote host with colon' => [['remoteHost' => '127.0.0.1:3306'], 'Invalid SSH remote host.'],
+    'out-of-range ssh port' => [['sshPort' => 70000], 'Invalid SSH port.'],
+    'zero remote port' => [['remotePort' => 0], 'Invalid remote port.'],
+    'option-injected key path' => [['sshKey' => '-oProxyCommand=id'], 'Invalid SSH key path.'],
+    'newline in key path' => [['sshKey' => "/tmp/key\n-oProxyCommand=id"], 'Invalid SSH key path.'],
+]);

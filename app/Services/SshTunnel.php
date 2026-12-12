@@ -2,10 +2,15 @@
 
 namespace App\Services;
 
+use InvalidArgumentException;
 use RuntimeException;
 
 class SshTunnel
 {
+    private const string HOSTNAME_PATTERN = '/^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/';
+
+    private const string USERNAME_PATTERN = '/^[A-Za-z0-9_][A-Za-z0-9._@+-]{0,127}$/';
+
     private ?int $localPort = null;
 
     /** @var resource|null */
@@ -48,6 +53,33 @@ class SshTunnel
     }
 
     /**
+     * Validate an SSH host or forwarded remote host (hostname, IPv4, or IPv6).
+     * Rejects leading dashes, whitespace, and control characters so values can
+     * never be interpreted as OpenSSH options or corrupt `-L` forwarding specs.
+     */
+    public static function isValidHost(string $host): bool
+    {
+        if ($host === '' || strlen($host) > 253 || str_starts_with($host, '-')) {
+            return false;
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+
+        return preg_match(self::HOSTNAME_PATTERN, $host) === 1;
+    }
+
+    /**
+     * Validate an SSH username. Rejects leading dashes, whitespace, and control
+     * characters so values can never be interpreted as OpenSSH options.
+     */
+    public static function isValidUser(string $user): bool
+    {
+        return preg_match(self::USERNAME_PATTERN, $user) === 1;
+    }
+
+    /**
      * Open the SSH tunnel and return the local port.
      */
     public function open(): int
@@ -56,20 +88,10 @@ class SshTunnel
             return $this->localPort;
         }
 
-        $this->localPort = $this->findAvailablePort();
+        $this->assertValidEndpoints();
         $knownHostsFile = $this->prepareKnownHostsFile();
-
-        $command = sprintf(
-            'ssh -N -L %d:%s:%d %s@%s -p %d -i %s -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -o ExitOnForwardFailure=yes',
-            $this->localPort,
-            escapeshellarg($this->remoteHost),
-            $this->remotePort,
-            escapeshellarg($this->sshUser),
-            escapeshellarg($this->sshHost),
-            $this->sshPort,
-            escapeshellarg($this->sshKey),
-            escapeshellarg($knownHostsFile),
-        );
+        $this->localPort = $this->findAvailablePort();
+        $command = $this->buildCommand($this->localPort, $knownHostsFile);
 
         $this->process = proc_open(
             $command,
@@ -89,6 +111,77 @@ class SshTunnel
         $this->waitForTunnel($pipes[2]);
 
         return $this->localPort;
+    }
+
+    /**
+     * Build the argv array passed directly to proc_open (no shell wrapper).
+     *
+     * @return list<string>
+     */
+    private function buildCommand(int $localPort, string $knownHostsFile): array
+    {
+        $this->assertValidEndpoints();
+        $this->assertValidPort($localPort, 'local port');
+        $this->assertValidPath($knownHostsFile, 'known_hosts path');
+
+        $forwardHost = filter_var($this->remoteHost, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+            ? "[{$this->remoteHost}]"
+            : $this->remoteHost;
+
+        return [
+            'ssh',
+            '-F', '/dev/null',
+            '-N',
+            '-L', sprintf('127.0.0.1:%d:%s:%d', $localPort, $forwardHost, $this->remotePort),
+            '-p', (string) $this->sshPort,
+            '-i', $this->sshKey,
+            '-l', $this->sshUser,
+            '-o', 'StrictHostKeyChecking=yes',
+            '-o', 'UserKnownHostsFile='.$knownHostsFile,
+            '-o', 'GlobalKnownHostsFile=/dev/null',
+            '-o', 'BatchMode=yes',
+            '-o', 'ConnectTimeout=10',
+            '-o', 'ServerAliveInterval=15',
+            '-o', 'ServerAliveCountMax=2',
+            '-o', 'ExitOnForwardFailure=yes',
+            '-o', 'PermitLocalCommand=no',
+            '-o', 'ProxyCommand=none',
+            '--',
+            $this->sshHost,
+        ];
+    }
+
+    private function assertValidEndpoints(): void
+    {
+        if (! self::isValidHost($this->sshHost)) {
+            throw new InvalidArgumentException('Invalid SSH host.');
+        }
+
+        if (! self::isValidUser($this->sshUser)) {
+            throw new InvalidArgumentException('Invalid SSH user.');
+        }
+
+        if (! self::isValidHost($this->remoteHost)) {
+            throw new InvalidArgumentException('Invalid SSH remote host.');
+        }
+
+        $this->assertValidPort($this->sshPort, 'SSH port');
+        $this->assertValidPort($this->remotePort, 'remote port');
+        $this->assertValidPath($this->sshKey, 'SSH key path');
+    }
+
+    private function assertValidPort(int $port, string $label): void
+    {
+        if ($port < 1 || $port > 65535) {
+            throw new InvalidArgumentException("Invalid {$label}.");
+        }
+    }
+
+    private function assertValidPath(string $path, string $label): void
+    {
+        if ($path === '' || str_starts_with($path, '-') || preg_match('/[\x00-\x1F\x7F]/', $path) === 1) {
+            throw new InvalidArgumentException("Invalid {$label}.");
+        }
     }
 
     /**

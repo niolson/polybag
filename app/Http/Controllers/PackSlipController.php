@@ -30,7 +30,7 @@ class PackSlipController extends Controller
     {
         abort_unless($settings->packSlipsEnabled(), 403);
 
-        $run = $views->get($key);
+        $run = $views->get($key, $request->user());
 
         if ($run === null) {
             return response()->view('pack-slips.expired', status: 410);

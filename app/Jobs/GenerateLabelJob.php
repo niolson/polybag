@@ -9,6 +9,7 @@ use App\Enums\PackageStatus;
 use App\Listeners\FailQueuedJobOnFatalError;
 use App\Models\LabelBatchItem;
 use App\Services\BatchLabelService;
+use App\Services\PackageShipping\PurchaseLock;
 use App\Services\PostageSources\OfferStore;
 use Closure;
 use Illuminate\Bus\Batchable;
@@ -28,6 +29,14 @@ class GenerateLabelJob implements ShouldQueue
      * Buying again then risks a second one (`import-memory/02`).
      */
     public int $tries = 1;
+
+    /**
+     * Long enough for concurrent multi-carrier rating (up to 3 tries at the
+     * 15-second `carrier_api_timeout`, plus backoff) followed by one label
+     * purchase attempt; kept below the Redis queue's 90-second `retry_after`
+     * so a running purchase is never handed out twice.
+     */
+    public int $timeout = 75;
 
     /**
      * The queue a label batch runs on, served by its own worker so a batch of hundreds
@@ -75,15 +84,13 @@ class GenerateLabelJob implements ShouldQueue
                 $response = $result->response;
 
                 // Settled together with the batch's counts; see settle().
-                $this->settle(function () use ($item, $response): void {
-                    $item->update([
-                        'status' => LabelBatchItemStatus::Success,
-                        'tracking_number' => $response->trackingNumber,
-                        'carrier' => $response->carrier,
-                        'service' => $response->service,
-                        'cost' => $response->cost,
-                    ]);
-
+                $this->settle($item, [
+                    'status' => LabelBatchItemStatus::Success->value,
+                    'tracking_number' => $response->trackingNumber,
+                    'carrier' => $response->carrier,
+                    'service' => $response->service,
+                    'cost' => $response->cost,
+                ], function () use ($item, $response): void {
                     $item->labelBatch->increment('successful_shipments');
                     $item->labelBatch->increment('total_cost', $response->cost ?? 0);
                 });
@@ -122,40 +129,72 @@ class GenerateLabelJob implements ShouldQueue
 
     private function handleFailure(LabelBatchItem $item, string $errorMessage): void
     {
-        // A purchase that never reported back may have bought a label, and the
-        // offer recording it cascades with the package. Keep both, so the
-        // shipment stays out of the next batch and the Ship page asks the
-        // carrier before anything is bought again (`project-review/01`).
-        if ($item->package && app(OfferStore::class)->hasUnresolvedPurchase($item->package)) {
-            $errorMessage .= ' A label may already exist for this package: open it on the Ship page, which checks with the carrier before buying again.';
-        } elseif ($item->package && $item->package->status !== PackageStatus::Shipped) {
-            // Clean up the unshipped package
-            $item->package->packageItems()->delete();
-            $item->package->delete();
-            $item->update(['package_id' => null]);
+        $package = $item->package;
+
+        if ($package) {
+            $lock = PurchaseLock::for($package);
+
+            if (! $lock->get()) {
+                // Another worker still holds this package's purchase lock, so a
+                // purchase is in flight. Leave the package and its offer intact
+                // so the Ship page can settle it before anything is bought again.
+                $errorMessage .= ' A label may already exist for this package: open it on the Ship page, which checks with the carrier before buying again.';
+            } else {
+                try {
+                    $freshPackage = $package->fresh();
+
+                    // A purchase that never reported back may have bought a label, and the
+                    // offer recording it cascades with the package. Keep both, so the
+                    // shipment stays out of the next batch and the Ship page asks the
+                    // carrier before anything is bought again (`project-review/01`).
+                    if ($freshPackage && app(OfferStore::class)->hasUnresolvedPurchase($freshPackage)) {
+                        $errorMessage .= ' A label may already exist for this package: open it on the Ship page, which checks with the carrier before buying again.';
+                    } elseif ($freshPackage && $freshPackage->status !== PackageStatus::Shipped) {
+                        // Clean up the unshipped package
+                        $freshPackage->packageItems()->delete();
+                        $freshPackage->delete();
+                        $item->update(['package_id' => null]);
+                    }
+                } finally {
+                    $lock->release();
+                }
+            }
         }
 
-        $this->settle(function () use ($item, $errorMessage): void {
-            $item->update([
-                'status' => LabelBatchItemStatus::Failed,
-                'error_message' => $errorMessage,
-            ]);
-
+        $this->settle($item, [
+            'status' => LabelBatchItemStatus::Failed->value,
+            'error_message' => $errorMessage,
+        ], function () use ($item): void {
             $item->labelBatch->increment('failed_shipments');
         });
     }
 
     /**
-     * Write an item's final status and its batch's counts in one transaction.
-     * {@see BatchLabelService::finishIfSettled()} finishes the batch once no
-     * item is left unsettled, possibly from another worker; written apart, it
-     * could see this item settled before its count arrived and finish the
-     * batch on the wrong totals.
+     * Atomically claim an item's transition from unsettled to settled and write
+     * its batch's counts in one transaction. {@see BatchLabelService::finishIfSettled()}
+     * finishes the batch once no item is left unsettled, possibly from another
+     * worker; claiming the transition conditionally also prevents double-counting
+     * if handle() and failed() ever race.
      *
-     * @param  Closure(): void  $writes
+     * @param  array<string, mixed>  $attributes
+     * @param  Closure(): void  $batchWrites
      */
-    private function settle(Closure $writes): void
+    private function settle(LabelBatchItem $item, array $attributes, Closure $batchWrites): void
     {
-        DB::transaction($writes);
+        DB::transaction(function () use ($item, $attributes, $batchWrites): void {
+            $claimed = LabelBatchItem::query()
+                ->whereKey($item->id)
+                ->whereNotIn('status', [
+                    LabelBatchItemStatus::Success->value,
+                    LabelBatchItemStatus::Failed->value,
+                ])
+                ->update($attributes);
+
+            if ($claimed !== 1) {
+                return;
+            }
+
+            $batchWrites();
+        });
     }
 }
