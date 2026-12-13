@@ -209,6 +209,29 @@ it('ends a shipping day through a confirmation modal', function (): void {
     expect(collect($component->get('carrierSummary'))->firstWhere('carrier', 'FedEx')['ship_date'])->toBe($summary['next_ship_date']);
 });
 
+it('offers End Shipping Day only while labels are dated today', function (): void {
+    $fedex = Carrier::factory()->create(['name' => 'FedEx', 'active' => true]);
+    CarrierAccount::factory()->create(['carrier_id' => $fedex->id]);
+    $canEndDay = fn ($component): bool => collect($component->get('carrierSummary'))->firstWhere('carrier', 'FedEx')['can_end_day'];
+
+    $weekday = Livewire::test(EndOfDay::class);
+    expect($canEndDay($weekday))->toBeTrue();
+    $weekday->assertSee('End Shipping Day');
+
+    // On a Saturday, labels are already dated for Monday: ending the day
+    // would date them Monday "instead of" Monday.
+    $this->travelTo(now()->next('Saturday')->setTime(10, 0));
+
+    $saturday = Livewire::test(EndOfDay::class);
+    expect($canEndDay($saturday))->toBeFalse();
+    $saturday->assertDontSee('End Shipping Day');
+
+    // Once ended on a weekday, the next pickup is already the date.
+    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    $ended = Livewire::test(EndOfDay::class)->call('endShippingDay', $fedex->id);
+    expect($canEndDay($ended))->toBeFalse();
+});
+
 it('endShippingDay advances the ship date', function (): void {
     CarrierAccount::factory()->create(['carrier_id' => Carrier::factory()->create(['name' => 'FedEx', 'active' => true])->id]);
 

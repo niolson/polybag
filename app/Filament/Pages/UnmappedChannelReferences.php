@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Models\Channel;
 use App\Models\ChannelAlias;
 use App\Models\Shipment;
+use App\Services\SettingsService;
 use BackedEnum;
 use Filament\Actions;
 use Filament\Forms;
@@ -57,29 +58,41 @@ class UnmappedChannelReferences extends Page implements HasTable
     }
 
     /**
-     * One row per unmapped reference, as the table lists them.
+     * One row per unmapped reference (per client), as the table lists them.
+     * Aliases belong to a client, so a reference one client has mapped stays
+     * listed for every other client still waiting on it.
      *
      * @return Builder<Shipment>
      */
     public static function unmappedReferences(): Builder
     {
         return Shipment::query()
-            ->selectRaw('MIN(id) as id, channel_reference, COUNT(*) as shipment_count')
+            ->selectRaw('MIN(id) as id, channel_reference, client_id, COUNT(*) as shipment_count')
             ->whereNotNull('channel_reference')
             ->where('channel_reference', '!=', '')
             ->whereNull('channel_id')
-            ->whereNotIn('channel_reference', ChannelAlias::query()->select('reference'))
-            ->groupBy('channel_reference');
+            ->whereNotExists(function ($query): void {
+                $query->select(DB::raw(1))
+                    ->from('channel_aliases')
+                    ->whereColumn('channel_aliases.reference', 'shipments.channel_reference')
+                    ->whereColumn('channel_aliases.client_id', 'shipments.client_id');
+            })
+            ->groupBy('channel_reference', 'client_id');
     }
 
     public function table(Table $table): Table
     {
+        $multiClient = app(SettingsService::class)->get('multi_client_enabled', false);
+
         return $table
             ->emptyStateHeading('No unmapped references')
             ->query(static::unmappedReferences())
             ->defaultSort('channel_reference')
             ->defaultKeySort(false)
             ->columns([
+                Tables\Columns\TextColumn::make('client.name')
+                    ->label('Client')
+                    ->visible($multiClient),
                 Tables\Columns\TextColumn::make('channel_reference')
                     ->label('Reference')
                     ->searchable()
@@ -104,15 +117,11 @@ class UnmappedChannelReferences extends Page implements HasTable
                         $reference = $record->channel_reference;
                         $channelId = $data['channel_id'];
 
-                        ChannelAlias::create([
+                        $updated = ChannelAlias::create([
                             'client_id' => $record->client_id,
                             'reference' => $reference,
                             'channel_id' => $channelId,
-                        ]);
-
-                        $updated = Shipment::where('channel_reference', $reference)
-                            ->whereNull('channel_id')
-                            ->update(['channel_id' => $channelId]);
+                        ])->mapUnmappedShipments();
 
                         Notification::make()
                             ->success()

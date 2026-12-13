@@ -64,6 +64,11 @@ class ManifestService
             );
         }
 
+        // The form's mailing date, which is also the date the Manifest is
+        // filed under: today at the location when the caller names none,
+        // never the UTC date, which is already tomorrow on a US evening.
+        $shipDate ??= app(ShipDateService::class)->today($locationId);
+
         $adapter = app(CarrierRegistry::class)->directAdapterFor($carrier);
 
         if ($adapter instanceof CreatesCarrierManifest && $adapter->supportsCarrierManifest()) {
@@ -83,13 +88,13 @@ class ManifestService
      *
      * @param  Collection<int, Package>  $packages
      */
-    private function createAdapterManifest(CreatesCarrierManifest $adapter, string $carrier, Collection $packages, ?CarbonImmutable $shipDate, ?int $locationId): ManifestResponse
+    private function createAdapterManifest(CreatesCarrierManifest $adapter, string $carrier, Collection $packages, CarbonImmutable $shipDate, ?int $locationId): ManifestResponse
     {
         try {
             $location = $locationId ? Location::find($locationId) : null;
             $fromAddress = $location ? AddressData::fromLocation($location) : AddressData::fromConfig();
 
-            $response = $adapter->createCarrierManifest($packages->values(), $fromAddress, $shipDate ?? CarbonImmutable::now());
+            $response = $adapter->createCarrierManifest($packages->values(), $fromAddress, $shipDate);
         } catch (\Exception $e) {
             logger()->error('Carrier manifest error', ['carrier' => $carrier, 'error' => $e->getMessage()]);
 
@@ -100,13 +105,13 @@ class ManifestService
             return $response;
         }
 
-        $manifest = DB::transaction(function () use ($response, $carrier, $packages, $locationId): Manifest {
+        $manifest = DB::transaction(function () use ($response, $carrier, $packages, $locationId, $shipDate): Manifest {
             $manifest = Manifest::create([
                 'carrier' => $carrier,
                 'location_id' => $locationId,
                 'manifest_number' => $response->manifestNumber,
                 'image' => $response->image,
-                'manifest_date' => now()->toDateString(),
+                'manifest_date' => $shipDate->toDateString(),
                 'package_count' => $packages->count(),
             ]);
 
@@ -130,7 +135,7 @@ class ManifestService
      */
     private const USPS_MANIFEST_CHUNK_SIZE = 10_000;
 
-    private function createUspsManifest(Collection $packages, ?CarbonImmutable $shipDate = null, ?int $locationId = null): ManifestResponse
+    private function createUspsManifest(Collection $packages, CarbonImmutable $shipDate, ?int $locationId = null): ManifestResponse
     {
         try {
             $location = $locationId ? Location::find($locationId) : null;
@@ -218,7 +223,7 @@ class ManifestService
         Connector $connector,
         Collection $packages,
         AddressData $fromAddress,
-        ?CarbonImmutable $shipDate = null,
+        CarbonImmutable $shipDate,
         ?int $locationId = null,
     ): array {
         $remainingPackages = $packages;
@@ -249,7 +254,7 @@ class ManifestService
                     'carrier' => Carrier::USPS,
                     'location_id' => $locationId,
                     'manifest_number' => 'EXTERNAL-'.now()->format('YmdHis'),
-                    'manifest_date' => now()->toDateString(),
+                    'manifest_date' => $shipDate->toDateString(),
                     'package_count' => count($alreadyManifested),
                 ]);
 
@@ -286,14 +291,14 @@ class ManifestService
                     'location_id' => $locationId,
                     'manifest_number' => $manifestNumber,
                     'image' => $image,
-                    'manifest_date' => now()->toDateString(),
+                    'manifest_date' => $shipDate->toDateString(),
                     'package_count' => $remainingPackages->count(),
                 ]);
 
                 $this->markManifested($remainingPackages->pluck('tracking_number')->all(), $manifest);
 
                 ScanFormRequest::forgetTrackingNumbers(
-                    $shipDate?->format('Y-m-d') ?? now()->format('Y-m-d'),
+                    $shipDate->format('Y-m-d'),
                     $remainingPackages->pluck('tracking_number')->all(),
                 );
 
@@ -352,11 +357,11 @@ class ManifestService
         Connector $connector,
         Collection $packages,
         AddressData $fromAddress,
-        ?CarbonImmutable $shipDate = null,
+        CarbonImmutable $shipDate,
     ): Response {
         $trackingNumbers = $packages->pluck('tracking_number')->values()->all();
 
-        $mailingDate = $shipDate?->format('Y-m-d') ?? now()->format('Y-m-d');
+        $mailingDate = $shipDate->format('Y-m-d');
 
         $request = new ScanForm;
         $request->headers()->set([

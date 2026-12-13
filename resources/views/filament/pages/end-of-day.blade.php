@@ -69,7 +69,9 @@
                                                 </x-filament::button>
                                             @endunless
                                         @endif
-                                        {{ ($this->endShippingDayAction)(['carrier' => $summary['carrier_id']]) }}
+                                        @if($summary['can_end_day'])
+                                            {{ ($this->endShippingDayAction)(['carrier' => $summary['carrier_id']]) }}
+                                        @endif
                                     </td>
                                 </tr>
                             @endforeach

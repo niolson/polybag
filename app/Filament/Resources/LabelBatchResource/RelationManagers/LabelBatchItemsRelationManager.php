@@ -9,6 +9,7 @@ use App\Models\Location;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Livewire\Attributes\On;
 
 class LabelBatchItemsRelationManager extends RelationManager
 {
@@ -16,10 +17,22 @@ class LabelBatchItemsRelationManager extends RelationManager
 
     protected static ?string $title = 'Batch Items';
 
+    /**
+     * Sent by the batch page each time it polls its progress.
+     */
+    public const REFRESH_EVENT = 'label-batch-progress';
+
+    /**
+     * Re-render with the batch page's progress poll, and once the browser
+     * reports a print run finished, so the Printed column needs no reload.
+     */
+    #[On(self::REFRESH_EVENT)]
+    #[On('batch-print-finished')]
+    public function refreshItems(): void {}
+
     public function table(Table $table): Table
     {
         return $table
-            ->poll(fn (): ?string => $this->getOwnerRecord()->isComplete() ? null : '5s')
             ->modifyQueryUsing(fn ($query) => $query->with(['shipment', 'package.labels.carrierService']))
             ->columns([
                 Tables\Columns\TextColumn::make('shipment.shipment_reference')

@@ -2,10 +2,13 @@
 
 namespace App\Filament\Resources\ShippingMethodResource\RelationManagers;
 
+use App\Models\Location;
+use App\Models\ShippingMethodAlias;
 use App\Services\ClientContext;
 use App\Services\SettingsService;
 use Filament\Actions;
 use Filament\Forms;
+use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -56,21 +59,39 @@ class AliasesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('reference')
                     ->searchable(),
                 Tables\Columns\TextColumn::make('created_at')
-                    ->dateTime()
+                    ->dateTime('M j, Y g:i A', timezone: Location::timezone())
                     ->sortable(),
             ])
             ->filters([
                 //
             ])
             ->headerActions([
-                Actions\CreateAction::make(),
+                Actions\CreateAction::make()
+                    ->after(fn (ShippingMethodAlias $record) => $this->mapWaitingShipments($record)),
             ])
             ->recordActions([
-                Actions\EditAction::make(),
+                Actions\EditAction::make()
+                    ->after(fn (ShippingMethodAlias $record) => $this->mapWaitingShipments($record)),
                 Actions\DeleteAction::make(),
             ])
             ->groupedBulkActions([
                 Actions\DeleteBulkAction::make(),
             ]);
+    }
+
+    /**
+     * Map the shipments that were imported with this reference before it had
+     * an alias, as the Map Shipping References page does, and say how many.
+     */
+    private function mapWaitingShipments(ShippingMethodAlias $alias): void
+    {
+        $mapped = $alias->mapUnmappedShipments();
+
+        if ($mapped > 0) {
+            Notification::make()
+                ->success()
+                ->title(trans_choice('{1} 1 unmapped shipment now uses this method|[2,*] :count unmapped shipments now use this method', $mapped, ['count' => $mapped]))
+                ->send();
+        }
     }
 }

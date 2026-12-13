@@ -6,11 +6,13 @@ use App\Http\Integrations\USPS\Requests\ScanForm;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\DataSource;
+use App\Models\Location;
 use App\Models\Manifest;
 use App\Models\Package;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\SettingsService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
@@ -266,4 +268,26 @@ it('shows Print Manifest for a form with an image and No image for one without',
     Livewire::test(EndOfDay::class)
         ->assertSee('No image')
         ->assertDontSee('Print Manifest');
+});
+
+it('files a manifest under its mailing date, not the UTC date', function (): void {
+    // Saturday evening in Los Angeles is already Sunday in UTC; labels bought
+    // today are dated for Monday's pickup.
+    $this->travelTo(CarbonImmutable::parse('2026-12-12 20:31', 'America/Los_Angeles'));
+    Location::query()->where('is_default', true)->update(['timezone' => 'America/Los_Angeles']);
+    $account = createUspsAccount();
+
+    Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'carrier_account_id' => $account->id,
+        'tracking_number' => '9400111899223456789012',
+        'ship_date' => '2026-12-14',
+    ]);
+
+    fakeUspsManifestResponse($account->id);
+
+    Livewire::test(EndOfDay::class)
+        ->call('generateManifest', Carrier::where('name', Carrier::USPS)->value('id'), false);
+
+    expect(CarbonImmutable::parse(Manifest::sole()->manifest_date)->toDateString())->toBe('2026-12-14');
 });

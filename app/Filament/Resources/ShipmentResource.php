@@ -57,6 +57,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\HtmlString;
 use Livewire\Component;
 
 class ShipmentResource extends Resource
@@ -291,6 +292,23 @@ class ShipmentResource extends Resource
         return parent::getGlobalSearchEloquentQuery()->with(['client', 'dataSource']);
     }
 
+    /**
+     * "⚠ Shipping method reference is unmapped. Fix it", linking to the page
+     * that maps it for someone allowed to open that page.
+     *
+     * @param  class-string<UnmappedChannelReferences|UnmappedShippingReferences>  $page
+     */
+    private static function unmappedWarning(string $reference, string $page): HtmlString
+    {
+        $warning = '⚠ '.e($reference).' reference is unmapped.';
+
+        if (! $page::canAccess()) {
+            return new HtmlString($warning);
+        }
+
+        return new HtmlString($warning.' <a href="'.e($page::getUrl()).'" class="text-primary-600 hover:underline dark:text-primary-400">Fix it</a>');
+    }
+
     public static function form(Schema $form): Schema
     {
         return $form
@@ -346,12 +364,12 @@ class ShipmentResource extends Resource
                         // Unmapped warnings (edit only)
                         Forms\Components\Placeholder::make('unmapped_channel_warning')
                             ->label('')
-                            ->content('⚠ Channel reference is unmapped. [Fix it]('.UnmappedChannelReferences::getUrl().')')
+                            ->content(fn (): HtmlString => self::unmappedWarning('Channel', UnmappedChannelReferences::class))
                             ->visible(fn (?Shipment $record): bool => $record !== null && $record->channel_id === null && filled($record->channel_reference)),
 
                         Forms\Components\Placeholder::make('unmapped_shipping_warning')
                             ->label('')
-                            ->content('⚠ Shipping method reference is unmapped. [Fix it]('.UnmappedShippingReferences::getUrl().')')
+                            ->content(fn (): HtmlString => self::unmappedWarning('Shipping method', UnmappedShippingReferences::class))
                             ->visible(fn (?Shipment $record): bool => $record !== null && $record->shipping_method_id === null && filled($record->shipping_method_reference)),
                     ]),
 
@@ -981,14 +999,14 @@ class ShipmentResource extends Resource
                             ->label('Unmapped Channel')
                             ->icon('heroicon-o-exclamation-triangle')
                             ->color('warning')
-                            ->url(UnmappedChannelReferences::getUrl())
+                            ->url(fn (): ?string => UnmappedChannelReferences::canAccess() ? UnmappedChannelReferences::getUrl() : null)
                             ->visible(fn (Shipment $record): bool => $record->channel_id === null && filled($record->channel_reference)),
 
                         TextEntry::make('shipping_method_reference')
                             ->label('Unmapped Shipping Method')
                             ->icon('heroicon-o-exclamation-triangle')
                             ->color('warning')
-                            ->url(UnmappedShippingReferences::getUrl())
+                            ->url(fn (): ?string => UnmappedShippingReferences::canAccess() ? UnmappedShippingReferences::getUrl() : null)
                             ->visible(fn (Shipment $record): bool => $record->shipping_method_id === null && filled($record->shipping_method_reference)),
                     ]),
 

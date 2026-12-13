@@ -4,6 +4,7 @@ use App\DataTransferObjects\BatchValidationResult;
 use App\Enums\Deliverability;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
+use App\Filament\Pages\UnmappedShippingReferences;
 use App\Filament\Resources\ShipmentResource\Pages\EditShipment;
 use App\Filament\Resources\ShipmentResource\Pages\ListShipments;
 use App\Filament\Resources\ShipmentResource\Pages\ViewShipment;
@@ -228,6 +229,24 @@ it('offers a deliverability tab for every value, labelled as the enum labels it'
         ->assertCanSeeTableRecords([$matching])
         ->assertCanNotSeeTableRecords([$other]);
 })->with(Deliverability::cases());
+
+it('links an unmapped shipping reference to the page that maps it', function (): void {
+    $shipment = Shipment::factory()->withoutShippingMethod()->create(['shipping_method_reference' => 'Standard Shipping']);
+
+    Livewire::test(EditShipment::class, ['record' => $shipment->id])
+        ->assertSeeHtml('href="'.e(UnmappedShippingReferences::getUrl()).'"')
+        ->assertSee('Shipping method reference is unmapped.')
+        ->assertDontSee('[Fix it]');
+});
+
+it('does not link a packer to the Map page they cannot open', function (): void {
+    $this->actingAs(User::factory()->create(['role' => Role::Packer]));
+    $shipment = Shipment::factory()->withoutShippingMethod()->create(['shipping_method_reference' => 'Standard Shipping']);
+
+    Livewire::test(ViewShipment::class, ['record' => $shipment->id])
+        ->assertSee('Standard Shipping')
+        ->assertDontSeeHtml('href="'.e(UnmappedShippingReferences::getUrl()).'"');
+});
 
 describe('the order\'s currency', function (): void {
     it('defaults a new Shipment to USD and saves an edited currency upper-cased', function (): void {

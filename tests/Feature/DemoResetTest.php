@@ -9,6 +9,7 @@ use App\Enums\PackageStatus;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Enums\TrackingStatus;
+use App\Filament\Pages\UnmappedShippingReferences;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
 use App\Models\BoxSize;
 use App\Models\Carrier;
@@ -252,13 +253,16 @@ it('treats a reference that only matches a shipping method ID as unmapped', func
         ->assertFailed();
 });
 
-it('ships the history on its method\'s services and leaves the open orders to map', function (): void {
+it('ships the history on its method\'s services and leaves only the overnight orders to map', function (): void {
     $international = ShippingMethod::factory()->create(['name' => 'International Economy']);
+    ShippingMethod::factory()->create(['name' => 'Overnight']);
     $connection = importConnectionFor($this->dataSource);
 
     insertImportShipment($this->dataSource, 'D00OLDUS01', now('UTC')->subDays(3)->format('Y-m-d H:i:s'));
     insertImportShipment($this->dataSource, 'D00OLDCA01', now('UTC')->subDays(3)->format('Y-m-d H:i:s'));
     insertImportShipment($this->dataSource, 'D00NEWUS01', now('UTC')->subMinutes(30)->format('Y-m-d H:i:s'));
+    insertImportShipment($this->dataSource, 'D00NEWON01', now('UTC')->subMinutes(30)->format('Y-m-d H:i:s'));
+    DB::connection($connection)->table('shipments')->where('id', 'D00NEWON01')->update(['shipping_method' => 'Overnight Shipping']);
     DB::connection($connection)->table('shipments')->where('id', 'D00OLDCA01')->update([
         'shipping_method' => 'International Shipping',
         'address1' => '290 Bremner Blvd', 'city' => 'Toronto', 'state' => 'ON', 'zip' => 'M5V 3L9', 'country' => 'CA',
@@ -277,21 +281,22 @@ it('ships the history on its method\'s services and leaves the open orders to ma
         // Every quote rating offered is one of the method's own services.
         ->and(RateQuote::where('package_id', $abroad->packages->sole()->id)->whereNotIn('service_code', ['PRIORITY_MAIL_INTERNATIONAL', 'INTERNATIONAL_ECONOMY'])->exists())->toBeFalse()
         ->and($open->status)->toBe(ShipmentStatus::Open)
-        ->and($open->shipping_method_id)->toBeNull()
-        ->and($open->shipping_method_reference)->toBe('Standard Shipping');
+        ->and($open->shipping_method_id)->toBe($this->standardGround->id)
+        ->and(Shipment::where('shipment_reference', 'D00NEWON01')->sole()->shipping_method_id)->toBeNull()
+        ->and(UnmappedShippingReferences::unmappedReferences()->pluck('shipping_method_reference')->all())->toBe(['Overnight Shipping']);
 });
 
-it('removes the last demo\'s mapping of the demo labels, and only those', function (): void {
+it('removes the last demo\'s mapping of the overnight label, and keeps other aliases', function (): void {
     $client = Client::query()->where('is_default', true)->sole();
-    ShippingMethodAlias::create(['client_id' => $client->id, 'reference' => 'Standard Shipping', 'shipping_method_id' => $this->standardGround->id]);
+    $overnight = ShippingMethod::factory()->create(['name' => 'Overnight']);
+    ShippingMethodAlias::create(['client_id' => $client->id, 'reference' => 'Overnight Shipping', 'shipping_method_id' => $overnight->id]);
     ShippingMethodAlias::create(['client_id' => $client->id, 'reference' => 'GROUND', 'shipping_method_id' => $this->standardGround->id]);
 
     insertImportShipment($this->dataSource, 'D00NEWUS01', now('UTC')->subMinutes(30)->format('Y-m-d H:i:s'));
 
     $this->artisan('demo:reset', ['--days' => 30, '--open-hours' => 8])->assertSuccessful();
 
-    expect(ShippingMethodAlias::pluck('reference')->all())->toBe(['GROUND'])
-        ->and(Shipment::where('shipment_reference', 'D00NEWUS01')->sole()->shipping_method_id)->toBeNull();
+    expect(ShippingMethodAlias::where('client_id', $client->id)->orderBy('reference')->pluck('reference')->all())->toBe(['GROUND', 'Standard Shipping']);
 });
 
 it('checks each row\'s shipping method against the client its client column names', function (): void {
