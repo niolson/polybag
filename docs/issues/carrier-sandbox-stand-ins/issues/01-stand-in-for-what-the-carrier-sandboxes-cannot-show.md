@@ -17,9 +17,10 @@ things from the walkthrough looked like bugs:
    larger figure, with CIE's placeholder tracking number `1ZXXXXXXXXXXXXXXXX`.
 
 Neither one is what it looks like. The first is the rate list doing its job. The second
-comes from a quote that leaves out three surcharges which the purchase then adds. That
-may be true in production as well. Both point to the question this issue answers: what
-can each sandbox show truthfully, and where does PolyBag have to stand in for it?
+came from a quote that left out three surcharges which the purchase then added. Production
+did the same, because our rate request left out the shipper account; that is now fixed.
+Both point to the question this issue answers: what can each sandbox show truthfully, and
+where does PolyBag have to stand in for it?
 
 ## What the sandboxes do
 
@@ -72,13 +73,12 @@ The FedEx sandbox is a layer of canned responses in front of a rating engine
   The quote's only warning is alert `110971`, "Your invoice may vary from the displayed
   reference rates". `UpsAdapter` records the label's `ShipmentCharges.TotalCharges` as
   its cost, so the demo shows a cost much higher than the rate that was chosen.
-- **The production invoice in `archive/ups-rate-accuracy` has the same three lines.** It
-  showed $16.96 quoted and $39.13 billed, made up of Ground, residential $6.50, fuel $8.68
-  and delivery area $6.55. Since then, rating sends dimensions and the residential flag.
-  Nobody has bought a production UPS label to check whether production quotes now include
-  these surcharges. If they don't, the problem is not sandbox-only:
-  - automation compares UPS against USPS and FedEx at well under half the real price;
-  - a *Price limit* rule passes UPS rates it should stop.
+- **Production did the same, and it is fixed.** The production invoice in
+  `archive/ups-rate-accuracy` showed the same three lines missing from its quote. A
+  production label bought and voided on 2026-12-13 for the parcel above repeated it:
+  $19.12 quoted, $39.89 charged. The cause was in our request, not in UPS. A domestic
+  rate request went out without `Shipper.ShipperNumber`, which the adapter sent only to
+  price duties, and without it UPS quotes a generic rate. See the 2026-12-13 comment.
 - Purchase returns the placeholder tracking number, so there is nothing to track. CIE
   refuses to void its own labels, so `UpsAdapter::cancelShipment()` already simulates the
   void in sandbox mode.
@@ -96,7 +96,7 @@ The FedEx sandbox is a layer of canned responses in front of a rating engine
 | | Use the sandbox | Stand in locally |
 |---|---|---|
 | FedEx | Labels, domestic and international; customs documents | **All rating**: canned at best, and down at the moment |
-| UPS | Rating; labels; customs documents | Tracking; voids (done already) |
+| UPS | Rating (since the shipper-number fix); labels; customs documents | Tracking; voids (done already) |
 | USPS | Rating; labels; manifests | Tracking; address validation (done already) |
 
 A stand-in can only show that our own parsing and the screens work. It cannot show that a
@@ -117,13 +117,8 @@ FedEx today.
 
    Each stand-in service then needs one real sandbox label, to confirm FedEx's Ship API
    accepts the service it names. No sandbox label is on record for Home Delivery or 2Day.
-2. **UPS: check production before changing anything.** Buy and void one production Ground
-   label to a residential address, and compare its charge with its quote, line by line.
-   - **If they match,** the gap is CIE-only. Decide whether a sandbox label should record
-     its quoted price, so the demo doesn't show a cost the rate never mentioned.
-   - **If production under-quotes too,** split that into its own issue. Find what the rate
-     request lacks: the surcharges are known on both sides, so compare the rate and ship
-     bodies field by field.
+2. **UPS: done.** Every rate request now names the shipper account, so the quote
+   includes the surcharges the label bills, in production and on CIE.
 3. **Leave tracking as it is.** Demo tracking history comes from seeded data. Faking
    carrier tracking events is a bigger change than this needs.
 
@@ -136,7 +131,7 @@ FedEx today.
 - [ ] A residential destination is quoted Home Delivery and a commercial one FedEx Ground.
 - [ ] One FedEx sandbox label is bought for each domestic stand-in service the demo's
       shipping methods list, and the result is recorded here.
-- [ ] One production UPS Ground label to a residential address is bought and voided. Its
+- [x] One production UPS Ground label to a residential address is bought and voided. Its
       quote and charge are recorded here line by line, and the outcome decides step 2.
 - [ ] Production rating is unchanged: every stand-in is gated on `sandbox_mode`.
 
@@ -152,3 +147,27 @@ FedEx today.
 
 Opened from walkthrough items #11 (no FedEx 2Day) and #5's follow-up (UPS label cost
 above its quote).
+
+### 2026-12-13 — UPS measured in production and fixed
+
+One residential UPS Ground parcel (1 lb, 8 × 6 × 4 in) was quoted and bought in
+production, the label voided at once and the void confirmed by UPS. Captures, with label
+images and account numbers left out, are in `.scratch/ups-production-quote-vs-charge/`.
+
+| Production UPS Ground | Total | Itemized |
+|---|---|---|
+| Quote as the adapter built it | $19.12 | none |
+| The same quote with `Shipper.ShipperNumber` | $39.89 | delivery area $6.55, fuel $8.91 |
+| Label | $39.89 | residential $6.50, delivery area $6.55, fuel $8.91 |
+
+Rating matched the sandbox to the cent, and so did the label. Sending the account's
+payment details or asking for negotiated rates as well changed nothing; this account has
+no negotiated rates. The only difference that mattered between the rate and ship bodies
+was the shipper number.
+
+`UpsAdapter::buildRateShipperNumber()` now sends it on every rate whose account has a
+number, not only when duties are priced. After the change, CIE quotes the same parcel at
+$39.89 and its label charges $39.89. This is a production fix as much as a demo one:
+until it shipped, automation compared every domestic UPS rate at roughly half its real
+price, and a *Price limit* rule checked that half price.
+

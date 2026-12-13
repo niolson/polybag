@@ -1763,9 +1763,14 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
     }
 
     /**
-     * The shipper number a priced-for-duties rate request is billed under.
-     * UPS wants the account on `Shipper` as well as in the charge before it
-     * itemizes the duties surcharge.
+     * The account every rate is priced for, sent whenever the account has a
+     * number, as the label's `Shipper` carries it.
+     *
+     * Without it UPS quotes a generic rate that leaves out the residential,
+     * delivery-area and fuel surcharges the label then bills: measured in
+     * production on 2026-12-13, a residential Ground parcel quoted $19.12
+     * without it and $39.89 with it, and the label charged $39.89. A duties
+     * rate needs it too before UPS itemizes the duties surcharge.
      *
      * @return array{ShipperNumber?: string}
      */
@@ -1773,7 +1778,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
     {
         $accountNumber = $this->resolveAccountNumber($this->ratingAccount($request));
 
-        return $this->ratesDutiesTerm($request) && filled($accountNumber)
+        return filled($accountNumber)
             ? ['ShipperNumber' => $accountNumber]
             : [];
     }

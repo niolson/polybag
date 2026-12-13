@@ -2944,7 +2944,28 @@ it('sends a rate with no duties term no payment details', function (): void {
     $shipment = sentUpsRateBody()['RateRequest']['Shipment'];
 
     expect($shipment)->not->toHaveKey('PaymentDetails')
-        ->and($shipment['Shipper'])->not->toHaveKey('ShipperNumber');
+        ->and($shipment['Shipper']['ShipperNumber'])->toBe('A1B2C3');
+});
+
+it('prices a domestic rate for the shipper account, so UPS includes its surcharges', function (): void {
+    fakeUpsRateEndpoints();
+
+    $this->adapter->getRates(upsRateRequestIn(null), ['03']);
+
+    $shipment = sentUpsRateBody()['RateRequest']['Shipment'];
+
+    expect($shipment['Shipper']['ShipperNumber'])->toBe('A1B2C3')
+        ->and($shipment)->not->toHaveKey('PaymentDetails');
+});
+
+it('sends no shipper number for an account that has none', function (): void {
+    CarrierAccount::query()->delete();
+    createUpsAccount(credentials: ['account_number' => null]);
+    fakeUpsRateEndpoints();
+
+    $this->adapter->getRates(upsRateRequestIn(null), ['03']);
+
+    expect(sentUpsRateBody()['RateRequest']['Shipment']['Shipper'])->not->toHaveKey('ShipperNumber');
 });
 
 it('sends the seller registration as the Vendor Collect ID on the ship-from', function (TaxRegistrationRegime $regime, string $number, string $code): void {
