@@ -10,6 +10,7 @@ use App\Models\Client;
 use App\Models\Location;
 use App\Models\Shipment;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -535,10 +536,10 @@ class ClientBillingReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Client', 'Orders', 'Packages', 'Postage', 'Unpriced Packages', 'Duties', 'Unrecorded Duties', 'Label Fees', 'Pick Fees', 'Materials', 'Surcharges', 'Total Billable']);
+            Csv::writeRow($out, ['Client', 'Orders', 'Packages', 'Postage', 'Unpriced Packages', 'Duties', 'Unrecorded Duties', 'Label Fees', 'Pick Fees', 'Materials', 'Surcharges', 'Total Billable']);
 
             foreach ($rows as $row) {
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     $row->client_name,
                     $row->order_count,
                     $row->package_count,
@@ -571,10 +572,10 @@ class ClientBillingReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Reference', 'Date', 'Packages', 'Postage', 'Unpriced Packages', 'Duties', 'Unrecorded Duties', 'Label Fee', 'Pick Fee', 'Extra Items', 'Materials', 'Surcharges', 'No Item Data', 'Line Total']);
+            Csv::writeRow($out, ['Reference', 'Date', 'Packages', 'Postage', 'Unpriced Packages', 'Duties', 'Unrecorded Duties', 'Label Fee', 'Pick Fee', 'Extra Items', 'Materials', 'Surcharges', 'No Item Data', 'Line Total']);
 
             foreach ($rows as $row) {
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     $row->shipment_reference,
                     $row->shipped_at === null ? null : Carbon::parse($row->shipped_at)->setTimezone(Location::timezone())->format('Y-m-d H:i:s'),
                     $row->package_count,

@@ -13,6 +13,7 @@ use App\Models\DataSource;
 use App\Models\Location;
 use App\Models\PackageLabel;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -225,14 +226,14 @@ class VoidedLabelsReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($query, $chunkSize, $timezone): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Voided', 'Order', 'Tracking', 'Carrier', 'Service', 'Bought Through', 'Postage', 'Voided By', 'How', 'Package Shipped Now']);
+            Csv::writeRow($out, ['Voided', 'Order', 'Tracking', 'Carrier', 'Service', 'Bought Through', 'Postage', 'Voided By', 'How', 'Package Shipped Now']);
 
             foreach ($query?->orderBy('package_labels.id')->lazy($chunkSize) ?? [] as $label) {
                 if (! $label instanceof PackageLabel) {
                     continue;
                 }
 
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     // Local time, with its offset, so the file says which.
                     $label->voided_at?->setTimezone($timezone)->format('Y-m-d H:i:s P'),
                     $label->getAttribute('order_reference'),

@@ -2,6 +2,7 @@
 
 use App\Http\Integrations\Amazon\AmazonRequestPacer;
 use App\Http\Integrations\Amazon\AmazonSpApiConnector;
+use App\Http\Integrations\Amazon\Requests\GetMarketplaceParticipations;
 use App\Http\Integrations\Amazon\Requests\SearchCatalogItems;
 use App\Http\Integrations\Amazon\Requests\SearchListingsItems;
 use Illuminate\Support\Carbon;
@@ -59,4 +60,70 @@ it('paces each operation on its own', function (): void {
     $pacer->send(new SearchCatalogItems, SearchCatalogItems::DEFAULT_RATE_LIMIT);
 
     Sleep::assertNeverSlept();
+});
+
+it('does not multiply connector 429 retries across pacer attempts for multi-try requests', function (): void {
+    Cache::put('amazon_sp_api_access_token_'.md5('synthetic-refresh-token'), 'synthetic-access-token', 3600);
+
+    $attempts = 0;
+
+    Saloon::fake([
+        GetMarketplaceParticipations::class => function () use (&$attempts): MockResponse {
+            $attempts++;
+
+            return MockResponse::make(['errors' => [['code' => 'QuotaExceeded']]], 429, ['x-amzn-RateLimit-Limit' => '2.0']);
+        },
+    ]);
+
+    $connector = AmazonSpApiConnector::fromSettings(['refresh_token' => 'synthetic-refresh-token']);
+    $connector->retryInterval = 0;
+
+    $response = (new AmazonRequestPacer($connector))->send(new GetMarketplaceParticipations, 2.0);
+
+    expect($response->status())->toBe(429)
+        ->and($attempts)->toBe(AmazonRequestPacer::MAX_ATTEMPTS);
+});
+
+it('returns 4xx responses immediately without retrying through the pacer', function (): void {
+    Cache::put('amazon_sp_api_access_token_'.md5('synthetic-refresh-token'), 'synthetic-access-token', 3600);
+
+    $attempts = 0;
+
+    Saloon::fake([
+        GetMarketplaceParticipations::class => function () use (&$attempts): MockResponse {
+            $attempts++;
+
+            return MockResponse::make(['errors' => [['code' => 'Unauthorized']]], 403);
+        },
+    ]);
+
+    $connector = AmazonSpApiConnector::fromSettings(['refresh_token' => 'synthetic-refresh-token']);
+    $connector->retryInterval = 0;
+
+    $response = (new AmazonRequestPacer($connector))->send(new GetMarketplaceParticipations, 2.0);
+
+    expect($response->status())->toBe(403)
+        ->and($attempts)->toBe(1);
+});
+
+it('returns the final 5xx response after connector retries without looping in the pacer', function (): void {
+    Cache::put('amazon_sp_api_access_token_'.md5('synthetic-refresh-token'), 'synthetic-access-token', 3600);
+
+    $attempts = 0;
+
+    Saloon::fake([
+        GetMarketplaceParticipations::class => function () use (&$attempts): MockResponse {
+            $attempts++;
+
+            return MockResponse::make(['errors' => [['code' => 'InternalFailure']]], 503);
+        },
+    ]);
+
+    $connector = AmazonSpApiConnector::fromSettings(['refresh_token' => 'synthetic-refresh-token']);
+    $connector->retryInterval = 0;
+
+    $response = (new AmazonRequestPacer($connector))->send(new GetMarketplaceParticipations, 2.0);
+
+    expect($response->status())->toBe(503)
+        ->and($attempts)->toBe(3);
 });

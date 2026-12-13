@@ -6,6 +6,7 @@ use App\Enums\PackageStatus;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
@@ -125,14 +126,14 @@ class ArchiveShipments extends Command
         // Export shipments
         $shipmentPath = "archives/shipments-{$date}.csv";
         $handle = fopen(Storage::path($shipmentPath), 'w');
-        fputcsv($handle, self::SHIPMENT_EXPORT_COLUMNS);
+        Csv::writeRow($handle, self::SHIPMENT_EXPORT_COLUMNS);
 
         $this->eligibleQuery($cutoff)
             ->select(self::SHIPMENT_EXPORT_COLUMNS)
             ->orderBy('id')
             ->chunk(1000, function ($shipments) use ($handle): void {
                 foreach ($shipments as $shipment) {
-                    fputcsv($handle, array_map(fn ($v) => $v instanceof \BackedEnum ? $v->value : $v, $shipment->only(self::SHIPMENT_EXPORT_COLUMNS)));
+                    Csv::writeRow($handle, $shipment->only(self::SHIPMENT_EXPORT_COLUMNS));
                 }
             });
 
@@ -142,14 +143,14 @@ class ArchiveShipments extends Command
         // Export packages
         $packagePath = "archives/packages-{$date}.csv";
         $handle = fopen(Storage::path($packagePath), 'w');
-        fputcsv($handle, self::PACKAGE_EXPORT_COLUMNS);
+        Csv::writeRow($handle, self::PACKAGE_EXPORT_COLUMNS);
 
         Package::whereIn('shipment_id', $this->eligibleQuery($cutoff)->select('id'))
             ->select(self::PACKAGE_EXPORT_COLUMNS)
             ->orderBy('id')
             ->chunk(1000, function ($packages) use ($handle): void {
                 foreach ($packages as $package) {
-                    fputcsv($handle, array_map(fn ($v) => $v instanceof \BackedEnum ? $v->value : $v, $package->only(self::PACKAGE_EXPORT_COLUMNS)));
+                    Csv::writeRow($handle, $package->only(self::PACKAGE_EXPORT_COLUMNS));
                 }
             });
 

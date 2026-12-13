@@ -12,6 +12,7 @@ use App\Models\Client;
 use App\Models\DailyShippingStat;
 use App\Models\Location;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -212,10 +213,10 @@ class VolumeReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows, $heading): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, [$heading, 'Packages', 'Share', 'Total Cost', 'Unpriced Packages', 'Avg Cost', 'Avg Weight (lb)']);
+            Csv::writeRow($out, [$heading, 'Packages', 'Share', 'Total Cost', 'Unpriced Packages', 'Avg Cost', 'Avg Weight (lb)']);
 
             foreach ($rows as $row) {
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     $this->groupLabel($row),
                     (int) $row->getAttribute('package_count'),
                     $this->shareOf($row),

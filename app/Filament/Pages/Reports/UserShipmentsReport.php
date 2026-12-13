@@ -10,6 +10,7 @@ use App\Models\Client;
 use App\Models\Package;
 use App\Models\User;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -185,7 +186,7 @@ class UserShipmentsReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows, $byUser): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, $byUser
+            Csv::writeRow($out, $byUser
                 ? ['User', 'Packages', 'Orders', 'Items', 'Days Active', 'Packages / Active Day', 'Labels Voided']
                 : ['Period', 'User', 'Packages', 'Orders', 'Items']);
 
@@ -196,7 +197,7 @@ class UserShipmentsReport extends Page implements HasTable
                     (int) $row->getAttribute('item_count'),
                 ];
 
-                fputcsv($out, $byUser
+                Csv::writeRow($out, $byUser
                     ? [$row->getAttribute('user_name'), ...$counts, (int) $row->getAttribute('active_days'), number_format((float) $row->getAttribute('per_active_day'), 1, '.', ''), (int) $row->getAttribute('voided_count')]
                     : [$this->periodLabel((string) $row->getAttribute('period')), $row->getAttribute('user_name'), ...$counts]);
             }

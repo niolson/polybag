@@ -9,6 +9,10 @@ use App\Http\Integrations\Amazon\Requests\SearchOrders;
 use App\Models\Setting;
 use App\Services\SettingsService;
 use Illuminate\Support\Facades\Cache;
+use Saloon\Exceptions\Request\RequestException;
+use Saloon\Http\Faking\MockClient;
+use Saloon\Http\Faking\MockResponse;
+use Saloon\Http\Response;
 use Tests\TestCase;
 
 // These build requests to read their URLs and never send one, so they carry
@@ -89,3 +93,67 @@ it('derives each region host from its region code', function (): void {
         ->and(AmazonSpApiRegion::Europe->sandboxUrl())->toBe('https://sandbox.sellingpartnerapi-eu.amazon.com')
         ->and(AmazonSpApiRegion::FarEast->sandboxUrl())->toBe('https://sandbox.sellingpartnerapi-fe.amazon.com');
 });
+
+it('does not retry 4xx client errors', function (int $status): void {
+    $attempts = 0;
+    $mockClient = new MockClient([
+        GetMarketplaceParticipations::class => function () use (&$attempts, $status): MockResponse {
+            $attempts++;
+
+            return MockResponse::make(['errors' => [['code' => 'InvalidInput']]], $status);
+        },
+    ]);
+
+    $connector = amazonConnector();
+    $connector->retryInterval = 0;
+    $connector->withMockClient($mockClient);
+
+    expect(fn (): Response => $connector->send(new GetMarketplaceParticipations))
+        ->toThrow(RequestException::class);
+
+    expect($attempts)->toBe(1);
+})->with([400, 401, 403, 404, 422]);
+
+it('does not retry SearchOrders on 4xx or 429', function (int $status): void {
+    $attempts = 0;
+    $mockClient = new MockClient([
+        SearchOrders::class => function () use (&$attempts, $status): MockResponse {
+            $attempts++;
+
+            return MockResponse::make(['errors' => [['code' => 'Refused']]], $status);
+        },
+    ]);
+
+    $connector = amazonConnector();
+    $connector->retryInterval = 0;
+    $connector->withMockClient($mockClient);
+
+    expect(fn (): Response => $connector->send(new SearchOrders))
+        ->toThrow(RequestException::class);
+
+    expect($attempts)->toBe(1);
+})->with([400, 403, 429]);
+
+it('retries transient 429 and 5xx errors on direct connector calls', function (int $status): void {
+    $attempts = 0;
+    $mockClient = new MockClient([
+        GetMarketplaceParticipations::class => function () use (&$attempts, $status): MockResponse {
+            $attempts++;
+
+            if ($attempts < 3) {
+                return MockResponse::make(['errors' => [['code' => 'Transient']]], $status);
+            }
+
+            return MockResponse::make(['payload' => []], 200);
+        },
+    ]);
+
+    $connector = amazonConnector();
+    $connector->retryInterval = 0;
+    $connector->withMockClient($mockClient);
+
+    $response = $connector->send(new GetMarketplaceParticipations);
+
+    expect($response->status())->toBe(200)
+        ->and($attempts)->toBe(3);
+})->with([429, 500, 503]);

@@ -39,8 +39,9 @@ class AggregateShippingStats extends Command
 
         InvalidateDashboardCache::invalidateAll();
 
-        // Refresh histograms on the nightly rebuild only, not on a single day
-        if (! $this->option('today') && ! $this->option('from') && ! $this->option('to') && DB::getDriverName() === 'mysql' && ! str_contains(DB::getPdo()->getAttribute(\PDO::ATTR_SERVER_VERSION), 'MariaDB')) {
+        // Refresh histograms on the nightly rebuild only, not on a single day or
+        // inside an outer transaction (ANALYZE TABLE causes an implicit commit in MySQL).
+        if (! $this->option('today') && ! $this->option('from') && ! $this->option('to') && DB::transactionLevel() === 0 && DB::getDriverName() === 'mysql' && ! str_contains(DB::getPdo()->getAttribute(\PDO::ATTR_SERVER_VERSION), 'MariaDB')) {
             DB::statement('ANALYZE TABLE packages UPDATE HISTOGRAM ON status');
             DB::statement('ANALYZE TABLE shipments UPDATE HISTOGRAM ON status');
             $this->info('Updated column histograms.');
@@ -118,7 +119,7 @@ class AggregateShippingStats extends Command
             FROM packages p
             JOIN shipments s ON p.shipment_id = s.id
             LEFT JOIN package_labels active_label ON active_label.active_package_id = p.id
-            WHERE p.status = "shipped"
+            WHERE p.status = \'shipped\'
               AND p.ship_date BETWEEN ? AND ?
             GROUP BY p.ship_date, p.carrier, p.service, active_label.carrier_service_id, s.channel_id, s.shipping_method_id, p.location_id, s.client_id
         ', [$from->toDateString(), $to->toDateString()]);

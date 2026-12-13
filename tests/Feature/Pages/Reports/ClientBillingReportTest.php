@@ -36,12 +36,14 @@ function billingRow(ClientBillingReport $page, int $clientId): ?object
 }
 
 beforeEach(function (): void {
-    // SQLite lacks GREATEST(); register it so the billing queries work in tests.
-    DB::connection()->getPdo()->sqliteCreateFunction(
-        'GREATEST',
-        fn (): mixed => max(func_get_args()),
-        -1
-    );
+    if (DB::getDriverName() === 'sqlite') {
+        // SQLite lacks GREATEST(); register it so the billing queries work in tests.
+        DB::connection()->getPdo()->sqliteCreateFunction(
+            'GREATEST',
+            fn (): mixed => max(func_get_args()),
+            -1
+        );
+    }
 
     $this->actingAs(User::factory()->create(['role' => Role::Manager]));
     config()->set('features.multi_client_enabled', true);

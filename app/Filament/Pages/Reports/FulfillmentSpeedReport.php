@@ -13,6 +13,7 @@ use App\Models\Client;
 use App\Models\Location;
 use App\Models\Shipment;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -228,10 +229,10 @@ class FulfillmentSpeedReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows, $heading): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, [$heading, 'Orders Shipped', 'Median Hours to Ship', '90th Percentile Hours', 'With Ship-By', 'On Time', 'Late', 'On-Time %']);
+            Csv::writeRow($out, [$heading, 'Orders Shipped', 'Median Hours to Ship', '90th Percentile Hours', 'With Ship-By', 'On Time', 'Late', 'On-Time %']);
 
             foreach ($rows as $row) {
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     // A period as its first day, so a spreadsheet sorts it.
                     $this->isPeriodGrouping() ? $row['sort_key'] : $row['group'],
                     $row['orders'],

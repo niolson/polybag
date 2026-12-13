@@ -6,6 +6,7 @@ use App\Enums\PackageStatus;
 use App\Enums\TrackingStatus;
 use App\Jobs\RefreshPackageTrackingJob;
 use App\Models\Package;
+use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -33,40 +34,59 @@ class RefreshTrackingCommand extends Command
 
     public function handle(): int
     {
-        $this->abandonStale();
+        $now = now()->toImmutable();
 
-        $limit = (int) $this->option('limit');
+        $this->abandonStale($now);
+
+        $limit = max(0, (int) $this->option('limit'));
         $queued = 0;
+        $dispatchedIds = [];
+        $previousTierDays = null;
 
-        foreach (self::TIERS as $tier) {
-            $ids = Package::query()
-                ->where('status', PackageStatus::Shipped)
-                ->whereNotNull('tracking_number')
-                ->whereNotNull('carrier')
-                ->where(function (Builder $query): void {
-                    $query
-                        ->whereNull('tracking_status')
-                        ->orWhereNotIn('tracking_status', [
-                            TrackingStatus::Delivered->value,
-                            TrackingStatus::Returned->value,
-                        ]);
-                })
-                ->where('shipped_at', '>=', now()->subDays(self::ABANDON_AFTER_DAYS))
-                ->where('shipped_at', '>=', now()->subDays($tier['days']))
-                ->where(function (Builder $query) use ($tier): void {
-                    $query
-                        ->whereNull('tracking_checked_at')
-                        ->orWhere('tracking_checked_at', '<=', now()->subHours($tier['hours']));
-                })
-                ->orderBy('tracking_checked_at')
-                ->limit($limit - $queued)
-                ->pluck('id');
+        if ($limit > 0) {
+            foreach (self::TIERS as $tier) {
+                $ids = Package::query()
+                    ->where('status', PackageStatus::Shipped)
+                    ->whereNotNull('tracking_number')
+                    ->whereNotNull('carrier')
+                    ->where(function (Builder $query): void {
+                        $query
+                            ->whereNull('tracking_status')
+                            ->orWhereNotIn('tracking_status', [
+                                TrackingStatus::Delivered->value,
+                                TrackingStatus::Returned->value,
+                            ]);
+                    })
+                    ->where('shipped_at', '>=', $now->subDays($tier['days']))
+                    ->when(
+                        $previousTierDays !== null,
+                        fn (Builder $query): Builder => $query->where('shipped_at', '<', $now->subDays($previousTierDays)),
+                    )
+                    ->when(
+                        $dispatchedIds !== [],
+                        fn (Builder $query): Builder => $query->whereNotIn('id', $dispatchedIds),
+                    )
+                    ->where(function (Builder $query) use ($tier, $now): void {
+                        $query
+                            ->whereNull('tracking_checked_at')
+                            ->orWhere('tracking_checked_at', '<=', $now->subHours($tier['hours']));
+                    })
+                    ->orderBy('tracking_checked_at')
+                    ->limit($limit - $queued)
+                    ->pluck('id');
 
-            $ids->each(fn (int $id) => RefreshPackageTrackingJob::dispatch($id));
-            $queued += $ids->count();
+                $ids->each(fn (int $id) => RefreshPackageTrackingJob::dispatch($id));
 
-            if ($queued >= $limit) {
-                break;
+                foreach ($ids as $id) {
+                    $dispatchedIds[] = $id;
+                }
+
+                $queued += $ids->count();
+                $previousTierDays = $tier['days'];
+
+                if ($queued >= $limit) {
+                    break;
+                }
             }
         }
 
@@ -79,12 +99,12 @@ class RefreshTrackingCommand extends Command
      * Mark shipped packages older than the abandon threshold as exceptions
      * so they stop being queried and surface in the exceptions dashboard.
      */
-    private function abandonStale(): void
+    private function abandonStale(CarbonImmutable $now): void
     {
         $count = Package::query()
             ->where('status', PackageStatus::Shipped)
             ->whereNotNull('tracking_number')
-            ->where('shipped_at', '<', now()->subDays(self::ABANDON_AFTER_DAYS))
+            ->where('shipped_at', '<', $now->subDays(self::ABANDON_AFTER_DAYS))
             ->where(function (Builder $query): void {
                 $query
                     ->whereNull('tracking_status')
