@@ -100,3 +100,52 @@ Largest, least urgent. `device-settings.blade.php` (659), `qz-tray.blade.php` (2
 
 ## Standing rule worth adopting
 Any PR touching `app/Services/ShipmentImport/` or `app/Services/PackageDrafts/` must add or update a test. That's what keeps #2 and #3 from reappearing.
+
+---
+
+## December 2026 Health Audit — Deferred Scaling & Opportunistic Refactors
+
+Source: five-angle health audit run 2026-12-12. Immediate bugs, data-loss traps, workstation/hardware defects, retry/queue hazards, CSV formula injection, Pest `arch()` boundary tests, and widened `--group=mysql` coverage landed in the four follow-up PRs (#725, #726, #727, and the tracking/retries/CSV/guardrails PR). The items below are deliberately parked until volume, multi-client growth, or adjacent feature work justifies touching them.
+
+### Deferred scaling & operational hardening (trigger on volume / multi-client growth)
+
+- [ ] **#13 — Unbounded Scout `keys()->all()` searches** — `SCOUT_DRIVER` now defaults to `database`, avoiding the `collection` OOM path, but `PackageResource` and `ProductResource` still call `::search($search)->keys()->all()` with no cap (short queries like `"94"` or `"1Z"` generate huge `WHERE id IN (...)` clauses). Cap results or replace with indexed prefix/fulltext predicates when package/product counts grow.
+- [ ] **#14 — Report SQL scaling & memory bounds** — Several report queries do full-table work that is fine at current volumes but will degrade past 100k+ packages:
+  - `ClientBillingReport`: `buildPackageSubquery()` and `buildItemSubquery()` aggregate unfiltered historical rows before joining, and `streamDetailCsv()` uses `->get()` instead of `->lazy()`.
+  - `UserShipmentsReport`: aggregates all `package_items` unfiltered, wraps `packages.ship_date` in `whereDate()`, and scans unindexed `package_labels.voided_at`.
+  - `PrepaidDutiesReport::ddpInUse()`: full-scans `package_labels` on unindexed JSON `customs_terms->duties_terms` every 5 minutes from sidebar `canAccess()` on non-DDP installs.
+  - `FulfillmentSpeedReport` and `DeliveryPerformanceReport`: load every row in the selected date range into PHP memory to compute exact percentiles with no max range cap.
+- [ ] **#15 — Missing composite indexes & `whereDate()` index defeat** — Replace `whereDate()` on indexed `DATE`/`TIMESTAMP` columns with sargable range comparisons (`Shipment`, `EndOfDay`, `PackageResource`, `ShipmentResource`, `UserShipmentsReport`, `AuditLogResource`, `ExchangeRateConverter`). Add targeted composite indexes when slow-query logs warrant (`package_labels(voided_at)`, `package_labels(purchased_at)`, `packages(status, created_at)`, `packages(status, ship_date)`, `packages(status, tracking_status, shipped_at)`, `shipments(status, created_at)`, `shipments(status, deliverability)`, `shipments(ordered_at)`, `audit_logs(auditable_type, auditable_id)`, `label_batch_items(status, created_at)`, `notifications(created_at)`).
+- [ ] **#16 — Active label document blobs on `packages` (respecting ADR-0004 decision 6)** — `label_data` and `customs_form_data` (`longText`), alongside `metadata`, `carrier_request_payload`, and `tracking_details`, sit on `packages`. Per **ADR-0004 decision 6**, label documents are deliberately excluded from `package_labels` and nulled on void — do **not** move them into `package_labels` or introduce document history without a concrete operational need. When row width starts churning the InnoDB buffer pool or PHP memory (100k+ packages):
+  1. First, exclude blob columns via explicit column projections in list, export, and sync queries that never need label bytes (`PackageResource`, `PackageExportService`, `ShopifyFulfillmentSynchronizer`, `ShopifyLabelCostRecorder`).
+  2. Only if InnoDB page bloat remains a measured bottleneck, amend ADR-0004 to offload active-only document bytes to a 1:1 `package_documents` sibling table or disk storage while preserving null-on-void and PII purge semantics.
+- [ ] **#17 — MySQL & Docker operational tuning & table pruning** —
+  - Tune `innodb_buffer_pool_size` and binlog retention in `infra/shared/mysql.cnf` (follow `infra/README.md` so encryption-at-rest remains intact).
+  - Add Docker log rotation (`max-size`/`max-file`) across compose services and pin the `composer` build-stage image by SHA-256 in `Dockerfile`.
+  - Schedule `queue:prune-failed` and `queue:prune-batches`, and establish retention pruning for `label_batches`, `pick_batches`, and `manifests`. (Per **ADR-0004 decision 7**, `shipments:archive` intentionally cascades `package_labels` without adding a labels CSV.)
+- [ ] **#18 — Queue timeout alignment, OAuth refresh locking & 3PL import contention** —
+  - `RebuildDailyShippingStats`: `$timeout = 120` exceeds Redis `retry_after = 90`; because 7 of 8 columns in `daily_shipping_stats`'s `UNIQUE` key are nullable (`NULL != NULL` in MySQL), overlapping runs can insert duplicate rows. Align timeout / `retry_after` or serialize per-date rebuilds with a lock.
+  - Multi-client `import-queue` contention: a single worker lets one slow ERP import block other clients for up to 30 minutes; `DatabaseSource::fetchShipmentItems()` per-shipment ERP calls inside the local MySQL transaction are tracked in `docs/issues/database-items-batching/`, and `ShipmentImportService` still writes one `AuditLog` row per shipment.
+  - OAuth refresh locks & 401 token invalidation: `USPSConnector` and `UpsConnector` hold `lock(10)->block(5)` around a 30s HTTP call while reading stale in-memory `$account` credentials; `AmazonSpApiConnector` and `ShopifyConnector` lack refresh locks; only `FedexConnector` invalidates cached tokens on 401. `AmazonRequestPacer` rate state is process-local across `app`, `import-queue`, and `label-queue` workers.
+  - Tracking refresh throughput cap: `packages:refresh-tracking --limit=100` every 4 hours caps refreshes at 600/day; raise or make configurable when active-in-transit volume approaches that ceiling.
+- [ ] **#19 — Deferred security & batch-print hardening** —
+  - Enforce location isolation consistently in `ShipmentPolicy`, `PackagePolicy`, and `LabelPrintController` (matching `Pack` and `Ship`).
+  - Restrict `QzSignController::isLocalPrintJob()` away from `type: 'html'` once verified unused.
+  - Attach `PiiRedactionTap` to the `single`, `daily`, and `stderr` logging channels (currently attached only to the four `*-validation` channels).
+  - Batch Ship printing (`ViewLabelBatch`): avoid pushing up to 100 base64 labels in one Livewire event, add a double-click lock and abort control, and bound sequential printer timeouts.
+
+### Opportunistic structural refactors & verification hygiene (pick up when touching adjacent code)
+
+- [ ] **#20 — Extract `DatabaseConnectionTester` from `DataSourceForm`** — `DataSourceForm` (~1,547 LOC) currently opens raw TCP sockets (`stream_socket_client`), launches `SshTunnel`, mutates runtime `config('database.connections.*')`, calls `DB::purge()`, and executes raw PDO queries directly inside a Filament Form schema.
+- [ ] **#21 — Make `ShippingRateService` stateless with constructor DI** — `ShippingRateService` (~1,517 LOC) carries 10 mutable instance fields reset per call (requiring `ratedPackageId` guards) and 23 `app()` service-locator calls. Return an immutable `RateShoppingResult` DTO and inject dependencies via the constructor.
+- [ ] **#22 — Decompose carrier adapters & `EloquentPackageShippingWorkflow` / `UnattendedRateSelector`** —
+  - `UspsAdapter` (~2,509 LOC), `UpsAdapter` (~2,245 LOC), and `FedexAdapter` (~2,104 LOC) have nearly doubled since #5; split customs/DDP/EU-ID payload builders and tracking mappers when next modifying each carrier. Resolve `CarrierRegistry::get()` through the container instead of `new $adapterClass`, and plumb `carrierAccount` onto `ShipRequest` (matching `RateRequest`) ahead of multi-account rate shopping.
+  - `EloquentPackageShippingWorkflow` (~2,155 LOC): split Ship-page view-model projection and unresolved-purchase recovery from `buyPostage()`, and unify duplicated auto-ship UI orchestration across `Pack::autoShip()`, `ManualShip::autoShip()`, and `ViewPackage::buyAndPrintLabel()`.
+  - `UnattendedRateSelector` (~947 LOC): simplify `decide()`'s by-reference closures, refusal prose, and mutable `$recording` flag.
+  - Trim fat models (`Package`, `Shipment`, `DataSource`) and introduce a marketplace postage source registry before adding a third marketplace postage source.
+- [ ] **#23 — Inline Blade JS extraction (extends #9)** — Inline hardware/UI scripts have grown to ~2,700 LOC across `pack.blade.php`, `qz-tray.blade.php`, `device-settings.blade.php`, and `scale-script.blade.php`. Move to Vite ES modules with ESLint and JS unit tests when next modifying hardware flows.
+- [ ] **#24 — Test speed, MySQL locking coverage & repo hygiene** —
+  - Detach pure `tests/Unit` files (~65 of 114 don't touch the DB) from global `RefreshDatabase` + seeding in `tests/Pest.php`.
+  - Add `vendor/bin/pint --test` to `.githooks/pre-push`; add tests for `EncryptTablesCommand`; expand `--group=mysql` further to `lockForUpdate()` concurrency paths when touched.
+  - Reconcile stale open-issue counts in `docs/issues/README.md`, update `ADR-0007`/`ADR-0008` status headers (`Proposed` → `Accepted` where shipped), and clean up empty `tests/External/` scripts if unused.
+  - Continue opportunistic PHPStan baseline burn-down under #8 (down from 326 to 221 entries).

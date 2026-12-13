@@ -4,10 +4,11 @@ namespace App\Jobs;
 
 use App\Models\Package;
 use App\Services\TrackingService;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
-class RefreshPackageTrackingJob implements ShouldQueue
+class RefreshPackageTrackingJob implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Queueable;
 
@@ -21,7 +22,14 @@ class RefreshPackageTrackingJob implements ShouldQueue
 
     public function __construct(
         public int $packageId,
-    ) {}
+    ) {
+        $this->onQueue('low');
+    }
+
+    public function uniqueId(): string
+    {
+        return (string) $this->packageId;
+    }
 
     /**
      * Execute the job.

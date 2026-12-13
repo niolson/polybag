@@ -9,6 +9,7 @@ use App\Filament\Support\LocalDateRange;
 use App\Models\Client;
 use App\Models\PackageLabel;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
@@ -221,14 +222,14 @@ class PrepaidDutiesReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($query, $chunkSize): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, ['Ship Date', 'Order', 'Client', 'Destination', 'Tracking', 'Carrier', 'Postage', 'Package Fee', 'Duty', 'Tax', 'Duties Total', 'Registration Declared', 'Voided']);
+            Csv::writeRow($out, ['Ship Date', 'Order', 'Client', 'Destination', 'Tracking', 'Carrier', 'Postage', 'Package Fee', 'Duty', 'Tax', 'Duties Total', 'Registration Declared', 'Voided']);
 
             foreach ($query?->orderBy('package_labels.id')->lazy($chunkSize) ?? [] as $label) {
                 if (! $label instanceof PackageLabel) {
                     continue;
                 }
 
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     $label->ship_date?->toDateString(),
                     $label->getAttribute('order_reference'),
                     $label->getAttribute('client_name'),

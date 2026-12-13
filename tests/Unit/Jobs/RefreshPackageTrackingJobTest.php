@@ -4,6 +4,7 @@ use App\Http\Integrations\Fedex\FedexConnector;
 use App\Http\Integrations\Ups\UpsConnector;
 use App\Http\Integrations\USPS\USPSConnector;
 use App\Jobs\RefreshPackageTrackingJob;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 
 it('outlasts one carrier request retrying to its limit', function (USPSConnector|UpsConnector|FedexConnector $connector): void {
     $tries = $connector->tries;
@@ -27,4 +28,15 @@ it('outlasts one carrier request retrying to its limit', function (USPSConnector
 it('finishes before the queue hands the job out again', function (): void {
     expect((new RefreshPackageTrackingJob(1))->timeout)
         ->toBeLessThan(config('queue.connections.redis.retry_after'));
+});
+
+it('queues tracking refreshes on the low queue', function (): void {
+    expect((new RefreshPackageTrackingJob(1))->queue)->toBe('low');
+});
+
+it('uniquely identifies queued tracking refreshes by package id', function (): void {
+    $job = new RefreshPackageTrackingJob(42);
+
+    expect($job)->toBeInstanceOf(ShouldBeUniqueUntilProcessing::class)
+        ->and($job->uniqueId())->toBe('42');
 });

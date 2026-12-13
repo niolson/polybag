@@ -5,8 +5,10 @@ namespace App\Http\Integrations\Amazon;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Sleep;
 use RuntimeException;
+use Saloon\Exceptions\Request\RequestException;
 use Saloon\Http\Request;
 use Saloon\Http\Response;
+use Throwable;
 
 /**
  * Sends SP-API requests at the rate Amazon reports for each operation, and
@@ -59,7 +61,22 @@ class AmazonRequestPacer
             }
 
             $this->startedAt[$operation] = self::nowMilliseconds();
-            $response = $this->connector->send($request);
+
+            // Pacer owns 429 retries so Saloon's connector-level retries never
+            // multiply with MAX_ATTEMPTS (3 × 5 = 15 calls) on requests that
+            // inherit the connector's default tries.
+            try {
+                $response = $this->connector->send(
+                    $request,
+                    handleRetry: static fn (Throwable $exception): bool => ! (
+                        $exception instanceof RequestException
+                        && $exception->getResponse()->status() === 429
+                    ),
+                );
+            } catch (RequestException $exception) {
+                $response = $exception->getResponse();
+            }
+
             $this->updateRate($operation, $response);
 
             if ($response->status() !== 429 || $attempt === self::MAX_ATTEMPTS) {

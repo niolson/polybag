@@ -55,7 +55,7 @@ it('counts only the packages that reported a cost', function (): void {
     expect((int) DailyShippingStat::sum('package_count'))->toBe(5)
         ->and((int) DailyShippingStat::sum('costed_package_count'))->toBe(3)
         ->and((float) DailyShippingStat::sum('total_cost'))->toBe(30.00);
-});
+})->group('mysql');
 
 it('records every package as costed when all of them priced', function (): void {
     Package::factory()->shipped()->count(4)->create(['cost' => 7.50]);
@@ -66,7 +66,7 @@ it('records every package as costed when all of them priced', function (): void 
 
     expect((int) DailyShippingStat::sum('costed_package_count'))
         ->toBe((int) DailyShippingStat::sum('package_count'));
-});
+})->group('mysql');
 
 it('takes a label voided after its ship day out of that day\'s rollup', function (): void {
     $shipDay = Carbon::today(Location::timezone())->subDays(3)->toDateString();
@@ -80,7 +80,7 @@ it('takes a label voided after its ship day out of that day\'s rollup', function
     $package->refresh()->clearShipping(VoidReason::Operator);
 
     expect((int) DailyShippingStat::query()->where('date', $shipDay)->sum('package_count'))->toBe(0);
-});
+})->group('mysql');
 
 it('rebuilds the last N days with --days', function (): void {
     $shipDay = Carbon::today(Location::timezone())->subDays(20)->toDateString();
@@ -90,7 +90,7 @@ it('rebuilds the last N days with --days', function (): void {
     $this->artisan('stats:aggregate', ['--days' => 35])->assertSuccessful();
 
     expect((int) DailyShippingStat::query()->where('date', $shipDay)->sum('package_count'))->toBe(1);
-});
+})->group('mysql');
 
 it('refreshes today\'s rollup in the US evening, not only during UTC business hours', function (): void {
     // 23:00 UTC is 7 PM Eastern and 4 PM Pacific.
@@ -137,4 +137,4 @@ it('keys the rollup by client and by the catalog service the active label was bo
             ['client_id' => $ours->id, 'carrier_service_id' => $ground->id, 'package_count' => 2],
             ['client_id' => $theirs->id, 'carrier_service_id' => null, 'package_count' => 1],
         ]);
-});
+})->group('mysql');

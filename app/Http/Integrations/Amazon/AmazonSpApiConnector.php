@@ -3,6 +3,7 @@
 namespace App\Http\Integrations\Amazon;
 
 use App\Enums\AmazonSpApiRegion;
+use App\Http\Integrations\Concerns\RetriesTransientErrors;
 use App\Services\Carriers\FakeAmazonSpApi;
 use App\Services\OAuthService;
 use App\Services\SettingsService;
@@ -14,6 +15,8 @@ use Saloon\Http\PendingRequest;
 
 class AmazonSpApiConnector extends Connector
 {
+    use RetriesTransientErrors;
+
     public ?int $tries = 3;
 
     public ?int $retryInterval = 500;

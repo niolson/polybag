@@ -1,12 +1,6 @@
 parameters:
 	ignoreErrors:
 		-
-			message: '#^Instanceof between null and BackedEnum will always evaluate to false\.$#'
-			identifier: instanceof.alwaysFalse
-			count: 1
-			path: app/Console/Commands/ArchiveShipments.php
-
-		-
 			message: '#^Parameter \$options of function Laravel\\Prompts\\select expects array\<int\|string, string\>\|Illuminate\\Support\\Collection\<int\|string, string\>, Illuminate\\Support\\Collection\<string, string\> given\.$#'
 			identifier: argument.type
 			count: 1

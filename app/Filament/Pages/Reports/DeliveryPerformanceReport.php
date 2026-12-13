@@ -12,6 +12,7 @@ use App\Models\Carrier;
 use App\Models\Client;
 use App\Models\Location;
 use App\Services\SettingsService;
+use App\Support\Csv;
 use BackedEnum;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -209,10 +210,10 @@ class DeliveryPerformanceReport extends Page implements HasTable
 
         return response()->streamDownload(function () use ($rows): void {
             $out = fopen('php://output', 'w');
-            fputcsv($out, [self::GROUPINGS[$this->groupBy], 'Packages', 'Delivered', 'Delivered %', 'Median Transit Days', '90th Percentile Transit Days', 'Due by Deliver-By', 'On Time', 'Late', 'On-Time %', 'Exceptions', 'Returned', 'Stuck Pre-Transit', 'No Tracking']);
+            Csv::writeRow($out, [self::GROUPINGS[$this->groupBy], 'Packages', 'Delivered', 'Delivered %', 'Median Transit Days', '90th Percentile Transit Days', 'Due by Deliver-By', 'On Time', 'Late', 'On-Time %', 'Exceptions', 'Returned', 'Stuck Pre-Transit', 'No Tracking']);
 
             foreach ($rows as $row) {
-                fputcsv($out, [
+                Csv::writeRow($out, [
                     $row['group'],
                     $row['packages'],
                     $row['delivered'],

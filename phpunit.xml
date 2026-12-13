@@ -33,6 +33,7 @@
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
         <env name="SCOUT_DRIVER" value="database"/>
+        <env name="SHIPMENT_IMPORT_MEMORY_LIMIT" value="" force="true"/>
         <server name="FAKE_CARRIERS" value="false" force="true"/>
     </php>
 </phpunit>

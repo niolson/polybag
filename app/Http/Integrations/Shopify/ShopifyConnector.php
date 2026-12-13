@@ -2,6 +2,7 @@
 
 namespace App\Http\Integrations\Shopify;
 
+use App\Http\Integrations\Concerns\RetriesTransientErrors;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -10,6 +11,8 @@ use Saloon\Http\Connector;
 
 class ShopifyConnector extends Connector
 {
+    use RetriesTransientErrors;
+
     public ?int $tries = 3;
 
     public ?int $retryInterval = 500;
