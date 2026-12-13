@@ -13,8 +13,29 @@ use App\Services\Shipping\DutiesTermsFilter;
 use App\Support\Csv;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Model;
+use Pest\Arch\Repositories\ObjectsRepository;
 use Saloon\Http\Connector;
 use Symfony\Component\Finder\Finder;
+
+afterAll(function (): void {
+    // Pest Arch caches parsed PHP-Parser ASTs for every inspected namespace in
+    // ObjectsRepository::$cachedObjectsPerPrefix (~500 MB on this codebase), and
+    // each SingleArchExpectation's Blueprint retains a reference to that
+    // repository instance for the lifetime of the PHPUnit worker. Empty the
+    // cache array on the live instance before dropping the singleton so we
+    // reclaim AST memory before the worker runs the rest of the suite.
+    $instanceProperty = new ReflectionProperty(ObjectsRepository::class, 'instance');
+    $repository = $instanceProperty->getValue();
+
+    if ($repository instanceof ObjectsRepository) {
+        $cacheProperty = new ReflectionProperty(ObjectsRepository::class, 'cachedObjectsPerPrefix');
+        $cacheProperty->setValue($repository, []);
+    }
+
+    $instanceProperty->setValue(null, null);
+    gc_collect_cycles();
+    gc_mem_caches();
+});
 
 arch('debug helpers are never left in application code')
     ->expect(['dd', 'dump', 'ray', 'var_dump', 'print_r'])
