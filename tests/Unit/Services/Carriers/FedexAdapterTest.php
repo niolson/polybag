@@ -100,7 +100,7 @@ it('is not configured in production mode when only sandbox credentials are set',
     expect($this->adapter->isConfigured())->toBeFalse();
 });
 
-it('uses the sandbox account number for sandbox rate requests', function (): void {
+it('buys sandbox labels on the sandbox account number', function (): void {
     CarrierAccount::query()->delete();
     createFedexAccount(
         secrets: [
@@ -116,20 +116,21 @@ it('uses the sandbox account number for sandbox rate requests', function (): voi
     );
 
     app(SettingsService::class)->set('sandbox_mode', true);
+    fakeFedexShipEndpoints();
 
-    Saloon::fake([
-        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
-        Rates::class => MockResponse::make(['output' => ['rateReplyDetails' => []]]),
-    ]);
+    $package = Package::factory()->for(Shipment::factory()->create(['country' => 'US']))->create();
+    $rate = new RateResponse(
+        carrier: 'FedEx',
+        serviceCode: 'FEDEX_2_DAY',
+        serviceName: 'FedEx 2Day',
+        price: 12.75,
+        metadata: ['serviceType' => 'FEDEX_2_DAY'],
+    );
 
-    $this->adapter->getRates(new RateRequest(
-        originPostalCode: '98072',
-        destinationPostalCode: '90210',
-        packages: [new PackageData(weight: 5.0, length: 12, width: 10, height: 8)],
-    ), ['FEDEX_GROUND']);
+    $this->adapter->createShipment(ShipRequest::fromPackageAndRate($package, $rate));
 
     Saloon::assertSent(function ($request): bool {
-        return $request instanceof Rates
+        return $request instanceof CreateShipment
             && data_get($request->body()->all(), 'accountNumber.value') === 'sandbox_account';
     });
 });
@@ -602,7 +603,7 @@ it('sends the FedEx state code on an international label request', function (): 
     });
 });
 
-it('sends only destination postal code and country on sandbox rate requests', function (): void {
+it('sends no FedEx rate request in sandbox mode', function (string $country, array $serviceCodes): void {
     app(SettingsService::class)->set('sandbox_mode', true);
 
     Saloon::fake([
@@ -610,37 +611,24 @@ it('sends only destination postal code and country on sandbox rate requests', fu
         Rates::class => MockResponse::make(['output' => ['rateReplyDetails' => []]]),
     ]);
 
-    $this->adapter->getRates(new RateRequest(
+    $request = new RateRequest(
         originPostalCode: '98072',
-        destinationPostalCode: '90210',
-        destinationCity: 'Beverly Hills',
-        destinationStateOrProvince: 'CA',
-        residential: true,
+        destinationPostalCode: $country === 'US' ? '90210' : 'M5H 2N2',
+        destinationCountry: $country,
         packages: [new PackageData(weight: 2.0, length: 10, width: 8, height: 4)],
-        destinationStreetAddress: '123 Test Street',
-        destinationStreetAddress2: 'Suite 456',
-    ), ['FEDEX_GROUND']);
+    );
 
-    Saloon::assertSent(function ($request): bool {
-        return $request instanceof Rates
-            && $request->body()->all()['requestedShipment']['recipient']['address'] === [
-                'postalCode' => '90210',
-                'countryCode' => 'US',
-            ];
-    });
-});
+    expect($this->adapter->getRates($request, $serviceCodes))->not->toBeEmpty()
+        ->and($this->adapter->prepareRateRequest($request, $serviceCodes))->toBeNull();
 
-it('offers the sandbox ground rate to a residence as Home Delivery', function (bool $sandbox, bool $residential, string $expected): void {
-    app(SettingsService::class)->set('sandbox_mode', $sandbox);
+    Saloon::assertNotSent(Rates::class);
+})->with([
+    'domestic' => ['US', ['FEDEX_2_DAY']],
+    'international' => ['CA', ['FEDEX_INTERNATIONAL_PRIORITY']],
+]);
 
-    Saloon::fake([
-        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
-        Rates::class => MockResponse::make(['output' => ['rateReplyDetails' => [[
-            'serviceType' => 'FEDEX_GROUND',
-            'serviceName' => 'FedEx Ground®',
-            'ratedShipmentDetails' => [['totalNetCharge' => 18.10]],
-        ]]]]),
-    ]);
+it('quotes Home Delivery to a residence and FedEx Ground to a business in sandbox mode', function (bool $residential, string $expected): void {
+    app(SettingsService::class)->set('sandbox_mode', true);
 
     $rates = $this->adapter->getRates(new RateRequest(
         originPostalCode: '98072',
@@ -653,9 +641,8 @@ it('offers the sandbox ground rate to a residence as Home Delivery', function (b
         ->and($rates->first()->serviceCode)->toBe($expected)
         ->and($rates->first()->metadata['serviceType'])->toBe($expected);
 })->with([
-    'sandbox residence' => [true, true, 'GROUND_HOME_DELIVERY'],
-    'sandbox business' => [true, false, 'FEDEX_GROUND'],
-    'production residence' => [false, true, 'FEDEX_GROUND'],
+    'residence' => [true, 'GROUND_HOME_DELIVERY'],
+    'business' => [false, 'FEDEX_GROUND'],
 ]);
 
 it('cancels a FedEx shipment', function (): void {
@@ -902,71 +889,99 @@ it('quotes nothing in sandbox when no requested service ships internationally', 
     expect($this->adapter->getRates($request, ['FEDEX_GROUND']))->toBeEmpty();
 });
 
-it('leaves domestic sandbox rates to the FedEx sandbox API', function (): void {
+it('stands in for domestic rates in sandbox mode', function (): void {
     app(SettingsService::class)->set('sandbox_mode', true);
 
-    Saloon::fake([
-        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
-        Rates::class => MockResponse::make(['output' => ['rateReplyDetails' => []]]),
+    // Woodinville to Mountain View, a residence, 2.5 lb in a 10 × 8 × 6 box:
+    // the sandbox engine quoted Home Delivery at $25.93 and 2Day at $65.60
+    // for this parcel on 2026-12-13, and dated both Wednesday 2026-12-16.
+    $rates = $this->adapter->getRates(new RateRequest(
+        originPostalCode: '98072',
+        destinationPostalCode: '94043',
+        residential: true,
+        packages: [new PackageData(weight: 2.5, length: 10, width: 8, height: 6)],
+        shipDate: CarbonImmutable::parse('2026-12-13'),
+    ), []);
+
+    expect($rates->pluck('serviceCode')->all())->toBe([
+        'GROUND_HOME_DELIVERY',
+        'FEDEX_EXPRESS_SAVER',
+        'FEDEX_2_DAY',
+        'FEDEX_2_DAY_AM',
+        'STANDARD_OVERNIGHT',
+        'PRIORITY_OVERNIGHT',
+        'FIRST_OVERNIGHT',
     ]);
 
-    $request = new RateRequest(
-        originPostalCode: '98072',
-        destinationPostalCode: '90210',
-        packages: [new PackageData(weight: 5.0, length: 12, width: 10, height: 8)],
-    );
+    $homeDelivery = $rates->firstWhere('serviceCode', 'GROUND_HOME_DELIVERY');
+    $twoDay = $rates->firstWhere('serviceCode', 'FEDEX_2_DAY');
 
-    $this->adapter->getRates($request, ['FEDEX_GROUND']);
-
-    Saloon::assertSent(Rates::class);
+    expect($homeDelivery->price)->toEqualWithDelta(25.93, 2.5)
+        ->and($homeDelivery->metadata)->toMatchArray([
+            'serviceType' => 'GROUND_HOME_DELIVERY',
+            'packagingType' => 'YOUR_PACKAGING',
+            'isSandboxStub' => true,
+        ])
+        ->and($twoDay->price)->toEqualWithDelta(65.60, 2.5)
+        // A Sunday ship date counts from Monday, as FedEx's commit dates do.
+        ->and($homeDelivery->deliveryDate)->toBe('2026-12-16')
+        ->and($twoDay->deliveryDate)->toBe('2026-12-16')
+        ->and($rates->firstWhere('serviceCode', 'PRIORITY_OVERNIGHT')->deliveryDate)->toBe('2026-12-15');
 });
 
-it('omits package dimensions from FedEx sandbox rate requests', function (): void {
+it('prices and dates a sandbox ground rate by distance', function (): void {
     app(SettingsService::class)->set('sandbox_mode', true);
-    fakeFedexRateEndpoints();
 
-    $request = new RateRequest(
+    $quote = fn (string $postalCode) => $this->adapter->getRates(new RateRequest(
         originPostalCode: '98072',
-        destinationPostalCode: '90210',
-        packages: [new PackageData(weight: 5.0, length: 12, width: 10, height: 8)],
-        shipDate: CarbonImmutable::parse('2026-09-21'),
-    );
+        destinationPostalCode: $postalCode,
+        residential: false,
+        packages: [new PackageData(weight: 2.5, length: 10, width: 8, height: 6)],
+        shipDate: CarbonImmutable::parse('2026-12-14'),
+    ), ['FEDEX_GROUND'])->first();
 
-    $this->adapter->getRates($request, ['FEDEX_GROUND']);
+    $near = $quote('94043');
+    $far = $quote('10118');
 
-    [$sent] = sentFedexRateShipments();
-
-    expect($sent['shipper']['address']['postalCode'])->toBe('98072')
-        ->and($sent['recipient']['address']['postalCode'])->toBe('90210')
-        ->and($sent['packagingType'])->toBe('YOUR_PACKAGING')
-        ->and($sent['shipDateStamp'])->toBe('2026-09-21')
-        ->and($sent['requestedPackageLineItems'])->toBe([[
-            'weight' => ['units' => 'LB', 'value' => 5.0],
-        ]]);
+    // The sandbox engine quoted FedEx Ground to a New York business at $26.30,
+    // five business days out.
+    expect($far->price)->toEqualWithDelta(26.30, 1.0)
+        ->and($far->price)->toBeGreaterThan($near->price)
+        ->and($near->deliveryDate)->toBe('2026-12-16')
+        ->and($far->deliveryDate)->toBe('2026-12-21');
 });
 
-it('omits package dimensions from FedEx sandbox One Rate requests', function (): void {
+it('prices a sandbox rate by billable weight', function (): void {
     app(SettingsService::class)->set('sandbox_mode', true);
-    fakeFedexRateEndpoints();
 
-    $request = new RateRequest(
+    $quote = fn (float $weight, array $box) => $this->adapter->getRates(new RateRequest(
+        originPostalCode: '98072',
+        destinationPostalCode: '94043',
+        packages: [new PackageData($weight, ...$box)],
+    ), ['FEDEX_2_DAY'])->first()->price;
+
+    $small = $quote(1.0, [6, 4, 2]);
+    $heavy = $quote(20.0, [6, 4, 2]);
+    // 18 × 14 × 12 in weighs 22 lb dimensionally, more than its 20 lb.
+    $bulky = $quote(20.0, [18, 14, 12]);
+
+    expect($heavy)->toBeGreaterThan($small)
+        ->and($bulky)->toBeGreaterThan($heavy);
+});
+
+it('quotes no ground service in FedEx packaging in sandbox mode', function (): void {
+    app(SettingsService::class)->set('sandbox_mode', true);
+
+    $rates = $this->adapter->getRates(new RateRequest(
         originPostalCode: '98072',
         destinationPostalCode: '90210',
-        packages: [new PackageData(
-            weight: 5.0,
-            length: 12,
-            width: 10,
-            height: 8,
-            carrierPackaging: CarrierPackaging::FedexPak,
-        )],
-    );
+        packages: [new PackageData(weight: 2.0, length: 12, width: 10, height: 8, carrierPackaging: CarrierPackaging::FedexPak)],
+    ), ['FEDEX_EXPRESS_SAVER', 'FEDEX_GROUND', 'GROUND_HOME_DELIVERY']);
 
-    $this->adapter->getRates($request, ['EXPRESS_SAVER', 'FEDEX_GROUND']);
-
-    expect(sentFedexRateShipments())->toHaveCount(2)
-        ->and(array_column(array_column(sentFedexRateShipments(), 'requestedPackageLineItems'), 0))->each(
-            fn ($lineItem) => $lineItem->not->toHaveKey('dimensions'),
-        );
+    expect($rates->pluck('serviceCode')->all())->toBe(['FEDEX_EXPRESS_SAVER'])
+        // The label declares the packaging the rate was quoted in.
+        ->and($rates->first()->metadata['packagingType'])->toBe('FEDEX_PAK')
+        ->and($rates->first()->packagingRequirement->isShipperPackaging())->toBeFalse();
 });
 
 it('asks FedEx for international rates outside sandbox mode', function (): void {
@@ -989,22 +1004,24 @@ it('asks FedEx for international rates outside sandbox mode', function (): void 
     Saloon::assertSent(Rates::class);
 });
 
-it('declines to prepare a sandbox international rate request so the stub answers it', function (): void {
-    app(SettingsService::class)->set('sandbox_mode', true);
+it('records a sandbox stand-in rate\'s price as the label cost', function (bool $stub, float $expectedCost): void {
+    fakeFedexShipEndpoints();
 
-    Saloon::fake([
-        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
-    ]);
-
-    $request = new RateRequest(
-        originPostalCode: '98072',
-        destinationPostalCode: 'M5H 2N2',
-        destinationCountry: 'CA',
-        packages: [new PackageData(weight: 5.0, length: 12, width: 10, height: 8)],
+    $package = Package::factory()->for(Shipment::factory()->create(['country' => 'US']))->create();
+    $rate = new RateResponse(
+        carrier: 'FedEx',
+        serviceCode: 'FEDEX_2_DAY',
+        serviceName: 'FedEx 2Day',
+        price: 9.99,
+        metadata: ['serviceType' => 'FEDEX_2_DAY', ...($stub ? ['isSandboxStub' => true] : [])],
     );
 
-    expect($this->adapter->prepareRateRequest($request, ['FEDEX_INTERNATIONAL_PRIORITY']))->toBeNull();
-});
+    // The faked label charges $12.75.
+    expect($this->adapter->createShipment(ShipRequest::fromPackageAndRate($package, $rate))->cost)->toBe($expectedCost);
+})->with([
+    'stand-in rate' => [true, 9.99],
+    'quoted rate' => [false, 12.75],
+]);
 
 it('creates shipment and sends the resolved residential classification', function (?bool $classification, bool $expectedResidential): void {
     Saloon::fake([
