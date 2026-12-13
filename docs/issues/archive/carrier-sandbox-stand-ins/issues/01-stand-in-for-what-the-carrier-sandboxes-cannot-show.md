@@ -1,6 +1,6 @@
 # Stand in for what the carrier sandboxes cannot show
 
-Status: needs-triage
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -114,9 +114,15 @@ FedEx today.
    - Delivery dates count from the request's ship date.
    - `GROUND_HOME_DELIVERY` is quoted for a residential destination and `FEDEX_GROUND`
      for a commercial one, as in production.
+   - Prices are fitted to the sandbox's real-engine captures of 2026-12-13, so they look
+     like FedEx's.
+   - A label bought from a stand-in rate records the quoted price as its cost, not the
+     sandbox label's `totalNetCharge`. The stand-in marks its rates (`isSandboxStub`), so
+     this changes nothing outside sandbox mode, and it covers the international stand-in
+     too.
 
-   Each stand-in service then needs one real sandbox label, to confirm FedEx's Ship API
-   accepts the service it names. No sandbox label is on record for Home Delivery or 2Day.
+   Labels are still bought from the real sandbox. Every domestic service the demo lists
+   was accepted on 2026-12-13 (see that day's comment).
 2. **UPS: done.** Every rate request now names the shipper account, so the quote
    includes the surcharges the label bills, in production and on CIE.
 3. **Leave tracking as it is.** Demo tracking history comes from seeded data. Faking
@@ -124,16 +130,18 @@ FedEx today.
 
 ## Acceptance criteria
 
-- [ ] In sandbox mode, FedEx domestic and international rates come from a local stand-in,
+- [x] In sandbox mode, FedEx domestic and international rates come from a local stand-in,
       and no FedEx rate request is sent.
-- [ ] Stand-in delivery dates count from the request's ship date; no 2023 date reaches the
+- [x] Stand-in delivery dates count from the request's ship date; no 2023 date reaches the
       Ship page.
-- [ ] A residential destination is quoted Home Delivery and a commercial one FedEx Ground.
-- [ ] One FedEx sandbox label is bought for each domestic stand-in service the demo's
+- [x] A residential destination is quoted Home Delivery and a commercial one FedEx Ground.
+- [x] A label bought from a stand-in rate records the quoted price as its cost, domestic
+      and international.
+- [x] One FedEx sandbox label is bought for each domestic stand-in service the demo's
       shipping methods list, and the result is recorded here.
 - [x] One production UPS Ground label to a residential address is bought and voided. Its
       quote and charge are recorded here line by line, and the outcome decides step 2.
-- [ ] Production rating is unchanged: every stand-in is gated on `sandbox_mode`.
+- [x] Production rating is unchanged: every stand-in is gated on `sandbox_mode`.
 
 ## Out of scope
 
@@ -171,3 +179,112 @@ $39.89 and its label charges $39.89. This is a production fix as much as a demo 
 until it shipped, automation compared every domestic UPS rate at roughly half its real
 price, and a *Price limit* rule checked that half price.
 
+
+### 2026-12-13 — FedEx sandbox probed again: two rating backends, labels rated for real
+
+Probed straight through `FedexConnector`, one try per request, from 18:50 to 19:30 local
+time. Captures, with account numbers replaced and label images saved separately, are in
+`.scratch/fedex-sandbox-probe-2026-12-13/`.
+
+**The sandbox has two rating backends, and the request shape picks one.**
+
+- The shape `buildRateApiRequest()` sends in sandbox mode gets the canned July 2023 body
+  again. The 503 from the morning is gone. Each canned reply carries the alert
+  `VIRTUAL.RESPONSE`, "This is a Virtual Response". It answered all 19 times in about
+  0.3 s, whatever the weight or destination.
+- The production shape, with dimensions, a street address and `residential`, misses the
+  canned bodies and reaches what behaves like a real rating engine. When it answers, it
+  rates the parcel sent:
+
+  | Residential, Mountain View CA, from 98072 | Home Delivery | 2Day | Priority Overnight |
+  |---|---|---|---|
+  | 1 lb, 6 × 4 × 2 | $22.00 | $50.70 | $116.28 |
+  | 2.5 lb, 10 × 8 × 6 | $25.93 | $65.60 | $152.67 |
+  | 20 lb, 18 × 14 × 12 | $37.06 | $166.90 | $323.27 |
+
+  Delivery dates count from today: Home Delivery Wed 2026-12-16, overnight Mon
+  2026-12-15. A residential destination gets `GROUND_HOME_DELIVERY` and a commercial one
+  `FEDEX_GROUND`, both with itemized surcharges. Canada got real international rates,
+  `FEDEX_GROUND` to Canada among them, though without delivery dates.
+- **The real engine is down more often than it is up.** In 15 tries 30 s apart it
+  answered 6 times in about 1 s. The other 9 returned `503 SERVICE.UNAVAILABLE.ERROR`
+  after about 12 s, for the same request that had just answered. The canned shape
+  answered every time in the same rounds. September's probes saw the same thing: every
+  shape that missed a canned body got the 503. The adapter's note that the sandbox
+  "rejects otherwise valid dimensions and detailed destination fields" describes this
+  503, not a rejection of those fields.
+
+**Labels are bought from the real engine, and they charge what it quotes.** One label
+per domestic service on the demo's shipping methods, each voided straight away
+(`cancelledShipment: true`):
+
+| Label | Charged | Real-engine quote | Delivery |
+|---|---|---|---|
+| FedEx Ground, commercial NY | $26.30 | $26.30 | 2026-12-21, 5 days |
+| Home Delivery, 2.5 lb | $25.93 | $25.93 | 2026-12-16, 2 days |
+| Home Delivery, 20 lb | $37.06 | $37.06 | 2026-12-16 |
+| Home Delivery, Bangor ME | $35.80 | — | 2026-12-21, 5 days |
+| 2Day | $65.60 | $65.60 | 2026-12-16 |
+| 2Day AM | $77.95 | $77.95 | 2026-12-16 |
+| Priority Overnight | $152.67 | $152.67 | 2026-12-15 |
+| Standard Overnight | $131.47 | $131.47 | 2026-12-15 |
+
+Home Delivery itemizes identically on the quote and the label: base $17.73, fuel $1.35,
+residential $6.45, demand $0.40. `FEDEX_GROUND` to a residence is refused with
+`SERVICETYPEANDADDRESS.MISMATCH`, which `asSandboxHomeDelivery()` already works around.
+The Ship API is also flaky, though less so than rating: 7 of 15 label requests got no
+answer within the connector's 15 s timeout. A retry minutes later went through.
+
+**What this means for the proposal.**
+
+- A stand-in is still needed for rating. The real engine gives honest answers but fails
+  more than half the time, after a 12 s wait, and the canned body is honest about nothing.
+- Labels need no stand-in. Every demo service was accepted, and the label returns a real
+  delivery date and an itemized charge.
+- **The label's charge will not match a stand-in's quote.** `createShipment()` records
+  the label's `totalNetCharge` as the cost, so a stand-in quote of $20 becomes a $25.93
+  cost. That is walkthrough item #5 again, this time on FedEx. It already happens with
+  international stand-in rates and with today's canned domestic body (Home Delivery
+  quoted at $18.10, charged $25.93). Either sandbox mode records the quoted price as the
+  cost, or the stand-in's prices are fitted to the real engine's captures so the gap is
+  small. Fitting cannot cover every lane, so it only narrows the gap.
+- The captures above give the stand-in realistic numbers. Home Delivery and Ground run
+  about $22 at 1 lb, $26 at 2.5 lb and $37 at 20 lb; express services climb much more
+  steeply. Ground is 2 to 5 days by distance.
+
+### 2026-12-13 — decided: a stand-in rate's price is the label's cost
+
+A FedEx label bought from a stand-in rate records the quoted price as its cost, not
+the sandbox label's charge. The sandbox charges the real engine's price, which no
+stand-in can match on every lane, so recording the charge would put walkthrough item
+#5 back on FedEx. Proposal step 1 and the acceptance criteria now say so.
+
+### 2026-12-13 — FedEx stand-in built
+
+`FedexSandboxRates` replaces `FedexSandboxInternationalRates` and quotes every sandbox
+rate, domestic and international. In sandbox mode `FedexAdapter::getRates()` sends no
+rate request, and `prepareRateRequest()` declines.
+
+- Domestic services: Home Delivery to a US residence, otherwise FedEx Ground; Express
+  Saver, 2Day, 2Day A.M., and Standard, Priority and First Overnight. No ground service
+  is quoted in FedEx Express packaging, and the rate carries the packaging type the label
+  declares.
+- The price is base plus a per-pound rate on billable weight (actual or dimensional at
+  139, whichever is greater), times a distance band read from the ZIP codes' first
+  digits, plus $6.45 for a residence. The numbers are fitted to the sandbox engine's
+  quotes from Woodinville. For 2.5 lb in a 10 × 8 × 6 box to Mountain View, Home
+  Delivery quotes $23.95 (engine $25.93) and 2Day $67.05 (engine $65.60).
+- Delivery dates count business days from the ship date, and a weekend ship date counts
+  from the Monday after. Ground takes 2, 4 or 5 days by distance band; express services
+  take their fixed day counts.
+- A label bought on a rate marked `isSandboxStub` records the quoted price as its cost.
+- Not stood in for: Ground Economy (`SMART_POST`), One Rate and Saturday delivery.
+- Removed, because no sandbox rate request is sent any more: the sandbox branches that
+  left dimensions and the street address out of rate requests, `asSandboxHomeDelivery()`,
+  and the handling of the truncated canned body. The tests for those were rewritten to
+  test the stand-in.
+
+Checked against the real sandbox: the adapter quoted seven services in 23 ms with
+2026-12-16 for Home Delivery, and a Home Delivery label bought on that stand-in rate was
+accepted (794922508934, voided), recording $23.95. Script:
+`.scratch/fedex-sandbox-probe-2026-12-13/end-to-end.php`.

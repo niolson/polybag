@@ -318,12 +318,8 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
 
     public function getRates(RateRequest $request, array $serviceCodes): Collection
     {
-        if ($this->quotesInternationalLocally($request)) {
-            return $this->withCatalogIdentity(app(FedexSandboxInternationalRates::class)->ratesFor(
-                $request,
-                $serviceCodes,
-                $this->ratingAccount($request)?->id,
-            ));
+        if ($this->isSandbox()) {
+            return $this->sandboxRates($request, $serviceCodes);
         }
 
         $prepared = $this->prepareRateRequest($request, $serviceCodes);
@@ -355,8 +351,8 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
         }
 
         // Declining to prepare a request sends the caller back to getRates(),
-        // which answers a sandbox international quote without an API call.
-        if ($this->quotesInternationalLocally($request)) {
+        // which answers a sandbox quote without an API call.
+        if ($this->isSandbox()) {
             return null;
         }
 
@@ -456,12 +452,8 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
     }
 
     /**
-     * Build the FedEx rate API request.
-     *
-     * FedEx's sandbox virtualizes request shapes with canned responses and
-     * rejects otherwise valid dimensions and detailed destination fields.
-     * Those fields are omitted only in sandbox; production receives the
-     * complete rating input, including residential classification.
+     * Build the FedEx rate API request. Never sent in sandbox mode, where
+     * {@see FedexSandboxRates} quotes instead.
      */
     private function buildRateApiRequest(RateRequest $request, array $serviceCodes, ?CarrierAccount $account): Rates
     {
@@ -504,9 +496,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                             'units' => 'LB',
                             'value' => $package->weight,
                         ],
-                        ...($this->isSandbox() ? [] : [
-                            'dimensions' => $this->buildDimensions($package),
-                        ]),
+                        'dimensions' => $this->buildDimensions($package),
                         ...$lineItemFields,
                     ],
                 ],
@@ -845,8 +835,13 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                 return ShipResponse::failure('FedEx answered, but the label could not be read. Check FedEx for a label before trying again.');
             }
 
-            $totalCharge = $shipmentData['completedShipmentDetail']['shipmentRating']['shipmentRateDetails'][0]['totalNetCharge']
-                ?? $request->selectedRate->price;
+            // A stand-in rate's price is the cost: the sandbox label charges
+            // what FedEx's sandbox engine would have quoted, which the
+            // stand-in cannot match (`carrier-sandbox-stand-ins/01`).
+            $totalCharge = ! empty($request->selectedRate->metadata['isSandboxStub'])
+                ? $request->selectedRate->price
+                : $shipmentData['completedShipmentDetail']['shipmentRating']['shipmentRateDetails'][0]['totalNetCharge']
+                    ?? $request->selectedRate->price;
 
             return ShipResponse::success(
                 trackingNumber: $trackingNumber,
@@ -1319,19 +1314,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
      */
     private function extractRateDetails(Response $response, RateRequest $request, array $serviceCodes, ?int $carrierAccountId = null): Collection
     {
-        try {
-            $rateReplyDetails = $response->json('output.rateReplyDetails', []);
-        } catch (\JsonException $e) {
-            // One of the FedEx sandbox's canned rate responses is stored cut off
-            // mid-body, Content-Length and all, so it is deterministic and not
-            // worth retrying. Nothing to fix here; just return empty rates.
-            logger()->warning('FedEx rate response could not be decoded — likely truncated sandbox response', [
-                'error' => $e->getMessage(),
-                'body_len' => strlen($response->body()),
-            ]);
-
-            return collect();
-        }
+        $rateReplyDetails = $response->json('output.rateReplyDetails', []);
 
         if (! is_array($rateReplyDetails)) {
             Log::channel('fedex-validation')->warning('FedEx API returned invalid rateReplyDetails', [
@@ -1351,8 +1334,6 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
         $results = collect();
 
         foreach ($rateReplyDetails as $detail) {
-            $detail = $this->asSandboxHomeDelivery($detail, $request);
-
             if (! empty($serviceCodes) && ! in_array($detail['serviceType'] ?? '', $serviceCodes)) {
                 continue;
             }
@@ -1386,28 +1367,6 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
         }
 
         return $results;
-    }
-
-    /**
-     * The sandbox rate request carries no residential flag (see
-     * buildRateApiRequest()), so its canned reply offers FEDEX_GROUND to a
-     * residence. The sandbox Ship API checks the flag the label sends and
-     * refuses that pairing (SERVICETYPEANDADDRESS.MISMATCH), so offer the
-     * ground rate as Home Delivery, as production rating would.
-     *
-     * @param  array<string, mixed>  $detail
-     * @return array<string, mixed>
-     */
-    private function asSandboxHomeDelivery(array $detail, RateRequest $request): array
-    {
-        if (! $this->isSandbox()
-            || ! $request->residential
-            || $request->destinationCountry !== 'US'
-            || ($detail['serviceType'] ?? null) !== 'FEDEX_GROUND') {
-            return $detail;
-        }
-
-        return [...$detail, 'serviceType' => 'GROUND_HOME_DELIVERY', 'serviceName' => 'FedEx Home Delivery®'];
     }
 
     /**
@@ -1514,9 +1473,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                             'units' => 'LB',
                             'value' => $package->weight,
                         ],
-                        ...($this->isSandbox() ? [] : [
-                            'dimensions' => $this->buildDimensions($package),
-                        ]),
+                        'dimensions' => $this->buildDimensions($package),
                     ],
                 ],
                 'shipmentSpecialServices' => [
@@ -1656,13 +1613,6 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
      */
     private function buildRateDestinationAddress(RateRequest $request): array
     {
-        if ($this->isSandbox()) {
-            return [
-                'postalCode' => $request->destinationPostalCode,
-                'countryCode' => $request->destinationCountry,
-            ];
-        }
-
         $streetLines = $this->buildStreetLines(
             $request->destinationStreetAddress,
             $request->destinationStreetAddress2,
@@ -2081,24 +2031,31 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
     }
 
     /**
+     * Sandbox mode's rates, quoted by {@see FedexSandboxRates} without asking
+     * FedEx, in the packaging the request names.
+     *
+     * @param  array<int, string>  $serviceCodes
+     * @return Collection<int, RateResponse>
+     */
+    private function sandboxRates(RateRequest $request, array $serviceCodes): Collection
+    {
+        $packagingType = $this->packagingTypeFor($request->packages[0]->carrierPackaging ?? null);
+
+        return $this->withCatalogIdentity(app(FedexSandboxRates::class)->ratesFor(
+            $request,
+            $serviceCodes,
+            international: $this->isInternational($request),
+            packagingType: $packagingType,
+            packagingRequirement: $this->classifyPackaging(['packagingType' => $packagingType->value]),
+            carrierAccountId: $this->ratingAccount($request)?->id,
+        ));
+    }
+
+    /**
      * Check if the request is for an international destination.
      */
     private function isInternational(RateRequest $request): bool
     {
         return $request->originCountry !== $request->destinationCountry;
-    }
-
-    /**
-     * Whether this rate request has to be quoted locally rather than by FedEx.
-     *
-     * The sandbox rate API answers the request shape built by
-     * {@see self::buildRateApiRequest()} with a canned domestic response and
-     * ignores the addresses in it, so an international destination gets back
-     * domestic services and nothing selectable.
-     * {@see FedexSandboxInternationalRates} stands in for it.
-     */
-    private function quotesInternationalLocally(RateRequest $request): bool
-    {
-        return $this->isSandbox() && $this->isInternational($request);
     }
 }
