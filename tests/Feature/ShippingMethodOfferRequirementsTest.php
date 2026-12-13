@@ -24,6 +24,7 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Models\ShippingMethodPostageSource;
+use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\SettingsService;
@@ -182,6 +183,22 @@ it('buys nothing for an Amazon order whose rates are all late, and names the shi
         ->and($result->message)->toContain('The shipping method "Two Day" requires a rate that arrives by the due-by date')
         ->and($result->message)->toContain('change the requirement on the shipping method')
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
+it('leads with the missing on-time rate, and names a price limit that also withheld a rate once', function (): void {
+    $package = packageForOrderFrom(DataSource::factory()->shopify()->create(), method: ['name' => 'Two Day']);
+    ShippingRule::factory()->priceLimit(5)->create(['name' => 'Price limit']);
+    registerRequirementsAdapter([
+        requirementsRate(6.00, Carbon::parse('+5 days')->toDateString()),
+        requirementsRate(4.00, Carbon::parse('+5 days')->toDateString()),
+    ]);
+
+    $result = autoShipForRequirements($package);
+
+    expect($result->title)->toBe('No On-Time Rates')
+        ->and($result->message)->toStartWith('The shipping method "Two Day" requires a rate that arrives by the due-by date')
+        ->and(substr_count($result->message, '“Price limit”'))->toBe(1)
+        ->and($result->message)->not->toContain('Not bought automatically');
 });
 
 it('buys the cheapest late rate when the method does not exclude late rates', function (DataSource $connection): void {

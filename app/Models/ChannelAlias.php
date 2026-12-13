@@ -34,4 +34,20 @@ class ChannelAlias extends Model
     {
         return $this->belongsTo(Channel::class);
     }
+
+    /**
+     * Put this client's shipments already imported with this reference, and
+     * still without a channel, on this alias's channel, as
+     * {@see ShippingMethodAlias::mapUnmappedShipments()} does for methods.
+     *
+     * @return int The shipments mapped
+     */
+    public function mapUnmappedShipments(): int
+    {
+        return Shipment::query()
+            ->where('channel_reference', $this->reference)
+            ->where('client_id', $this->client_id)
+            ->whereNull('channel_id')
+            ->update(['channel_id' => $this->channel_id]);
+    }
 }

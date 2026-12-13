@@ -4,6 +4,7 @@ namespace App\Filament\Resources\LabelBatchResource\Pages;
 
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Resources\LabelBatchResource;
+use App\Filament\Resources\LabelBatchResource\RelationManagers\LabelBatchItemsRelationManager;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Bus;
@@ -16,6 +17,16 @@ class ViewLabelBatch extends ViewRecord
     protected static string $resource = LabelBatchResource::class;
 
     protected string $view = 'filament.resources.label-batch-resource.pages.view-label-batch';
+
+    /**
+     * The progress poll. The rows are a separate component, so tell it to
+     * re-render in the same tick: polling on its own schedule, it could show
+     * items Processing for a while after the header reads finished.
+     */
+    public function refreshProgress(): void
+    {
+        $this->dispatch(LabelBatchItemsRelationManager::REFRESH_EVENT)->to(LabelBatchItemsRelationManager::class);
+    }
 
     /**
      * Re-render once the browser finishes a batch print run, so the printed counts

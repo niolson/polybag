@@ -667,12 +667,6 @@ parameters:
 			path: app/Filament/Resources/LabelBatchResource/Pages/ViewLabelBatch.php
 
 		-
-			message: '#^Call to an undefined method Illuminate\\Database\\Eloquent\\Model\:\:isComplete\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Filament/Resources/LabelBatchResource/RelationManagers/LabelBatchItemsRelationManager.php
-
-		-
 			message: '#^Cannot access property \$id on Illuminate\\Database\\Eloquent\\Model\|int\|string\.$#'
 			identifier: property.nonObject
 			count: 1

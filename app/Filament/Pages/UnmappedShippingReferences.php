@@ -122,19 +122,11 @@ class UnmappedShippingReferences extends Page implements HasTable
                         $reference = $record->shipping_method_reference;
                         $shippingMethodId = $data['shipping_method_id'];
 
-                        ShippingMethodAlias::create([
+                        $updated = ShippingMethodAlias::create([
                             'client_id' => $record->client_id,
                             'reference' => $reference,
                             'shipping_method_id' => $shippingMethodId,
-                        ]);
-
-                        $updated = Shipment::where('shipping_method_reference', $reference)
-                            ->where('client_id', $record->client_id)
-                            ->whereNull('shipping_method_id')
-                            // A query-builder update skips the model's saving hook, so clear
-                            // the validation attempt here: a carrier validator the new
-                            // method allows should get its turn on the schedule.
-                            ->update(['shipping_method_id' => $shippingMethodId, 'validation_attempted_at' => null]);
+                        ])->mapUnmappedShipments();
 
                         Notification::make()
                             ->success()

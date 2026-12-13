@@ -298,13 +298,23 @@ readonly class UnattendedRateSelection
             $sentences[] = 'Not bought automatically: '.(count($this->withholdingRuleNames) === 1 ? 'rule' : 'rules')." {$quoted($this->withholdingRuleNames)}.";
         }
 
-        $reason = implode(' ', $sentences);
+        return trim(implode(' ', $sentences).' '.$this->blindPriceLimitNote());
+    }
+
+    /**
+     * "Shopify Shipping skipped: rule “Over $40” sets a price limit, and a
+     * Shopify Shipping label has no price until it is bought." One sentence
+     * per blind purchase a price limit stopped; empty when none did.
+     */
+    public function blindPriceLimitNote(): string
+    {
+        $sentences = [];
 
         foreach ($this->blindOffersStoppedByPriceLimits as $source => $rule) {
-            $reason .= " {$source} skipped: rule “{$rule}” sets a price limit, and a {$source} label has no price until it is bought.";
+            $sentences[] = "{$source} skipped: rule “{$rule}” sets a price limit, and a {$source} label has no price until it is bought.";
         }
 
-        return $reason;
+        return implode(' ', $sentences);
     }
 
     public function notAllowedAnything(): bool

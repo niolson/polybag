@@ -244,7 +244,7 @@ class UnattendedRateSelector
             return $withheld($rule);
         };
 
-        $deadline = $package->shipment->getDeliverByDate();
+        $deadline = $package->shipment->getDeliverByDate($package->location_id);
         $requirements = $this->offerRequirementsFor($package);
 
         // Phase 2 runs lazily on first need (skipped when a top-priority blind
@@ -684,6 +684,16 @@ class UnattendedRateSelector
         ]);
 
         $generic = $refusal->title === self::ATTENDED_SHIPPING_REQUIRED;
+
+        // A specific reason, such as no on-time rate, is what stopped the
+        // purchase, so it leads. The rules that also withheld offers are
+        // named once, by the trace refusal() appends, rather than first.
+        if (! $generic && $selection->trace->shortForm() !== null) {
+            return PackageShippingResult::attendedSelectionRequired(
+                (string) $refusal->title,
+                trim((string) $refusal->message.' '.$selection->blindPriceLimitNote()),
+            );
+        }
 
         return PackageShippingResult::attendedSelectionRequired(
             $generic ? ($selection->heldForPersonOnly() ? 'Held for a Person' : 'Not Bought Automatically') : (string) $refusal->title,

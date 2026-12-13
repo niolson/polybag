@@ -1,6 +1,6 @@
 <x-filament-panels::page>
     @unless($this->record->isComplete())
-        <div wire:poll.2s="$refresh"></div>
+        <div wire:poll.2s="refreshProgress"></div>
     @endunless
 
     <x-qz-tray />

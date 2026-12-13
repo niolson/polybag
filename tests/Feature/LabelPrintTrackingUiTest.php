@@ -5,6 +5,7 @@ use App\Enums\PackageStatus;
 use App\Enums\Role;
 use App\Filament\Resources\LabelBatchResource\Pages\ListLabelBatches;
 use App\Filament\Resources\LabelBatchResource\Pages\ViewLabelBatch;
+use App\Filament\Resources\LabelBatchResource\RelationManagers\LabelBatchItemsRelationManager;
 use App\Filament\Resources\PackageResource\Pages\ListPackages;
 use App\Models\LabelBatch;
 use App\Models\LabelBatchItem;
@@ -271,4 +272,33 @@ it('does not call a finished batch stalled', function (): void {
     $this->travel(5)->minutes();
 
     expect($batch->fresh()->isStalled())->toBeFalse();
+});
+
+it('refreshes the batch rows each time the batch page polls its progress', function (): void {
+    $batch = LabelBatch::factory()->create(['status' => LabelBatchStatus::Processing, 'total_shipments' => 1]);
+
+    $page = Livewire::test(ViewLabelBatch::class, ['record' => $batch->id])
+        ->assertSeeHtml('wire:poll.2s="refreshProgress"');
+
+    $batch->update(['status' => LabelBatchStatus::Completed, 'successful_shipments' => 1, 'completed_at' => now()]);
+
+    $page->call('refreshProgress')
+        ->assertDispatchedTo(LabelBatchItemsRelationManager::class, LabelBatchItemsRelationManager::REFRESH_EVENT)
+        ->assertDontSeeHtml('wire:poll.2s="refreshProgress"');
+});
+
+it('shows a row printed once the browser reports the print run finished', function (): void {
+    $batch = LabelBatch::factory()->create(['status' => LabelBatchStatus::Completed, 'total_shipments' => 1, 'successful_shipments' => 1]);
+    $package = Package::factory()->shipped()->create(['label_printed_at' => null]);
+    LabelBatchItem::factory()->success()->create(['label_batch_id' => $batch->id, 'package_id' => $package->id]);
+
+    $rows = Livewire::test(LabelBatchItemsRelationManager::class, [
+        'ownerRecord' => $batch,
+        'pageClass' => ViewLabelBatch::class,
+    ])->assertDontSee('Last printed');
+
+    $package->update(['label_printed_at' => now()]);
+
+    $rows->dispatch('batch-print-finished')
+        ->assertSee('Last printed');
 });

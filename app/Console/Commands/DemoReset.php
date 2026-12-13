@@ -85,8 +85,11 @@ class DemoReset extends Command
     /**
      * The checkout labels the synthetic order database (polybag-demo-data-tools)
      * writes into `shipments.shipping_method`, and the starter method each one
-     * means. The fabricated history ships on these directly; the open orders
-     * import unmapped, so the presenter maps them on Map Shipping References.
+     * means. The fabricated history ships on these directly. Every one but
+     * DEMO_UNMAPPED_REFERENCE is mapped by an alias before the import, so the
+     * open orders arrive ready to pack; that one is left for the presenter to
+     * map on Map Shipping References, which shows that an unknown reference
+     * does not stop an import.
      *
      * @var array<string, string>
      */
@@ -96,6 +99,12 @@ class DemoReset extends Command
         'Overnight Shipping' => 'Overnight',
         'International Shipping' => 'International Economy',
     ];
+
+    /**
+     * The demo reference whose open orders import unmapped, for the presenter
+     * to map. One of DEMO_SHIPPING_REFERENCES.
+     */
+    public const DEMO_UNMAPPED_REFERENCE = 'Overnight Shipping';
 
     /**
      * Starter method name => the services its history ships on, each weighted
@@ -172,16 +181,19 @@ class DemoReset extends Command
         }
 
         $this->truncateTransactionalTables();
-        $removedAliases = $this->removeDemoShippingAliases();
+        $this->removeDemoShippingAliases();
+        $mappedReferences = $this->mapDemoShippingReferences();
         $this->ensureChannelAliases($record, $from, $mapping);
         $this->ensureBillingRates();
 
         $result = $this->timed('Import', fn (): ImportResult => ShipmentImportService::forSource($source, $record)->import());
         $this->components->twoColumnDetail('Shipments imported', (string) $result->shipmentsCreated);
 
-        if ($removedAliases > 0) {
-            $this->components->twoColumnDetail('Demo shipping aliases removed', "{$removedAliases}, so the open orders are there to map");
-        }
+        $this->components->twoColumnDetail(
+            'Demo shipping references',
+            ($mappedReferences === [] ? 'none mapped' : 'mapped '.implode(', ', $mappedReferences))
+                .'; '.self::DEMO_UNMAPPED_REFERENCE.' left to map',
+        );
 
         if ($result->errors !== []) {
             $this->warn(count($result->errors).' import error(s); first: '.$result->errors[0]);
@@ -616,14 +628,36 @@ class DemoReset extends Command
     }
 
     /**
-     * Delete every client's alias for a demo reference, mapped by a presenter
-     * in the last demo, so this one starts with its open orders unmapped.
+     * Delete every client's alias for a demo reference, including the one a
+     * presenter mapped in the last demo, so this one starts the same way.
      */
-    private function removeDemoShippingAliases(): int
+    private function removeDemoShippingAliases(): void
     {
-        return ShippingMethodAlias::query()
+        ShippingMethodAlias::query()
             ->whereIn('reference', array_keys(self::DEMO_SHIPPING_REFERENCES))
             ->delete();
+    }
+
+    /**
+     * Give every client an alias for each demo reference but
+     * DEMO_UNMAPPED_REFERENCE, to the starter method it means, where that
+     * method exists.
+     *
+     * @return list<string> The references mapped
+     */
+    private function mapDemoShippingReferences(): array
+    {
+        $methods = collect($this->demoShippingMethodIds())->except(self::DEMO_UNMAPPED_REFERENCE);
+
+        Client::query()->each(function (Client $client) use ($methods): void {
+            $methods->each(fn (int $methodId, string $reference): ShippingMethodAlias => ShippingMethodAlias::create([
+                'client_id' => $client->id,
+                'reference' => $reference,
+                'shipping_method_id' => $methodId,
+            ]));
+        });
+
+        return $methods->keys()->all();
     }
 
     /**

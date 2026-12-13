@@ -26,6 +26,7 @@ use App\Services\ExchangeRates\ShipmentAmountConverter;
 use App\Services\PhoneParserService;
 use App\Services\PickBatchService;
 use App\Services\SettingsService;
+use App\Services\ShipDateService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -778,8 +779,17 @@ class Shipment extends Model
      * Calculate the deliver-by deadline for this shipment.
      *
      * Priority: explicit deliver_by date > calculated from commitment_days > null.
+     *
+     * Commitment days are business days of transit, counted from the next
+     * weekday at the Package's location (today, if today is one), not from the
+     * UTC date: an order packed on a Saturday counts from Monday, so a five-day
+     * commitment runs to the following Monday and a Saturday delivery that
+     * week is on time. One deadline serves every rate, so a carrier's own
+     * pickup days, cutoff and End of Day do not move it.
+     *
+     * @param  int|null  $locationId  The Package's location, whose timezone and next ship date the count starts from; the Shipment's own location, else the default, when null
      */
-    public function getDeliverByDate(): ?Carbon
+    public function getDeliverByDate(?int $locationId = null): ?Carbon
     {
         // 1. Explicit deliver_by date on the shipment
         if ($this->deliver_by) {
@@ -789,7 +799,8 @@ class Shipment extends Model
         // 2. Calculated from ShippingMethod.commitment_days
         $commitmentDays = $this->shippingMethod?->commitment_days;
         if ($commitmentDays) {
-            $date = Carbon::today();
+            $shipDate = app(ShipDateService::class)->getShipDate(null, $locationId ?? $this->location_id);
+            $date = Carbon::parse($shipDate->toDateString());
             $added = 0;
             while ($added < $commitmentDays) {
                 $date->addDay();

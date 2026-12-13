@@ -11,6 +11,7 @@ use App\Models\Manifest;
 use App\Models\Package;
 use App\Models\ScanFormRequest;
 use App\Services\ManifestService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -403,4 +404,29 @@ it('reports the detail of each USPS error rather than its status text', function
         ->and($result->errorMessage)->toContain('error 400')
         ->and($result->errorMessage)->toContain('more information is needed')
         ->and($result->errorMessage)->not->toContain('Bad Request');
+});
+
+it('files a manifest made without a ship date under today at the location, not the UTC date', function (): void {
+    // Thursday evening in Los Angeles is already Friday in UTC.
+    $this->travelTo(CarbonImmutable::parse('2026-12-10 20:31', 'America/Los_Angeles'));
+    Location::query()->where('is_default', true)->update(['timezone' => 'America/Los_Angeles']);
+
+    $carrier = Carrier::firstOrCreate(['name' => 'USPS']);
+    $account = CarrierAccount::create([
+        'carrier_id' => $carrier->id,
+        'name' => 'USPS Account',
+        'active' => true,
+        'credentials' => ['crid' => 'test_crid'],
+        'secret_credentials' => ['client_id' => 'test_client_id', 'client_secret' => 'test_client_secret'],
+    ]);
+    $package = Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'tracking_number' => '9400111111111111111111',
+        'carrier_account_id' => $account->id,
+    ]);
+
+    fakeUspsScanForm([$account->id]);
+
+    expect(app(ManifestService::class)->createManifest('USPS', collect([$package]))->success)->toBeTrue()
+        ->and(CarbonImmutable::parse(Manifest::sole()->manifest_date)->toDateString())->toBe('2026-12-10');
 });

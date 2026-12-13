@@ -45,7 +45,7 @@ class EndOfDay extends Page
 
     protected string $view = 'filament.pages.end-of-day';
 
-    /** @var array<int, array{carrier_id: int, carrier: string, label: string, package_count: int, unmanifested_count: int, supports_manifest: bool, ship_date: string, next_ship_date: string}> */
+    /** @var array<int, array{carrier_id: int, carrier: string, label: string, package_count: int, unmanifested_count: int, supports_manifest: bool, ship_date: string, next_ship_date: string, can_end_day: bool}> */
     public array $carrierSummary = [];
 
     public ?int $locationId = null;
@@ -167,6 +167,10 @@ class EndOfDay extends Page
                     'supports_manifest' => $supportsManifest,
                     'ship_date' => $shipDate->format('M j'),
                     'next_ship_date' => $nextShipDate->format('M j'),
+                    // Ending the day moves labels from today to the next pickup;
+                    // once they are already dated for a later day (a weekend,
+                    // past the cutoff, or ended already) it would change nothing.
+                    'can_end_day' => $shipDate->isSameDay($shipDateService->today($locationId)),
                 ];
             })
             ->filter()
@@ -239,7 +243,7 @@ class EndOfDay extends Page
 
     /**
      * @param  array<string, mixed>  $arguments
-     * @return array{carrier_id: int, carrier: string, label: string, package_count: int, unmanifested_count: int, supports_manifest: bool, ship_date: string, next_ship_date: string}|null
+     * @return array{carrier_id: int, carrier: string, label: string, package_count: int, unmanifested_count: int, supports_manifest: bool, ship_date: string, next_ship_date: string, can_end_day: bool}|null
      */
     private function summaryFor(array $arguments): ?array
     {

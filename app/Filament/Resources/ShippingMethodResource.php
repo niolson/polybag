@@ -53,7 +53,7 @@ class ShippingMethodResource extends Resource
                             ->suffix('business days')
                             ->placeholder('None')
                             ->live(onBlur: true)
-                            ->helperText('Used when an order has no deliver-by date, counted from label purchase. Automation buys the cheapest on-time rate.'),
+                            ->helperText('Used when an order has no deliver-by date, counted from the next weekday it can ship. Automation buys the cheapest on-time rate.'),
                         // `excludes_late_rates` only decides the fallback: an
                         // on-time rate always outranks a late one whenever
                         // there is a due-by date (RateSelector::classify()).
