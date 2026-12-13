@@ -90,11 +90,32 @@ it('buys in whichever format this workstation can still print', function (): voi
         ->and($page->script('PrinterSettings.hasLabelPrinter()'))->toBeFalse();
 });
 
-it('lets a stale label printer be cleared by saving with none selected', function (): void {
+it('keeps saved printers intact when saving while QZ Tray is unavailable', function (): void {
     $page = visit('/device-settings');
 
-    // A printer QZ Tray no longer lists: the select cannot show it, so the only
-    // thing the operator can do is save with nothing chosen.
+    $page->script("
+        localStorage.clear();
+        localStorage.setItem('rawLabelPrinter', 'ZDesigner ZD421');
+        localStorage.setItem('imageLabelPrinter', 'Rollo');
+        localStorage.setItem('labelFormat', 'zpl');
+    ");
+
+    $page->navigate('/device-settings');
+
+    $page->click('#save-settings')
+        ->assertSee('Saved.')
+        ->assertSee('Existing printer selections were kept unchanged');
+
+    expect($page->script('localStorage.getItem("rawLabelPrinter")'))->toBe('ZDesigner ZD421')
+        ->and($page->script('localStorage.getItem("imageLabelPrinter")'))->toBe('Rollo')
+        ->and($page->script('PrinterSettings.hasLabelPrinter()'))->toBeTrue();
+});
+
+it('lets a stale label printer be cleared once QZ Tray loads the printer list and updates QZ status on refresh', function (): void {
+    $page = visit('/device-settings');
+
+    // A printer QZ Tray no longer lists: once QZ connects and populates the
+    // dropdowns, saving with nothing chosen clears the stale key.
     $page->script("
         localStorage.clear();
         localStorage.setItem('rawLabelPrinter', 'Renamed Queue');
@@ -103,12 +124,55 @@ it('lets a stale label printer be cleared by saving with none selected', functio
 
     $page->navigate('/device-settings');
 
+    $page->script(<<<'JS'
+        window.qz = {
+            security: {
+                setCertificatePromise() {},
+                setSignatureAlgorithm() {},
+                setSignaturePromise() {},
+            },
+            websocket: {
+                isActive: () => true,
+                connect: () => Promise.resolve(),
+            },
+            printers: {
+                find: () => Promise.resolve(['Other Printer']),
+            },
+        };
+    JS);
+
+    $page->click('#refresh-printers')
+        ->assertSee('Connected to QZ Tray');
+
     $page->click('#save-settings')
         ->assertSee('Saved.')
         ->assertSee('No Label Printer');
 
     expect($page->script('localStorage.getItem("rawLabelPrinter")'))->toBeNull()
         ->and($page->script('PrinterSettings.hasLabelPrinter()'))->toBeFalse();
+});
+
+it('converts HID kilogram readings (unit 3) to pounds for both WebHID and QZ Tray', function (): void {
+    $page = visit('/device-settings');
+
+    [$webHidWeight, $qzWeight] = $page->script(<<<'JS'
+        (() => {
+            // 2.50 kg = 250 * 10^-2 kg => ~5.51156 lbs (HID status 4 = stable, unit 3 = kg, scale -2 = 0xFE, 250 = 0x00FA)
+            const view = new DataView(new ArrayBuffer(5));
+            view.setUint8(0, 4);
+            view.setUint8(1, 3);
+            view.setUint8(2, 254);
+            view.setUint16(3, 250, true);
+            const webHid = ScaleUtils.parseWebHidData(view);
+
+            const qzHex = ScaleUtils.parseHexScaleData(['03', '04', '03', 'FE', 'FA', '00']);
+
+            return [Number(webHid.weight.toFixed(2)), Number(qzHex.weight.toFixed(2))];
+        })()
+    JS);
+
+    expect($webHidWeight)->toBe(5.51)
+        ->and($qzWeight)->toBe(5.51);
 });
 
 it('sends the HID POS zero feature report through WebHID', function (): void {

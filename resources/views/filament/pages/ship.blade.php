@@ -34,6 +34,8 @@
                 },
 
                 handleGlobalKey(e) {
+                    if (e.ctrlKey || e.altKey || e.metaKey) return;
+
                     const el = document.activeElement;
                     const tag = el?.tagName ?? '';
                     const type = (el?.type ?? '').toLowerCase();
@@ -47,6 +49,7 @@
                         clearTimeout(this._scanTimeout);
                         // The one command sheet barcode that applies here (ADR-0007).
                         if (trimmed.toUpperCase() === @js(\App\Services\Scanning\ScanCode::forCommand(\App\Enums\ScanCommand::Ship))) {
+                            e.preventDefault();
                             this.clickShipButton();
                         }
                         return;

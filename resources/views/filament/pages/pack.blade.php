@@ -54,12 +54,64 @@
                     this.$watch(field, () => this.queueSave());
                 }
 
-                // Auto-connect scale: WebHID can connect immediately, QZ Tray must wait
-                if (ScaleUtils.backend === 'webhid') {
-                    this.autoConnectScale();
-                } else {
-                    document.addEventListener('qz-tray:connected', () => this.autoConnectScale());
+                ScaleUtils.autoConnect({
+                    onConnect: () => {
+                        this.scaleConnected = true;
+                    },
+                    onReading: (result) => {
+                        this.scaleStable = result.isStable;
+                        this.scaleUnderZero = result.weight < 0;
+                        this.scaleReadingIsZero = result.isStable && result.weight >= 0 && result.weight.toFixed(2) === '0.00';
+                        const formatted = result.weight.toFixed(2);
+                        if (formatted !== this.lastScaleWeight) {
+                            this.lastScaleWeight = formatted;
+                            this.weight = formatted;
+                        }
+                    },
+                    onDisconnect: () => {
+                        if (this.lastScaleWeight !== null && String(this.weight) === this.lastScaleWeight) {
+                            this.weight = '';
+                        }
+                        this.scaleConnected = false;
+                        this.scaleStable = true;
+                        this.scaleUnderZero = false;
+                        this.scaleReadingIsZero = false;
+                        this.lastScaleWeight = null;
+                        new FilamentNotification()
+                            .title('Scale Disconnected')
+                            .body('The USB scale disconnected. Reconnect it or type the package weight.')
+                            .warning()
+                            .send();
+                    },
+                });
+            },
+
+            resetForNextShipment() {
+                clearTimeout(this.saveTimer);
+                // Clear hasShipment first so the watchers below never queue a stale saveDraft().
+                this.hasShipment = false;
+                this.packingItems = [];
+                this.boxSizeId = null;
+                this.weight = '';
+                this.lastScaleWeight = null;
+                this.height = '';
+                this.width = '';
+                this.length = '';
+                this.hasDraft = false;
+                this.draftSavedAt = null;
+                this.pendingTransparencyKey = null;
+                this.transparencyInput = '';
+                this.showTransparencyModal = false;
+                this.misScan = null;
+                this.misScanRefused = 0;
+                this.input = '';
+
+                const packPath = new URL(@js(\App\Filament\Pages\Pack::getUrl()), window.location.origin).pathname;
+                if (window.location.pathname !== packPath) {
+                    window.history.replaceState(window.history.state, '', packPath);
                 }
+
+                this.$nextTick(() => this.$refs.scanInput?.focus());
             },
 
             handleScan() {
@@ -518,28 +570,6 @@
                 }
             },
 
-            async autoConnectScale() {
-                const deviceInfo = ScaleUtils.getScaleDeviceInfo();
-                if (!deviceInfo) return;
-
-                try {
-                    await ScaleUtils.claimScale();
-                    await ScaleUtils.startScaleStream((result) => {
-                        this.scaleStable = result.isStable;
-                        this.scaleUnderZero = result.weight < 0;
-                        this.scaleReadingIsZero = result.isStable && result.weight >= 0 && result.weight.toFixed(2) === '0.00';
-                        const formatted = result.weight.toFixed(2);
-                        if (formatted !== this.lastScaleWeight) {
-                            this.lastScaleWeight = formatted;
-                            this.weight = formatted;
-                        }
-                    });
-                    this.scaleConnected = true;
-                } catch (error) {
-                    console.error('Failed to auto-connect scale:', error);
-                }
-            },
-
             handleGlobalKey(e) {
                 // Enter with focus off the scan input (after a click on the
                 // overlay, say) still answers the mis-scan alert.
@@ -569,6 +599,7 @@
                 this.$refs.scanInput?.focus();
             },
         }"
+        @pack-shipment-reset.window="resetForNextShipment()"
         @focus-scan-input.window="$nextTick(() => { input = ''; $refs.scanInput.focus(); })"
         @keydown.window="handleGlobalKey($event)"
         @keydown.f12.window.prevent="shipPackage()"

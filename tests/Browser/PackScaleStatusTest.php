@@ -1,6 +1,9 @@
 <?php
 
 use App\Enums\Role;
+use App\Models\BoxSize;
+use App\Models\Shipment;
+use App\Models\ShipmentItem;
 use App\Models\User;
 
 /**
@@ -57,6 +60,127 @@ it('keeps the measurements in place as the too-light message comes and goes', fu
         ->and($weighedText)->toBe('')
         ->and($weighedHeight)->toBe($tooLightHeight)
         ->and($weighedHeight)->toBeGreaterThan(0);
+
+    $page->assertNoJavaScriptErrors();
+});
+
+it('re-initializes the QZ Tray scale backend when qz-tray:connected fires on Pack and clears stale weight on disconnect', function (): void {
+    $page = visit('/pack');
+
+    $page->script(<<<'JS'
+        localStorage.setItem('scaleBackend', 'qztray');
+        localStorage.setItem('scaleVendorId', '0x0EB8');
+        localStorage.setItem('scaleProductId', '0xF000');
+    JS);
+
+    $page->navigate('/pack');
+
+    $result = $page->script(<<<'JS'
+        (async () => {
+            // Simulate ScaleUtils.initBackend() having run before deferred qz.js loaded.
+            ScaleUtils.backend = 'none';
+
+            let hidCallback = null;
+            let claims = 0;
+            let closes = 0;
+            let releases = 0;
+            window.qz = {
+                websocket: { isActive: () => true },
+                hid: {
+                    claimDevice: () => { claims++; return Promise.resolve(); },
+                    setHidCallbacks: (cb) => { hidCallback = cb; },
+                    openStream: () => Promise.resolve(),
+                    closeStream: () => { closes++; return Promise.resolve(); },
+                    releaseDevice: () => { releases++; return Promise.resolve(); },
+                },
+            };
+
+            const pack = Alpine.$data(document.querySelector('[x-data*="scaleConnected"]'));
+            document.dispatchEvent(new CustomEvent('qz-tray:connected'));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            // A second qz-tray:connected while already streaming must not double-claim.
+            document.dispatchEvent(new CustomEvent('qz-tray:connected'));
+            await new Promise((resolve) => setTimeout(resolve, 25));
+
+            // Feed a stable 2.00 lb reading (unit 12 = 0x0C, scale -2 = 0xFE, 200 = 0x00C8)
+            hidCallback({ type: 'RECEIVE', output: ['03', '04', '0C', 'FE', 'C8', '00'] });
+            await Alpine.nextTick();
+
+            const connectedState = [ScaleUtils.backend, pack.scaleConnected, pack.weight, claims];
+
+            // Simulate unplugging the USB scale — must release the QZ HID device so a later reconnect works.
+            hidCallback({ type: 'ERROR', exception: 'Device disconnected' });
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            await Alpine.nextTick();
+
+            const afterDisconnect = [pack.scaleConnected, pack.weight, closes, releases];
+
+            // Reconnecting after disconnect should claim again cleanly.
+            document.dispatchEvent(new CustomEvent('qz-tray:connected'));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+
+            return {
+                connectedState,
+                afterDisconnect,
+                reconnected: [pack.scaleConnected, claims],
+            };
+        })()
+    JS);
+
+    expect($result['connectedState'])->toBe(['qztray', true, '2.00', 1])
+        ->and($result['afterDisconnect'])->toBe([false, '', 1, 1])
+        ->and($result['reconnected'])->toBe([true, 2]);
+
+    $page->assertNoJavaScriptErrors();
+});
+
+it('resets Alpine packing state and URL when Auto Ship resets Pack for the next shipment', function (): void {
+    $shipment = Shipment::factory()->create();
+    ShipmentItem::factory()->create(['shipment_id' => $shipment->id, 'quantity' => 1]);
+    BoxSize::factory()->create(['active' => true]);
+
+    $page = visit("/pack/{$shipment->id}");
+
+    $state = $page->script(<<<'JS'
+        (async () => {
+            const pack = Alpine.$data(document.querySelector('[x-data*="scaleConnected"]'));
+            pack.weight = '1.50';
+            pack.height = '4';
+            pack.width = '6';
+            pack.length = '8';
+            pack.hasDraft = true;
+            pack.packingItems.forEach((item) => { item.packed = item.quantity; });
+            await Alpine.nextTick();
+
+            const readyBefore = pack.isReadyToShip();
+
+            window.dispatchEvent(new CustomEvent('pack-shipment-reset'));
+            await Alpine.nextTick();
+
+            return {
+                readyBefore,
+                hasShipment: pack.hasShipment,
+                packingItemsCount: pack.packingItems.length,
+                boxSizeId: pack.boxSizeId,
+                weight: pack.weight,
+                hasDraft: pack.hasDraft,
+                readyAfter: pack.isReadyToShip(),
+                pathname: window.location.pathname,
+            };
+        })()
+    JS);
+
+    expect($state)->toBe([
+        'readyBefore' => true,
+        'hasShipment' => false,
+        'packingItemsCount' => 0,
+        'boxSizeId' => null,
+        'weight' => '',
+        'hasDraft' => false,
+        'readyAfter' => false,
+        'pathname' => '/pack',
+    ]);
 
     $page->assertNoJavaScriptErrors();
 });
