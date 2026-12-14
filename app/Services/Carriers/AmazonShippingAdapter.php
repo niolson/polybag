@@ -370,6 +370,7 @@ class AmazonShippingAdapter implements AsyncRateQuoting, CarrierPolicy, Recovers
                 [$rate, $service] = $pair;
 
                 $price = round((float) ($rate['totalCharge']['value'] ?? 0), 2);
+                $billableWeight = $this->billedWeightPounds($rate);
                 $packagingRequirement = PackagingRequirement::shipperPackaging();
 
                 $offer = $offerStore->issue($package, new OfferDraft(
@@ -393,6 +394,7 @@ class AmazonShippingAdapter implements AsyncRateQuoting, CarrierPolicy, Recovers
                     marketplace: $marketplace,
                     carrierId: $service->carrier_id,
                     carrierServiceId: $service->id,
+                    billableWeight: $billableWeight,
                     // No quote fingerprint here, for the reason the Buy
                     // Shipping adapter gives: `ShippingRateService` stamps
                     // the package-level one when it logs the quote.
@@ -409,6 +411,7 @@ class AmazonShippingAdapter implements AsyncRateQuoting, CarrierPolicy, Recovers
                     packagingRequirement: $packagingRequirement,
                     carrierServiceId: $service->id,
                     carrierId: $service->carrier_id,
+                    billableWeight: $billableWeight,
                 );
             })
             ->values();

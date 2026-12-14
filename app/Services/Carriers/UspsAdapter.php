@@ -507,6 +507,16 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
                     'destinationEntryFacilityType' => $rate['destinationEntryFacilityType'],
                 ];
 
+                // USPS Prices v3 echoes the unrounded input weight in `weight`
+                // on every rate and only reports a separate DIM weight in
+                // `dimensionalWeight` (pounds) when DIM applies (> 1 ft³).
+                // USPS bills the greater of that and the actual weight rounded
+                // up to the pound, so a heavy parcel is billed on its weight.
+                $dimWeight = $rate['dimensionalWeight'] ?? null;
+                $billableWeight = is_numeric($dimWeight) && (float) $dimWeight > 0
+                    ? round(max((float) $dimWeight, ceil($package->weight)), 2)
+                    : null;
+
                 $results->push(new RateResponse(
                     carrier: Carrier::USPS,
                     serviceCode: $rate['mailClass'],
@@ -517,6 +527,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
                     metadata: $metadata,
                     packagingRequirement: $this->classifyPackaging($metadata),
                     carrierAccountId: $account?->id,
+                    billableWeight: $billableWeight,
                 ));
             }
         }
@@ -1928,9 +1939,9 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
     private const SHIPPER_PACKAGING_INDICATORS = [
         'USPS_GROUND_ADVANTAGE' => self::DOMESTIC_PARCEL_INDICATORS,
         'PRIORITY_MAIL' => self::DOMESTIC_PARCEL_INDICATORS,
-        'PRIORITY_MAIL_EXPRESS' => ['PA'],
+        'PRIORITY_MAIL_EXPRESS' => ['PA', 'DR'],
         'MEDIA_MAIL' => ['SP'],
-        'PARCEL_SELECT' => ['SP'],
+        'PARCEL_SELECT' => ['SP', 'DR'],
         'FIRST-CLASS_PACKAGE_INTERNATIONAL_SERVICE' => ['SP'],
         'PRIORITY_MAIL_INTERNATIONAL' => ['SP'],
         'PRIORITY_MAIL_EXPRESS_INTERNATIONAL' => ['PA'],
@@ -1941,6 +1952,12 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
      */
     private const DOMESTIC_PARCEL_INDICATORS = [
         'SP',
+        // Dimensional Rectangular: USPS replaces `SP`/`PA` with `DR` (and `DN`)
+        // when a parcel over 1 ft³ hits dimensional weight (`billable-weight/01`).
+        // `DN` (Dimensional Nonrectangular, 0.785× formula) is deliberately
+        // excluded so rectangular parcels are never quoted at the cheaper
+        // nonrectangular rate.
+        'DR',
         ...self::BOX_RATE_INDICATORS,
         ...self::SOFT_PACK_RATE_INDICATORS,
     ];
@@ -1995,10 +2012,11 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
     private const FLAT_RATE_ENVELOPE_INDICATORS = ['FE', 'FA', 'FP', 'E4', 'E6'];
 
     /**
-     * Single-piece indicators, valid for all package types once their mail
-     * class has admitted them: `SP`, and `PA` for Priority Mail Express.
+     * Single-piece and dimensional-rectangular indicators, valid for all
+     * package types once their mail class has admitted them: `SP`, `PA` for
+     * Priority Mail Express, and `DR` when a parcel > 1 ft³ hits DIM weight.
      */
-    private const UNIVERSAL_RATE_INDICATORS = ['SP', 'PA'];
+    private const UNIVERSAL_RATE_INDICATORS = ['SP', 'PA', 'DR'];
 
     /**
      * @param  array<string, mixed>  $trackingDetail

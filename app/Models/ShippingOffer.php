@@ -54,6 +54,7 @@ use Illuminate\Support\Str;
  * @property Carbon|null $purchase_failed_at
  * @property Carbon|null $recovery_unanswered_at
  * @property array<string, mixed>|null $declared_customs_terms
+ * @property string|null $billable_weight
  */
 class ShippingOffer extends Model
 {
@@ -73,6 +74,7 @@ class ShippingOffer extends Model
         'service_name',
         'price',
         'currency',
+        'billable_weight',
         'rate_metadata',
         'purchase_context',
         'environment',
@@ -99,6 +101,7 @@ class ShippingOffer extends Model
             'postage_source' => PostageSource::class,
             'environment' => SourceEnvironment::class,
             'price' => 'decimal:2',
+            'billable_weight' => 'decimal:2',
             'rate_metadata' => 'array',
             'purchase_context' => 'encrypted:array',
             'declared_customs_terms' => 'array',

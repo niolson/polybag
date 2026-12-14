@@ -56,6 +56,10 @@ it('carries nothing that could buy a label on its own', function (): void {
         // reads browser state, and a purchase restores its rate from the
         // offer (`carrier-catalog-reset/04`).
         'contentRestricted',
+        // The weight the carrier bills, for the Ship page's dimensional
+        // note. Display only: the Label takes it from the offer
+        // (`billable-weight/01`).
+        'billableWeight',
     ]);
 });
 

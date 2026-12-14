@@ -685,6 +685,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
                 $serviceName = $mapped->name ?? (string) ($rate['serviceName'] ?? $serviceId);
                 $price = round((float) ($rate['totalCharge']['value'] ?? 0), 2);
                 $currency = (string) ($rate['totalCharge']['unit'] ?? 'USD');
+                $billableWeight = $this->billedWeightPounds($rate);
 
                 // Stored with the offer so the purchase re-classifies from
                 // server-side data, never from the browser.
@@ -713,6 +714,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
                     marketplace: $marketplace,
                     carrierId: $normalizedCarrierId,
                     carrierServiceId: $carrierServiceId,
+                    billableWeight: $billableWeight,
                     // No quote fingerprint here: the request in hand is the
                     // per-carrier one, with codes Amazon cannot express
                     // dropped, and would not match the package-level request
@@ -738,6 +740,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
                     carrierServiceId: $carrierServiceId,
                     carrierId: $normalizedCarrierId,
                     contentRestricted: (self::CONTENT_RESTRICTED_SERVICES[$serviceId] ?? null) === self::ATTENDED_ONLY_FOR_CONTENTS,
+                    billableWeight: $billableWeight,
                 );
             })
             ->values();

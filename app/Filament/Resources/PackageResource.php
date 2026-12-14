@@ -28,6 +28,7 @@ use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use App\Services\TrackingService;
+use App\Support\BillableWeight;
 use BackedEnum;
 use Filament\Actions;
 use Filament\Forms;
@@ -413,6 +414,14 @@ class PackageResource extends Resource
                 Tables\Columns\TextColumn::make('weight')
                     ->numeric()
                     ->suffix(' lbs')
+                    ->tooltip(fn (Package $record): ?string => $record->activeLabel?->billable_weight !== null
+                        ? 'Billed weight: '.BillableWeight::format((float) $record->activeLabel->billable_weight)
+                        : null)
+                    ->icon(fn (Package $record): ?string => $record->activeLabel?->billable_weight !== null
+                        ? 'heroicon-o-information-circle'
+                        : null)
+                    ->iconPosition('after')
+                    ->iconColor('gray')
                     ->sortable()
                     ->toggleable(),
                 Tables\Columns\TextColumn::make('cost')

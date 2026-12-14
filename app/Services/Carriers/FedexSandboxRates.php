@@ -140,7 +140,10 @@ class FedexSandboxRates
         }
 
         $package = $request->packages[0] ?? null;
-        $billableWeight = $package instanceof PackageData ? $this->billableWeight($package) : 1;
+        // Priced at 1 lb without a package, but reported as unknown: the
+        // stand-in never invents a billed weight it did not compute.
+        $reportedBillableWeight = $package instanceof PackageData ? (float) $this->billableWeight($package) : null;
+        $billableWeight = $reportedBillableWeight ?? 1;
         $band = $international ? 'near' : $this->distanceBand($request);
         $surcharge = ! $international && $request->residential ? self::RESIDENTIAL_SURCHARGE : 0.0;
         $names = $this->catalogNames($quoted);
@@ -151,7 +154,7 @@ class FedexSandboxRates
             'destination_country' => $request->destinationCountry,
         ]);
 
-        return collect($quoted)->map(function (string $code) use ($services, $names, $billableWeight, $band, $surcharge, $firstDay, $packagingType, $packagingRequirement, $carrierAccountId): RateResponse {
+        return collect($quoted)->map(function (string $code) use ($services, $names, $billableWeight, $reportedBillableWeight, $band, $surcharge, $firstDay, $packagingType, $packagingRequirement, $carrierAccountId): RateResponse {
             $service = $services[$code];
             $days = $service['transitDays'] ?? self::DISTANCE_BANDS[$band]['groundDays'];
             $price = ($service['base'] + $service['perPound'] * $billableWeight) * self::DISTANCE_BANDS[$band]['factor'] + $surcharge;
@@ -173,6 +176,7 @@ class FedexSandboxRates
                 ],
                 packagingRequirement: $packagingRequirement,
                 carrierAccountId: $carrierAccountId,
+                billableWeight: $reportedBillableWeight,
             );
         });
     }

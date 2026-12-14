@@ -30,6 +30,7 @@ readonly class OfferDraft
      * @param  string|null  $carrierAccountFingerprint  {@see CarrierAccount::fingerprint()} of the account that quoted a direct rate — its billing identity, not its secrets — so the purchase can refuse when the same account row would now bill someone else. Null for a rate resold through a channel.
      * @param  int|null  $carrierId  The {@see Carrier} expected to carry the parcel, resolved when the offer is issued, so a purchase restores it from here rather than from a carrier-name string or the browser.
      * @param  int|null  $carrierServiceId  The {@see CarrierService} this offer is for, when the source quoted one. Restored at purchase and recorded on the Label.
+     * @param  float|null  $billableWeight  Carrier-reported billable weight in pounds from the quote (`billable-weight/01`), persisted onto the Label at purchase time.
      */
     public function __construct(
         public string $carrier,
@@ -49,5 +50,6 @@ readonly class OfferDraft
         public ?string $carrierAccountFingerprint = null,
         public ?int $carrierId = null,
         public ?int $carrierServiceId = null,
+        public ?float $billableWeight = null,
     ) {}
 }

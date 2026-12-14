@@ -24,6 +24,7 @@ use App\Models\Package;
 use App\Models\PackageLabel;
 use App\Services\PackageLabels\SessionLastLabel;
 use App\Services\SettingsService;
+use App\Support\BillableWeight;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Infolists\Components\RepeatableEntry;
@@ -371,7 +372,10 @@ class ViewPackage extends ViewRecord
                             TextEntry::make('height')
                                 ->suffix(' in'),
                             TextEntry::make('weight')
-                                ->suffix(' lbs'),
+                                ->suffix(' lbs')
+                                ->helperText(fn (Package $record): ?string => $record->activeLabel?->billable_weight !== null
+                                    ? 'Billed: '.BillableWeight::format((float) $record->activeLabel->billable_weight)
+                                    : null),
                         ]),
                         // The same badge as the Packages list: a draft shows
                         // how far it has got.
@@ -477,6 +481,7 @@ class ViewPackage extends ViewRecord
                                 TableColumn::make('Purchased'),
                                 TableColumn::make('Carrier'),
                                 TableColumn::make('Tracking Number'),
+                                TableColumn::make('Billed Weight'),
                                 TableColumn::make('Cost'),
                                 TableColumn::make('Printed'),
                                 TableColumn::make('Voided'),
@@ -501,6 +506,10 @@ class ViewPackage extends ViewRecord
                                     ->fontFamily('mono')
                                     ->size('sm')
                                     ->copyable()
+                                    ->placeholder('—'),
+                                TextEntry::make('billable_weight')
+                                    ->label('Billed Weight')
+                                    ->formatStateUsing(fn (mixed $state): string => BillableWeight::format((float) $state))
                                     ->placeholder('—'),
                                 TextEntry::make('cost')
                                     ->label('Cost')

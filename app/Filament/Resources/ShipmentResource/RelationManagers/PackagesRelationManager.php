@@ -7,6 +7,7 @@ use App\Enums\PackageStatus;
 use App\Filament\Resources\PackageResource;
 use App\Models\Package;
 use App\Services\PostageSources\OfferStore;
+use App\Support\BillableWeight;
 use Filament\Actions;
 use Filament\Forms;
 use Filament\Notifications\Notification;
@@ -54,7 +55,15 @@ class PackagesRelationManager extends RelationManager
                 Tables\Columns\TextColumn::make('service')
                     ->state(fn (Package $record): ?string => $record->serviceDisplayName())
                     ->placeholder('—'),
-                Tables\Columns\TextColumn::make('weight'),
+                Tables\Columns\TextColumn::make('weight')
+                    ->tooltip(fn (Package $record): ?string => $record->activeLabel?->billable_weight !== null
+                        ? 'Billed weight: '.BillableWeight::format((float) $record->activeLabel->billable_weight)
+                        : null)
+                    ->icon(fn (Package $record): ?string => $record->activeLabel?->billable_weight !== null
+                        ? 'heroicon-o-information-circle'
+                        : null)
+                    ->iconPosition('after')
+                    ->iconColor('gray'),
                 Tables\Columns\TextColumn::make('cost')
                     ->money('USD'),
                 // As on the Packages list and Package page: an unshipped
