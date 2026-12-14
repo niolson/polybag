@@ -66,6 +66,7 @@ use App\Services\RateSelector;
 use App\Services\RuleEvaluator;
 use App\Services\ShippingRateService;
 use App\Services\SpecialServiceResolver;
+use App\Support\BillableWeight;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -218,6 +219,13 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             // on top of the postage shown. Display only.
             if ($crossesBorder && $this->prepaysDutiesAtPurchase($classifiedRate->rate, $this->shippingRateService->getCustomsTerms())) {
                 $rateArray['dutiesCharge'] = self::USPS_DDP_NOTICE;
+            }
+
+            if (($billableNotice = BillableWeight::shipNotice(
+                $classifiedRate->rate->billableWeight,
+                $package->weight === null ? null : (float) $package->weight,
+            )) !== null) {
+                $rateArray['billableWeightNotice'] = $billableNotice;
             }
 
             // Shown, so the packer sees why an offer cannot be chosen, and
@@ -1639,7 +1647,16 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         try {
             DB::transaction(function () use ($package, $offer, $response, $request, $carrierServiceId, $customsTerms, $plan): void {
                 $this->recordPurchaseAgainstOffer($offer, $response->trackingNumber);
-                $package->markShipped($response, $response->postageSource, $request->userId, $carrierServiceId, customsTerms: $customsTerms, rateQuoteId: $offer?->rate_quote_id, plan: $plan);
+                $package->markShipped(
+                    $response,
+                    $response->postageSource,
+                    $request->userId,
+                    $carrierServiceId,
+                    customsTerms: $customsTerms,
+                    rateQuoteId: $offer?->rate_quote_id,
+                    plan: $plan,
+                    billableWeight: $offer?->billable_weight === null ? null : (float) $offer->billable_weight,
+                );
 
                 // Only a recorded purchase marks its quote selected; a refusal,
                 // decline or lost claim leaves it as one of the rates offered.
@@ -2011,6 +2028,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             carrierAccountId: $offer->carrier_account_id,
             carrierServiceId: $offer->carrier_service_id,
             carrierId: $offer->carrier_id,
+            billableWeight: $offer->billable_weight === null ? null : (float) $offer->billable_weight,
         );
     }
 

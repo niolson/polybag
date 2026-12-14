@@ -13,6 +13,7 @@ use App\Models\Package;
 use App\Services\AmazonBuyShippingService;
 use App\Services\Carriers\AmazonBuyShippingAdapter;
 use App\Services\Carriers\AmazonShippingAdapter;
+use App\Support\BillableWeight;
 use Saloon\Http\Response;
 
 /**
@@ -183,6 +184,24 @@ trait ReadsShippingV2Rates
             'benefits' => $rate['benefits'] ?? null,
             'promise' => $rate['promise'] ?? null,
         ], fn (mixed $value): bool => $value !== null && $value !== []);
+    }
+
+    /**
+     * Convert Amazon's `rates[].billedWeight` into pounds. Amazon normalizes
+     * weights to metric internally and commonly returns KILOGRAM or GRAM even
+     * when the rate request was sent in POUND (`billable-weight/01`).
+     *
+     * @param  array<string, mixed>  $rate
+     */
+    private function billedWeightPounds(array $rate): ?float
+    {
+        $billedWeight = $rate['billedWeight'] ?? null;
+
+        if (! is_array($billedWeight)) {
+            return null;
+        }
+
+        return BillableWeight::toPounds($billedWeight['value'] ?? null, $billedWeight['unit'] ?? null);
     }
 
     private function packageFor(RateRequest $request): ?Package

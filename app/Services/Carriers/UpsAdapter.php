@@ -51,6 +51,7 @@ use App\Services\Carriers\Concerns\IdentifiesCatalogServices;
 use App\Services\Carriers\Concerns\ResolvesCarrierAccount;
 use App\Services\Carriers\Concerns\ResolvesDeliveredAt;
 use App\Services\SettingsService;
+use App\Support\BillableWeight;
 use App\Support\LabelText;
 use App\Support\NameLimit;
 use Carbon\CarbonImmutable;
@@ -623,6 +624,14 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
                 ...($saturdayRow ? ['saturday_delivery' => true] : []),
             ];
 
+            $billingWeight = $shipment['BillingWeight'] ?? null;
+            $billableWeight = is_array($billingWeight)
+                ? BillableWeight::toPounds(
+                    $billingWeight['Weight'] ?? null,
+                    $billingWeight['UnitOfMeasurement']['Code'] ?? null,
+                )
+                : null;
+
             $results->push(new RateResponse(
                 carrier: Carrier::UPS,
                 serviceCode: $serviceCode,
@@ -633,6 +642,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
                 metadata: $metadata,
                 packagingRequirement: $this->classifyPackaging($metadata),
                 carrierAccountId: $carrierAccountId,
+                billableWeight: $billableWeight,
             ));
         }
 

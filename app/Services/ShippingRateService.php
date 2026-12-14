@@ -558,6 +558,7 @@ class ShippingRateService
             rateQuoteId: $quoteId,
             quoteFingerprint: $quoteFingerprint,
             carrierAccountFingerprint: $carrierAccountFingerprint,
+            billableWeight: $rate->billableWeight,
         ));
 
         return $rate->withOfferId($offer->public_id);

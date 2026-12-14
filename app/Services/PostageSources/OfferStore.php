@@ -76,6 +76,7 @@ class OfferStore
             'service_name' => $draft->serviceName,
             'price' => $draft->price,
             'currency' => $draft->currency,
+            'billable_weight' => $draft->billableWeight,
             'rate_metadata' => $draft->rateMetadata === [] ? null : $draft->rateMetadata,
             'purchase_context' => $draft->purchaseContext === [] ? null : $draft->purchaseContext,
             'environment' => SourceEnvironment::current(),

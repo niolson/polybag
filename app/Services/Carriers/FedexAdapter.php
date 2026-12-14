@@ -52,6 +52,7 @@ use App\Services\Carriers\Concerns\IdentifiesCatalogServices;
 use App\Services\Carriers\Concerns\ResolvesCarrierAccount;
 use App\Services\Carriers\Concerns\ResolvesDeliveredAt;
 use App\Services\SettingsService;
+use App\Support\BillableWeight;
 use App\Support\FedexRecipientEmail;
 use App\Support\LabelText;
 use Carbon\CarbonImmutable;
@@ -1389,6 +1390,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                 metadata: $metadata,
                 packagingRequirement: $this->classifyPackaging($metadata),
                 carrierAccountId: $carrierAccountId,
+                billableWeight: $this->extractBillableWeight($ratedShipmentDetails),
             ));
         }
 
@@ -1572,10 +1574,48 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                 metadata: $metadata,
                 packagingRequirement: $this->classifyPackaging($metadata),
                 carrierAccountId: $carrierAccountId,
+                billableWeight: $this->extractBillableWeight($ratedShipmentDetails),
             ));
         }
 
         return $results;
+    }
+
+    /**
+     * Extract FedEx's billed weight in pounds from a ratedShipmentDetails entry.
+     *
+     * Live probes (2026-12-14, `billable-weight/01`) showed FedEx Express puts
+     * whole pounds in `shipmentRateDetail.totalBillingWeight`, while Ground /
+     * Home Delivery puts tenth-pound values there (`16.6`) and the whole-pound
+     * rate-table bracket (`17`) in `shipmentRateDetail.totalRateScaleWeight`.
+     * Preferring `totalRateScaleWeight` gives consistent whole-pound billed
+     * weight across all FedEx services, and null on One Rate (`dimDivisor: 0`).
+     *
+     * @param  array<string, mixed>  $ratedShipmentDetails
+     */
+    private function extractBillableWeight(array $ratedShipmentDetails): ?float
+    {
+        $detail = $ratedShipmentDetails['shipmentRateDetail'] ?? null;
+
+        if (! is_array($detail)) {
+            return null;
+        }
+
+        foreach (['totalRateScaleWeight', 'totalBillingWeight'] as $key) {
+            $weight = $detail[$key] ?? null;
+
+            if (! is_array($weight)) {
+                continue;
+            }
+
+            $pounds = BillableWeight::toPounds($weight['value'] ?? null, $weight['units'] ?? null);
+
+            if ($pounds !== null) {
+                return $pounds;
+            }
+        }
+
+        return null;
     }
 
     private function sendCreateShipment(FedexConnector $connector, array $requestedShipment, ?CarrierAccount $account): Response

@@ -67,6 +67,7 @@ class PackageLabel extends Model
         'service',
         'requested_service',
         'cost',
+        'billable_weight',
         'label_format',
         'label_dpi',
         'label_orientation',
@@ -89,6 +90,7 @@ class PackageLabel extends Model
 
     protected $casts = [
         'cost' => 'decimal:2',
+        'billable_weight' => 'decimal:2',
         'duties_cost' => 'decimal:2',
         'duties_package_fee' => 'decimal:2',
         'duties_duty' => 'decimal:2',

@@ -125,6 +125,7 @@ class ShippingOfferFactory extends Factory
             'service_name' => $rate->serviceName,
             'price' => $rate->priceUnknown ? null : $rate->price,
             'currency' => $rate->priceUnknown ? null : 'USD',
+            'billable_weight' => $rate->billableWeight,
             'rate_metadata' => $rate->packagingRequirement->intoRateMetadata($rate->metadata),
         ]);
     }

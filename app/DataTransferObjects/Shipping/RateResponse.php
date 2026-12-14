@@ -25,6 +25,7 @@ readonly class RateResponse
      * @param  int|null  $carrierServiceId  The {@see CarrierService} this is a rate for, set by the source that quoted it. A property of the service binds every source that sells it (ADR-0006 decision 10), and this is how the shared filters find the service without looking it up by carrier name and code string. Null when the source quoted something the catalog does not hold.
      * @param  int|null  $carrierId  The {@see Carrier} expected to carry the parcel. Stored on the offer, so a purchase is dated by it rather than by a carrier-name string a rename could break. Null only for a carrier with no row.
      * @param  bool  $contentRestricted  Valid only for contents nothing in PolyBag vouches for, so only a person may choose it. Shown on the Ship page, and withheld from automation by {@see RateSelector::selectForAutomation()} whatever the shipping method allows. Amazon's Bound Printed Matter is the one case (ADR-0006 decision 10).
+     * @param  float|null  $billableWeight  Carrier-reported billable weight in pounds, when the source returned one (`billable-weight/01`). Null when the source was silent — never guessed or invented.
      */
     public function __construct(
         public string $carrier,
@@ -43,6 +44,7 @@ readonly class RateResponse
         public ?int $carrierServiceId = null,
         public ?int $carrierId = null,
         public bool $contentRestricted = false,
+        public ?float $billableWeight = null,
     ) {
         $this->packagingRequirement = $packagingRequirement ?? PackagingRequirement::shipperPackaging();
     }
@@ -133,6 +135,7 @@ readonly class RateResponse
             'carrierServiceId' => $this->carrierServiceId,
             'carrierId' => $this->carrierId,
             'contentRestricted' => $this->contentRestricted,
+            'billableWeight' => $this->billableWeight,
             ...$changes,
         ]);
     }
@@ -140,7 +143,7 @@ readonly class RateResponse
     /**
      * Convert to array format for Livewire serialization.
      *
-     * @return array{carrier: string, serviceCode: string, serviceName: string, price: float, deliveryCommitment: ?string, deliveryDate: ?string, transitTime: ?string, metadata: array<string, mixed>, priceUnknown: bool, offerId: ?string, observedService: ?array{source: string, externalCarrierId: string, externalServiceId: string}, packagingRequirement: array{kind: string, packagings: list<string>}, carrierAccountId: ?int, carrierServiceId: ?int, carrierId: ?int, contentRestricted: bool}
+     * @return array{carrier: string, serviceCode: string, serviceName: string, price: float, deliveryCommitment: ?string, deliveryDate: ?string, transitTime: ?string, metadata: array<string, mixed>, priceUnknown: bool, offerId: ?string, observedService: ?array{source: string, externalCarrierId: string, externalServiceId: string}, packagingRequirement: array{kind: string, packagings: list<string>}, carrierAccountId: ?int, carrierServiceId: ?int, carrierId: ?int, contentRestricted: bool, billableWeight: ?float}
      */
     public function toArray(): array
     {
@@ -161,6 +164,7 @@ readonly class RateResponse
             'carrierServiceId' => $this->carrierServiceId,
             'carrierId' => $this->carrierId,
             'contentRestricted' => $this->contentRestricted,
+            'billableWeight' => $this->billableWeight,
         ];
     }
 
@@ -171,7 +175,7 @@ readonly class RateResponse
      * requirement existed — reads as the shipper's own packaging, which is the
      * safe direction: it accepts nothing a carrier supplies.
      *
-     * @param  array{carrier: string, serviceCode: string, serviceName: string, price: float, deliveryCommitment: ?string, deliveryDate: ?string, transitTime: ?string, metadata?: array<string, mixed>, priceUnknown?: bool, offerId?: ?string, observedService?: ?array{source: string, externalCarrierId: string, externalServiceId: string}, packagingRequirement?: ?array{kind?: string, packagings?: list<string>}, carrierAccountId?: ?int, carrierServiceId?: ?int, carrierId?: ?int, contentRestricted?: bool}  $data
+     * @param  array{carrier: string, serviceCode: string, serviceName: string, price: float, deliveryCommitment: ?string, deliveryDate: ?string, transitTime: ?string, metadata?: array<string, mixed>, priceUnknown?: bool, offerId?: ?string, observedService?: ?array{source: string, externalCarrierId: string, externalServiceId: string}, packagingRequirement?: ?array{kind?: string, packagings?: list<string>}, carrierAccountId?: ?int, carrierServiceId?: ?int, carrierId?: ?int, contentRestricted?: bool, billableWeight?: float|int|null}  $data
      */
     public static function fromArray(array $data): self
     {
@@ -196,6 +200,7 @@ readonly class RateResponse
             carrierServiceId: isset($data['carrierServiceId']) ? (int) $data['carrierServiceId'] : null,
             carrierId: isset($data['carrierId']) ? (int) $data['carrierId'] : null,
             contentRestricted: (bool) ($data['contentRestricted'] ?? false),
+            billableWeight: isset($data['billableWeight']) ? (float) $data['billableWeight'] : null,
         );
     }
 
