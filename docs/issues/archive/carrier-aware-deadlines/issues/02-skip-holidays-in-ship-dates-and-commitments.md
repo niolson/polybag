@@ -1,6 +1,6 @@
 # Skip holidays in ship dates and commitments
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -276,3 +276,36 @@ except for MLK Day, which the 2023 contract added.
   and https://sellercentral.amazon.com/seller-forums/discussions/t/22e3deb8-3a5c-4ee5-b0e0-8b7110881c94
 
 ## Comments
+
+- 2026-12-14: Done. `App\Enums\UsFederalHoliday` computes the eleven by rule
+  (`observedIn()`, `observedDatesIn()`). `App\Services\PickupCalendar` holds the
+  per-carrier lists, keyed by the `Carrier` constants with all eleven for any other
+  carrier, and reads `location_closures` (new table and `LocationClosure` model: date,
+  name, nullable carrier). Built-in lists apply when the location's country is `US`, and
+  also when no location exists, matching the America/New_York timezone fallback.
+  `ShipDateService` tests each day with one closure built per call, so
+  `getShipDate()`, `getNextPickupDay()` and the private `previousPickupDay()` (which
+  feeds `currentBatchStartedAt()`) all skip holidays and closures. The search for a
+  pickup day now looks up to 366 days ahead instead of 7. `getNextPickupDay()` lost its
+  unused `(array $pickupDays, $after)` calling convention.
+  `commitmentDeadline()` takes a `$locationId`, and `Shipment::getDeliverByDate()` passes
+  it. It skips the eleven at a US location, both when rolling the ship date forward and
+  when counting, and does not skip closures. The Location page has a *Closures* repeater
+  and a *Days Without Pickup* list of the next twelve months, built by
+  `PickupCalendar::daysWithoutPickup()` and listing which active carriers have no pickup
+  on each day. Beyond the issue, the same two sections appear on Settings → Warehouse in
+  single-location mode, which is where pickup days are edited there and where the
+  Location list redirects. Tests: `tests/Unit/Services/ShipDateHolidaysTest.php`,
+  `tests/Feature/LocationClosuresTest.php`.
+- 2026-12-14: Review fixes.
+  - **Calendar:** "Days Without Pickup" compares calendar dates, so a holiday is still
+    listed on the day itself at a location behind UTC.
+  - **Queries:** ship-date lookups read only the closures dated from a month before the
+    search on, and `currentBatchStartedAt()` reads them once.
+  - **Settings:** the closures sync runs in a transaction, and the calendar reads the
+    default location fresh.
+  - **Carrier picker:** carriers appear by `label()`, and a deactivated carrier a closure
+    already names stays selectable.
+  - **Tests:** the End of Day, manifest, navigation badge and fake-carrier tests used to
+    run on the next real Wednesday. They now run on Wednesday 2027-03-10, because a
+    Wednesday can be a holiday (July 4, 2029).

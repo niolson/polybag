@@ -166,6 +166,14 @@ class Location extends Model
     }
 
     /**
+     * @return HasMany<LocationClosure, $this>
+     */
+    public function closures(): HasMany
+    {
+        return $this->hasMany(LocationClosure::class);
+    }
+
+    /**
      * @return HasMany<CarrierAccountScope, $this>
      */
     public function carrierAccountScopes(): HasMany
