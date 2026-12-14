@@ -198,6 +198,46 @@ class RateSelector
     }
 
     /**
+     * Of `$rates`, the ones automation would accept if no shipping rule
+     * withheld them: priced, unrestricted, active, within the allowance, and
+     * meeting the shipping method's requirements, cheapest on-time first.
+     *
+     * Asked of the rates a Price limit or Block (Automation only) rule took
+     * out before {@see selectForAutomation()} looked, so that a refusal for
+     * "no on-time rate" can say when on-time rates were quoted and a rule
+     * kept them from automation, rather than that none arrive on time.
+     *
+     * @param  Collection<int, RateResponse>  $rates
+     * @param  list<RoutingRule|AlsoRateShopRule>  $extraAllowed
+     * @return Collection<int, RateResponse>
+     */
+    public function acceptableIgnoringRules(
+        Collection $rates,
+        ?Carbon $deadline,
+        ShippingMethod $method,
+        ?OfferRequirements $requirements = null,
+        ?string $sourceTermsDestination = null,
+        array $extraAllowed = [],
+    ): Collection {
+        $requirements ??= OfferRequirements::none();
+
+        $candidates = $rates
+            ->reject(fn (RateResponse $rate): bool => $rate->contentRestricted || $rate->priceUnknown)
+            ->values();
+        $inactive = InactiveCatalog::among($candidates);
+        $candidates = $candidates->reject(fn (RateResponse $rate): bool => $inactive->includes($rate))->values();
+
+        [, $candidates] = $this->partitionBySourceTerms($candidates, $sourceTermsDestination);
+        [$eligible] = $this->partitionByAllowance($candidates->values(), $method, $extraAllowed);
+
+        return $this->classify($eligible, $deadline)
+            ->filter(fn (ClassifiedRate $cr): bool => ! $requirements->refusesAsLate($cr->isOnTime, $deadline !== null)
+                && ! $requirements->refusesAsUnprotected($cr->rate))
+            ->map(fn (ClassifiedRate $cr): RateResponse => $cr->rate)
+            ->values();
+    }
+
+    /**
      * Split off the rates whose source decides the duties terms, when the
      * destination is one whose source-decided terms nobody has verified
      * (ADR-0008 decision 5). With no such destination, nothing is held.

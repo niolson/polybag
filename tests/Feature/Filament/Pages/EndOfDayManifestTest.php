@@ -291,3 +291,20 @@ it('files a manifest under its mailing date, not the UTC date', function (): voi
 
     expect(CarbonImmutable::parse(Manifest::sole()->manifest_date)->toDateString())->toBe('2026-12-14');
 });
+
+it('lists a manifest by mailing date, with the date it was generated beside the time', function (): void {
+    // Generated Sunday evening for Monday's pickup: the time alone, under a
+    // Monday date, read as a time still to come.
+    $this->travelTo(CarbonImmutable::parse('2026-12-13 22:44', 'America/Los_Angeles'));
+    Location::query()->where('is_default', true)->update(['timezone' => 'America/Los_Angeles']);
+
+    Manifest::create([
+        'carrier' => Carrier::USPS,
+        'manifest_number' => 'MN-SUNDAY',
+        'manifest_date' => '2026-12-14',
+        'package_count' => 1,
+    ]);
+
+    Livewire::test(EndOfDay::class)
+        ->assertSeeInOrder(['Mailing Date', 'Generated', 'Dec 14', 'MN-SUNDAY', 'Dec 13, 10:44 PM']);
+});

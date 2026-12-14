@@ -201,6 +201,25 @@ it('leads with the missing on-time rate, and names a price limit that also withh
         ->and($result->message)->not->toContain('Not bought automatically');
 });
 
+it('says a price limit withheld the on-time rates, rather than that none arrive on time', function (): void {
+    $package = packageForOrderFrom(DataSource::factory()->shopify()->create(), method: ['name' => 'Two Day']);
+    ShippingRule::factory()->priceLimit(5)->create(['name' => 'Over $5']);
+    registerRequirementsAdapter([
+        requirementsRate(6.00, Carbon::tomorrow()->toDateString()),
+        requirementsRate(4.00, Carbon::parse('+5 days')->toDateString()),
+    ]);
+
+    $result = autoShipForRequirements($package);
+
+    expect($result->requiresAttendedSelection)->toBeTrue()
+        ->and($result->title)->toBe('On-Time Rates Over Price Limit')
+        ->and($result->message)->toStartWith('MockCarrier Ground ($6.00) arrives by the due-by date, as the shipping method "Two Day" requires, but it is over a price limit set by a shipping rule.')
+        ->and($result->message)->toContain('raise the limit on the rule')
+        ->and($result->message)->not->toContain("none of this package's rates")
+        ->and(substr_count($result->message, '“Over $5”'))->toBe(1)
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
 it('buys the cheapest late rate when the method does not exclude late rates', function (DataSource $connection): void {
     $package = packageForOrderFrom($connection, method: ['excludes_late_rates' => false]);
     registerRequirementsAdapter([requirementsRate(6.00, Carbon::parse('+5 days')->toDateString())]);

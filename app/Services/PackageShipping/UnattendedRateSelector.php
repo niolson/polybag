@@ -546,6 +546,28 @@ class UnattendedRateSelector
             withheldByRules: $selection->withheldByRules,
         ));
 
+        // A rule may have withheld the very rates that meet the method's
+        // requirements, as a price limit does the fast ones. The refusal then
+        // says so rather than that no rate meets them.
+        if ($selection->rate === null && $selection->blindOffer === null
+            && $selection->refusedForRequirements() && ($withheldRates?->isNotEmpty() ?? false)) {
+            $qualifyingWithheld = $this->rateSelector->acceptableIgnoringRules(
+                $withheldRates,
+                $deadline,
+                $method,
+                $requirements,
+                $sourceTermsDestination,
+                $activeAlsoRateShop,
+            );
+
+            if ($qualifyingWithheld->isNotEmpty()) {
+                $selection = $selection->withQualifyingWithheld(
+                    $qualifyingWithheld,
+                    $qualifyingWithheld->every(fn (RateResponse $rate): bool => $plan->withholdingRuleFor($rate)?->setsPriceLimit() ?? false),
+                );
+            }
+        }
+
         return $selection->rate === null && $selection->blindOffer === null
             ? $selection->withholdingRules(array_values($withholdingRules), $blindOffersStoppedByPriceLimits)
             : $selection;
@@ -940,6 +962,10 @@ class UnattendedRateSelector
             'unprotected' => $selection->unprotected?->count() ?? 0,
         ]);
 
+        if ($selection->qualifyingWithheldAnything()) {
+            return $this->qualifyingRatesWithheld($selection, lcfirst($method), $refusedLate, $refusedUnprotected);
+        }
+
         $allowed = $selection->notAllowedAnything() ? 'Allowed ' : '';
         $scope = $selection->notAllowedAnything()
             ? 'none of the rates it allows automation to buy does. Not allowed: '
@@ -957,6 +983,43 @@ class UnattendedRateSelector
             .$this->deactivatedNote($selection)
             .$this->sourceTermsNote($selection)
             .'Ship it from the Ship page, where a person chooses the rate, or change the requirement on the shipping method.',
+        );
+    }
+
+    /**
+     * Rates met the shipping method's requirements and a rule kept every one
+     * of them from automation: "FedEx 2Day® ($97.35) arrives by the due-by
+     * date, but it is over a price limit set by a shipping rule." The rule is
+     * named once, by the trace {@see refusal()} appends.
+     */
+    private function qualifyingRatesWithheld(UnattendedRateSelection $selection, string $method, bool $refusedLate, bool $refusedUnprotected): PackageShippingResult
+    {
+        $one = $selection->qualifyingWithheld?->count() === 1;
+        $byPriceLimits = $selection->qualifyingWithheldByPriceLimitsOnly;
+
+        $meets = match (true) {
+            $refusedLate && $refusedUnprotected => $one ? 'arrives on time and is OTDR-protected' : 'arrive on time and are OTDR-protected',
+            $refusedLate => $one ? 'arrives by the due-by date' : 'arrive by the due-by date',
+            default => $one ? 'is OTDR-protected' : 'are OTDR-protected',
+        };
+
+        $withheld = $byPriceLimits
+            ? ($one ? 'it is over a price limit set by a shipping rule' : 'they are over a price limit set by a shipping rule')
+            : ($one ? 'a shipping rule keeps it from automatic purchase' : 'shipping rules keep them from automatic purchase');
+
+        $nextStep = $byPriceLimits
+            ? 'Buy it from the Ship page, where a person chooses the rate, or raise the limit on the rule.'
+            : 'Buy it from the Ship page, where a person chooses the rate, or change the rule.';
+
+        return PackageShippingResult::attendedSelectionRequired(
+            match (true) {
+                $byPriceLimits && $refusedLate => 'On-Time Rates Over Price Limit',
+                $byPriceLimits => 'Protected Rates Over Price Limit',
+                $refusedLate => 'On-Time Rates Withheld by Rules',
+                default => 'Protected Rates Withheld by Rules',
+            },
+            "{$selection->qualifyingWithheldSummary()} {$meets}, as {$method} requires, but {$withheld}. "
+            .$nextStep,
         );
     }
 }
