@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\Carrier;
 use App\Models\Location;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 class ShipDateService
@@ -63,6 +65,34 @@ class ShipDateService
         }
 
         return $this->getNextPickupDay($pickupDays, $today);
+    }
+
+    /**
+     * The date a delivery commitment of some business days runs to.
+     *
+     * A ship date on a weekend rolls forward: the first weekday on or after it
+     * is day 0, and the commitment counts Mon–Fri after that, for every
+     * carrier. A five-day commitment shipped Monday, Saturday or Sunday is due
+     * the Monday after; a Saturday delivery is early rather than a day that
+     * counts (`carrier-aware-deadlines/01`).
+     */
+    public function commitmentDeadline(CarbonInterface $shipDate, int $businessDays): Carbon
+    {
+        $date = Carbon::parse($shipDate->toDateString());
+
+        while ($date->isWeekend()) {
+            $date->addDay();
+        }
+
+        for ($added = 0; $added < $businessDays;) {
+            $date->addDay();
+
+            if (! $date->isWeekend()) {
+                $added++;
+            }
+        }
+
+        return $date;
     }
 
     /**
