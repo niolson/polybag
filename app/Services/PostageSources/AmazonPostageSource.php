@@ -8,8 +8,10 @@ use App\DataTransferObjects\Tracking\TrackingEventData;
 use App\DataTransferObjects\Tracking\TrackShipmentResponse;
 use App\Enums\TrackingStatus;
 use App\Exceptions\Carriers\AmazonLabelPurchaseException;
+use App\Http\Integrations\Amazon\Requests\GetShipmentTracking;
 use App\Models\Package;
 use App\Services\AmazonBuyShippingService;
+use App\Services\AmazonPromiseDates;
 use App\Services\Carriers\AmazonBuyShippingAdapter;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -82,6 +84,7 @@ class AmazonPostageSource implements PostageSourceOperations
 
     public function __construct(
         private readonly AmazonBuyShippingService $buyShipping,
+        private readonly AmazonPromiseDates $promiseDates,
     ) {}
 
     /**
@@ -169,15 +172,19 @@ class AmazonPostageSource implements PostageSourceOperations
             );
         }
 
-        return $this->trackingFrom($response->json('payload', []));
+        $marketplaceId = $package->shipment?->amazonMarketplaceId()
+            ?? $this->buyShipping->postageSourceFor($package)?->primaryAmazonMarketplaceId();
+
+        return $this->trackingFrom($response->json('payload', []), $marketplaceId);
     }
 
     /**
      * Read tracking out of a `getTracking` payload.
      *
      * @param  array<string, mixed>  $payload
+     * @param  ?string  $marketplaceId  whose day `promisedDeliveryDate` ends ({@see AmazonPromiseDates})
      */
-    public function trackingFrom(array $payload): TrackShipmentResponse
+    public function trackingFrom(array $payload, ?string $marketplaceId = null): TrackShipmentResponse
     {
         $rawStatus = $payload['summary']['status'] ?? null;
         $events = $this->events($payload['eventHistory'] ?? []);
@@ -213,7 +220,13 @@ class AmazonPostageSource implements PostageSourceOperations
             // Amazon's `promisedDeliveryDate` is the commitment made at
             // purchase, not a live estimate — but it is the only forward-looking
             // date the API publishes, and an operator reads it the same way.
-            estimatedDeliveryAt: $this->timestamp($payload['promisedDeliveryDate'] ?? null),
+            // In the marketplace's time, so its date is Amazon's day and not
+            // the UTC one after it (`carrier-aware-deadlines/03`).
+            estimatedDeliveryAt: $this->promiseDates->inMarketplaceTime(
+                $payload['promisedDeliveryDate'] ?? null,
+                $marketplaceId,
+                GetShipmentTracking::class,
+            ),
             deliveredAt: $deliveredAt,
             statusLabel: $this->humanize($rawStatus),
             details: ['raw' => $payload],

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\AddressReferenceService;
+use App\Services\AmazonPromiseDates;
 use App\Services\PhoneParserService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -66,9 +67,11 @@ class Location extends Model
 
     /**
      * Convert an ISO 8601 timestamp to a calendar date in the default
-     * location's timezone. Carriers and marketplaces quote promise windows in
-     * UTC, so taking the raw UTC date would push an evening-local deadline
-     * onto the next day.
+     * location's timezone, for a source whose timestamp is an instant meant
+     * for the location: taking the raw UTC date would push an evening-local
+     * deadline onto the next day. Not Amazon's: its windows end a day in the
+     * marketplace's timezone, whatever the location's
+     * ({@see AmazonPromiseDates}).
      */
     public static function localDateFromTimestamp(mixed $timestamp): ?string
     {

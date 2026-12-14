@@ -1248,6 +1248,32 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
     }
 
     /**
+     * A rate's commit as the calendar day it delivers, `Y-m-d`
+     * (`carrier-aware-deadlines/03`). `dayFormat` is a local date-time with no
+     * offset (`2023-07-28T23:59:00`), so its date is the day. A reply with
+     * only a weekday name (`FRIDAY`) is read as the next such day, as it was
+     * read before rates carried a date.
+     *
+     * @param  array<string, mixed>  $dateDetail
+     */
+    private function commitDate(array $dateDetail): ?string
+    {
+        $dayFormat = $dateDetail['dayFormat'] ?? null;
+
+        if (is_string($dayFormat) && preg_match('/^\d{4}-\d{2}-\d{2}/', $dayFormat) === 1) {
+            return substr($dayFormat, 0, 10);
+        }
+
+        $day = $dayFormat ?? $dateDetail['dayOfWeek'] ?? null;
+
+        try {
+            return is_string($day) && $day !== '' ? CarbonImmutable::parse($day)->toDateString() : null;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * The `packagingType` FedEx is sent for a Package's carrier packaging —
      * the one place `CarrierPackaging` meets FedEx's wire enum.
      *
@@ -1346,7 +1372,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
 
             $transitDays = $detail['commit']['transitDays'] ?? null;
             $transitTime = is_string($transitDays) ? $transitDays : ($transitDays['minimumTransitTime'] ?? null);
-            $deliveryDate = $detail['commit']['dateDetail']['dayFormat'] ?? $detail['commit']['dateDetail']['dayOfWeek'] ?? null;
+            $deliveryDate = $this->commitDate($detail['commit']['dateDetail'] ?? []);
 
             $metadata = [
                 'serviceType' => $detail['serviceType'],
@@ -1526,7 +1552,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
 
             $transitDays = $detail['commit']['transitDays'] ?? null;
             $transitTime = is_string($transitDays) ? $transitDays : ($transitDays['minimumTransitTime'] ?? null);
-            $deliveryDate = $detail['commit']['dateDetail']['dayFormat'] ?? $detail['commit']['dateDetail']['dayOfWeek'] ?? null;
+            $deliveryDate = $this->commitDate($detail['commit']['dateDetail'] ?? []);
 
             $serviceName = ($detail['serviceName'] ?? $serviceType).' (One Rate)';
 

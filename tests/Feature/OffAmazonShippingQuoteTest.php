@@ -211,7 +211,10 @@ it('quotes a direct rate for the authored service, with no observed identity', f
         ->and($offer->carrier_id)->toBe(amazonShippingGround()->carrier_id)
         ->and($offer->carrier_service_id)->toBe(amazonShippingGround()->id)
         ->and($offer->service_code)->toBe('std-us-swa-mfn')
-        ->and(ObservedService::count())->toBe(0);
+        ->and(ObservedService::count())->toBe(0)
+        // The promise ends 2026-09-25T06:59:59Z: the 24th, Pacific, in the
+        // connection's primary marketplace (`carrier-aware-deadlines/03`).
+        ->and($rate->deliveryDate)->toBe('2026-09-24');
 });
 
 it('records an Amazon Shipping service nobody has authored, and drops it', function (): void {

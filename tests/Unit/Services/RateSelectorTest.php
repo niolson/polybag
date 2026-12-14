@@ -159,15 +159,45 @@ it('classifies a dated rate as on time or late against the deadline', function (
         ->and($classified[1]->delivery)->toBe(DeliveryEstimate::Late);
 });
 
-it('keeps the automation rule for an unknown estimate: dateless is not on time, past-dated is', function (): void {
+// ui-review/01 left a past date on time for automation; carrier-aware-deadlines/03
+// decided it: a past date is no estimate, the same as no date, everywhere.
+it('treats an unknown estimate as not on time against a deadline, dateless or past-dated', function (): void {
     $classified = app(RateSelector::class)->classify(collect([
         makeRate(5.00, null),
         makeRate(6.00, Carbon::parse('-80 days')->toDateString()),
     ]), Carbon::tomorrow());
 
     expect($classified->firstWhere('rate.price', 5.00)->isOnTime)->toBeFalse()
-        ->and($classified->firstWhere('rate.price', 6.00)->isOnTime)->toBeTrue();
+        ->and($classified->firstWhere('rate.price', 6.00)->isOnTime)->toBeFalse();
 });
+
+it('counts every rate on time with no deadline, dated, dateless or past-dated', function (): void {
+    $classified = app(RateSelector::class)->classify(collect([
+        makeRate(5.00, null),
+        makeRate(6.00, Carbon::parse('-80 days')->toDateString()),
+        makeRate(7.00, Carbon::parse('+3 days')->toDateString()),
+    ]), null);
+
+    expect($classified->every(fn (ClassifiedRate $cr): bool => $cr->isOnTime))->toBeTrue();
+});
+
+it('decides on time and the badge by one calendar-date comparison', function (int $daysAfterDeadline, string $time, bool $onTime): void {
+    $deadline = Carbon::today()->addDays(2);
+    $deliveryDate = $deadline->copy()->addDays($daysAfterDeadline)->toDateString().$time;
+
+    $classified = app(RateSelector::class)->classify(collect([makeRate(5.00, $deliveryDate)]), $deadline)->first();
+
+    expect($classified->isOnTime)->toBe($onTime)
+        ->and($classified->delivery)->toBe($onTime ? DeliveryEstimate::OnTime : DeliveryEstimate::Late);
+})->with([
+    // startOfDay() in its own offset is 05:00 UTC, after the deadline's
+    // midnight: the old instant check called this late while the badge said
+    // on time.
+    'a non-UTC offset on the deadline day' => [0, 'T17:00:00-05:00', true],
+    'a local date-time on the deadline day' => [0, 'T23:59:00', true],
+    'a date on the deadline day' => [0, '', true],
+    'a date the day after' => [1, '', false],
+]);
 
 it('selectBest returns cheapest on-time rate when deadline exists', function (): void {
     $deadline = Carbon::tomorrow()->endOfDay();

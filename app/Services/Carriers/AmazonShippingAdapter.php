@@ -28,6 +28,7 @@ use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Package;
 use App\Services\AmazonBuyShippingService;
+use App\Services\AmazonPromiseDates;
 use App\Services\Carriers\Concerns\ReadsShippingV2Rates;
 use App\Services\PostageSources\ObservedServiceRecorder;
 use App\Services\PostageSources\OffAmazonShippingCheck;
@@ -357,13 +358,14 @@ class AmazonShippingAdapter implements AsyncRateQuoting, CarrierPolicy, Recovers
 
         $expiresAt = now()->addSeconds(AmazonBuyShippingService::OFFER_WINDOW_SECONDS);
         $offerStore = app(OfferStore::class);
+        $promiseDates = app(AmazonPromiseDates::class);
 
         return collect($quote->rates)
             ->map(fn (array $rate): array => [$rate, $catalog->get((string) ($rate['serviceId'] ?? ''))])
             ->filter(fn (array $pair): bool => $pair[1] instanceof CarrierService
                 && in_array($pair[1]->service_code, $serviceCodes, true)
                 && $this->isBuyable($pair[0], $request, $pair[1]))
-            ->map(function (array $pair) use ($package, $expiresAt, $offerStore, $quote, $source, $marketplace, $request): RateResponse {
+            ->map(function (array $pair) use ($package, $expiresAt, $offerStore, $promiseDates, $quote, $source, $marketplace, $request): RateResponse {
                 /** @var CarrierService $service */
                 [$rate, $service] = $pair;
 
@@ -401,7 +403,7 @@ class AmazonShippingAdapter implements AsyncRateQuoting, CarrierPolicy, Recovers
                     serviceCode: $service->service_code,
                     serviceName: $service->name,
                     price: $price,
-                    deliveryDate: $rate['promise']['deliveryWindow']['end'] ?? null,
+                    deliveryDate: $promiseDates->dateOf($rate['promise']['deliveryWindow']['end'] ?? null, $marketplace, GetShippingRates::class),
                     metadata: $offer->rate_metadata ?? [],
                     offerId: $offer->public_id,
                     packagingRequirement: $packagingRequirement,

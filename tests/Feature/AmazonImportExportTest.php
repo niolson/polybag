@@ -15,6 +15,7 @@ use App\Models\CarrierAlias;
 use App\Models\Channel;
 use App\Models\ChannelAlias;
 use App\Models\DataSource;
+use App\Models\Location;
 use App\Models\Package;
 use App\Models\PackageExport;
 use App\Models\PackageItem;
@@ -184,14 +185,15 @@ function sampleAmazonOrder(string $orderId = '111-2222222-3333333'): array
             'fulfillmentStatus' => 'UNSHIPPED',
             'fulfilledBy' => 'MERCHANT',
             'fulfillmentServiceLevel' => 'STANDARD',
+            // Whole Pacific days, written in UTC, as Amazon sends them whatever
+            // the location (`carrier-aware-deadlines/03`): Aug 12 and Aug 14–15.
             'shipByWindow' => [
-                'earliestDateTime' => '2026-08-12T15:00:00Z',
-                'latestDateTime' => '2026-08-13T03:00:00Z',
+                'earliestDateTime' => '2026-08-12T07:00:00Z',
+                'latestDateTime' => '2026-08-13T06:59:59Z',
             ],
             'deliverByWindow' => [
-                'earliestDateTime' => '2026-08-14T15:00:00Z',
-                // 2026-08-15 23:59:59 in America/New_York, the default location timezone.
-                'latestDateTime' => '2026-08-16T03:59:59Z',
+                'earliestDateTime' => '2026-08-14T07:00:00Z',
+                'latestDateTime' => '2026-08-16T06:59:59Z',
             ],
         ],
         'recipient' => [
@@ -526,13 +528,31 @@ it('records the deliver-by date and ship-by window from the Amazon fulfillment b
 
     $shipment = Shipment::where('shipment_reference', '111-2222222-3333333')->firstOrFail();
 
-    // 2026-08-16T03:59:59Z is still 2026-08-15 in the default location's timezone.
+    // The Pacific day each window ends, though the default location is Eastern.
     expect($shipment->deliver_by->toDateString())->toBe('2026-08-15')
-        // 2026-08-13T03:00:00Z is still 2026-08-12 in the default location's timezone.
         ->and($shipment->ship_by->toDateString())->toBe('2026-08-12')
-        ->and($shipment->metadata['amazon_ship_by_window']['latestDateTime'])->toBe('2026-08-13T03:00:00Z')
-        ->and($shipment->metadata['amazon_deliver_by_window']['latestDateTime'])->toBe('2026-08-16T03:59:59Z');
+        ->and($shipment->metadata['amazon_ship_by_window']['latestDateTime'])->toBe('2026-08-13T06:59:59Z')
+        ->and($shipment->metadata['amazon_deliver_by_window']['latestDateTime'])->toBe('2026-08-16T06:59:59Z');
 });
+
+it('imports deliver_by and ship_by as the marketplace day, whatever the location timezone', function (string $timezone): void {
+    Location::factory()->create(['is_default' => true, 'timezone' => $timezone]);
+    Location::clearDefaultCache();
+    tap(Channel::factory()->create(['name' => 'Amazon']), fn ($c) => ChannelAlias::create(['reference' => 'Amazon', 'channel_id' => $c->id]));
+
+    // The real order's windows: whole Pacific days outside daylight saving time.
+    $order = sampleAmazonOrder();
+    $order['fulfillment']['deliverByWindow'] = ['earliestDateTime' => '2025-11-05T08:00:00Z', 'latestDateTime' => '2025-11-06T07:59:59Z'];
+    $order['fulfillment']['shipByWindow'] = ['earliestDateTime' => '2025-11-03T08:00:00Z', 'latestDateTime' => '2025-11-04T07:59:59Z'];
+    Saloon::fake([SearchOrders::class => amazonOrdersResponse([$order])]);
+
+    ShipmentImportService::forSource(amazonSourceForTest(), $this->dataSource)->import();
+
+    $shipment = Shipment::where('shipment_reference', '111-2222222-3333333')->firstOrFail();
+
+    expect($shipment->deliver_by->toDateString())->toBe('2025-11-05')
+        ->and($shipment->ship_by->toDateString())->toBe('2025-11-03');
+})->with(['Eastern' => ['America/New_York'], 'Pacific' => ['America/Los_Angeles']]);
 
 it('records the order\'s createdTime as when it was placed', function (): void {
     tap(Channel::factory()->create(['name' => 'Amazon']), fn ($c) => ChannelAlias::create(['reference' => 'Amazon', 'channel_id' => $c->id]));

@@ -22,10 +22,12 @@ class RateSelector
      * Unknown delivery date with a deadline counts as late.
      * No deadline = all rates classified as on-time.
      *
-     * Each rate also carries the delivery estimate the Ship page shows, which
-     * does not change that order or what automation buys: a rate with no
-     * delivery date, or one already past, is unknown there rather than late
-     * or on time (ui-review/01).
+     * Each rate also carries the delivery estimate the Ship page shows. Both
+     * come from one comparison of calendar dates, so the badge, the order and
+     * what automation buys never disagree (`carrier-aware-deadlines/03`). A
+     * rate with no delivery date, or one already past, is unknown on the page
+     * rather than late or on time (ui-review/01), and so not on time against
+     * a deadline.
      *
      * A rate whose price is only known at purchase time sorts after every
      * priced rate in its group, so it is never mistaken for the cheapest one.
@@ -41,11 +43,15 @@ class RateSelector
         $today = Carbon::today(Location::timezone());
 
         $classified = $rates->map(
-            fn (RateResponse $rate): ClassifiedRate => new ClassifiedRate(
-                rate: $rate,
-                isOnTime: $this->isOnTime($rate, $deadline),
-                delivery: $this->deliveryEstimate($rate, $deadline, $today),
-            )
+            function (RateResponse $rate) use ($deadline, $today): ClassifiedRate {
+                $delivery = $this->deliveryEstimate($rate, $deadline, $today);
+
+                return new ClassifiedRate(
+                    rate: $rate,
+                    isOnTime: $deadline === null || $delivery === DeliveryEstimate::OnTime,
+                    delivery: $delivery,
+                );
+            }
         );
 
         $onTime = $classified
@@ -273,6 +279,11 @@ class RateSelector
         return [$rate->priceUnknown ? 1 : 0, $rate->price];
     }
 
+    /**
+     * The one comparison: the rate's delivery date against today and the
+     * deadline, as calendar dates. Each adapter gives the date in its source's
+     * own convention, so no instant is read here.
+     */
     private function deliveryEstimate(RateResponse $rate, ?Carbon $deadline, Carbon $today): DeliveryEstimate
     {
         $deliveryDate = $rate->parsedDeliveryDate()?->toDateString();
@@ -286,18 +297,5 @@ class RateSelector
         }
 
         return $deliveryDate <= $deadline->toDateString() ? DeliveryEstimate::OnTime : DeliveryEstimate::Late;
-    }
-
-    private function isOnTime(RateResponse $rate, ?Carbon $deadline): bool
-    {
-        if (! $deadline) {
-            return true;
-        }
-
-        $deliveryDate = $rate->parsedDeliveryDate();
-
-        // Deadlines are calendar dates (midnight); ignore the carrier's time-of-day
-        // commitment so a same-day delivery at, e.g., 5pm isn't flagged late.
-        return $deliveryDate !== null && $deliveryDate->startOfDay()->lte($deadline->copy()->startOfDay());
     }
 }

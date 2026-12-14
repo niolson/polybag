@@ -34,6 +34,7 @@ use App\Models\Package;
 use App\Models\ShippingOffer;
 use App\Models\SourceServiceMapping;
 use App\Services\AmazonBuyShippingService;
+use App\Services\AmazonPromiseDates;
 use App\Services\CarrierNormalizer;
 use App\Services\Carriers\Concerns\ReadsShippingV2Rates;
 use App\Services\PostageSources\ObservedServiceMapper;
@@ -656,6 +657,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
 
         $expiresAt = now()->addSeconds(AmazonBuyShippingService::OFFER_WINDOW_SECONDS);
         $offerStore = app(OfferStore::class);
+        $promiseDates = app(AmazonPromiseDates::class);
 
         $catalogCarrier = $this->catalogCarrierResolver();
         $destination = AddressData::fromShipment($package->shipment);
@@ -663,7 +665,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
         return collect($quote->rates)
             ->filter(fn (array $rate): bool => $this->isBuyable($rate, $request, $destination, $this->mappedService($rate, $mappings, $catalogCarrier)))
             ->map(function (array $rate) use (
-                $package, $mappings, $expiresAt, $offerStore, $quote, $source, $marketplace, $catalogCarrier, $request
+                $package, $mappings, $expiresAt, $offerStore, $promiseDates, $quote, $source, $marketplace, $catalogCarrier, $request
             ): RateResponse {
                 $carrierId = (string) $rate['carrierId'];
                 $serviceId = (string) $rate['serviceId'];
@@ -724,7 +726,7 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
                     serviceCode: $offer->service_code ?? $serviceId,
                     serviceName: $serviceName,
                     price: $price,
-                    deliveryDate: $rate['promise']['deliveryWindow']['end'] ?? null,
+                    deliveryDate: $promiseDates->dateOf($rate['promise']['deliveryWindow']['end'] ?? null, $marketplace, GetShippingRates::class),
                     metadata: $offer->rate_metadata ?? [],
                     offerId: $offer->public_id,
                     observedService: new ObservedServiceIdentity(
