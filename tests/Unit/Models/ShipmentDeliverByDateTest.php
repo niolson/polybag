@@ -4,6 +4,7 @@ use App\Models\Location;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 
 it('returns explicit deliver_by when set', function (): void {
     $deliverBy = Carbon::parse('2026-03-15');
@@ -57,6 +58,28 @@ it('starts the count from the location date, not the UTC date', function (): voi
     $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
 
     expect($shipment->getDeliverByDate($location->id)->toDateString())->toBe('2026-12-11');
+});
+
+it('counts commitment days from the soonest ship date it is given', function (): void {
+    // Friday, after every carrier's End of Day: nothing leaves before Monday.
+    Carbon::setTestNow(Carbon::parse('2026-12-11 18:00', 'America/New_York'));
+    $location = Location::factory()->create(['timezone' => 'America/New_York']);
+
+    $method = ShippingMethod::factory()->create(['commitment_days' => 2]);
+    $shipment = Shipment::factory()->create(['shipping_method_id' => $method->id]);
+
+    expect($shipment->getDeliverByDate($location->id, CarbonImmutable::parse('2026-12-14'))->toDateString())->toBe('2026-12-16')
+        ->and($shipment->getDeliverByDate($location->id)->toDateString())->toBe('2026-12-15');
+});
+
+it('keeps explicit deliver_by whatever ship date it is given', function (): void {
+    $method = ShippingMethod::factory()->create(['commitment_days' => 2]);
+    $shipment = Shipment::factory()->create([
+        'deliver_by' => Carbon::parse('2026-12-15'),
+        'shipping_method_id' => $method->id,
+    ]);
+
+    expect($shipment->getDeliverByDate(null, CarbonImmutable::parse('2026-12-21'))->toDateString())->toBe('2026-12-15');
 });
 
 it('returns null when no deadline is available', function (): void {

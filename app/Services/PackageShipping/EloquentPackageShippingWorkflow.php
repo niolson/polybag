@@ -134,7 +134,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             $rates = $rates->reject(fn (RateResponse $rate): bool => $plan->excludes($rate));
         }
 
-        $deadline = $package->shipment->getDeliverByDate($package->location_id);
+        $deadline = $this->shippingRateService->deadlineFor($package);
         $classified = $this->rateSelector->classify($rates, $deadline);
         $inactive = InactiveCatalog::among($rates);
         $selectedRateIndex = $this->selectedRateIndex($classified, $automation?->rate, $inactive);

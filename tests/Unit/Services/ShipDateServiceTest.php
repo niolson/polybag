@@ -196,3 +196,13 @@ it('returns a carrier whose pickup days were removed to the default, not to no p
 
     expect($service->getShipDate($carrier)->toDateString())->toBe('2026-04-06');
 });
+
+it('counts a commitment in weekdays after the ship date', function (string $shipDate, int $days, string $due): void {
+    expect(app(ShipDateService::class)->commitmentDeadline(CarbonImmutable::parse($shipDate), $days)->toDateString())->toBe($due);
+})->with([
+    'Monday, five days, to the next Monday' => ['2026-12-14', 5, '2026-12-21'],
+    'Thursday, three days, across the weekend' => ['2026-12-17', 3, '2026-12-22'],
+    'Saturday rolls forward to Monday' => ['2026-12-12', 5, '2026-12-21'],
+    'Sunday rolls forward to Monday' => ['2026-12-13', 5, '2026-12-21'],
+    'Friday, one day, to Monday' => ['2026-12-18', 1, '2026-12-21'],
+]);

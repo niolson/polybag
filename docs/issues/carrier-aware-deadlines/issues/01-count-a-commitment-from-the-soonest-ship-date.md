@@ -1,6 +1,6 @@
 # Count a commitment from the soonest ship date
 
-Status: needs-triage
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -114,3 +114,14 @@ needed now.
   (see *Rejected* above), and renamed the issue from *Count a rate's commitment from its
   own carrier's ship date*. Category changed to `bug`: the remaining case is every rate
   wrongly late after a Friday End of Day.
+- 2026-12-14: Done. `ShipDateService::commitmentDeadline()` is the one counting function
+  (roll a weekend forward, count Mon–Fri). `ShippingRateService::getShippingRates()` keeps
+  the earliest non-null ship date from the same `shipDatesFor()` read it quoted with;
+  `soonestShipDateFor()` returns it only for the Package last rated, and `deadlineFor()`
+  passes it to `Shipment::getDeliverByDate()`. The Ship page's options and
+  `UnattendedRateSelector` both read `deadlineFor()`; the selector now reads it once the
+  quote is in hand, since every use of the deadline already followed quoting. Tests:
+  `CommitmentDeadlineTest` (Friday after End of Day, one carrier past its cutoff, a
+  carrier that quoted nothing, Amazon Buy Shipping only, explicit `deliver_by`, a Package
+  not last rated), plus unit cases in `ShipDateServiceTest` and
+  `ShipmentDeliverByDateTest`.

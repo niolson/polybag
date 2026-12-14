@@ -48,6 +48,7 @@ use App\Services\Shipping\CandidateServiceResolver;
 use App\Services\Shipping\ContentsFilter;
 use App\Services\Shipping\DutiesTermsFilter;
 use App\Services\Shipping\PackagingFilter;
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Closure;
 use GuzzleHttp\Promise\Utils as PromiseUtils;
@@ -128,6 +129,13 @@ class ShippingRateService
     /** Package owning the configured-source and blind-offer snapshot. */
     private ?int $ratedPackageId = null;
 
+    /**
+     * The earliest ship date among the tasks the last getShippingRates() call
+     * built, whether or not each returned a rate; null when none had one of
+     * ours (only Amazon Buy Shipping, or no tasks).
+     */
+    private ?CarbonImmutable $soonestShipDate = null;
+
     /** Shipping Method governing the snapshot; null means inference is not authorized. */
     private ?int $ratedShippingMethodId = null;
 
@@ -185,6 +193,32 @@ class ShippingRateService
     }
 
     /**
+     * The soonest the last quote found this Package can leave: the earliest
+     * ship date among its rating tasks. Null when the last call rated another
+     * Package, or no task had a ship date of ours.
+     */
+    public function soonestShipDateFor(int $packageId): ?CarbonImmutable
+    {
+        return $this->ratedPackageId === $packageId ? $this->soonestShipDate : null;
+    }
+
+    /**
+     * The deadline the rates just quoted for this Package are held to.
+     *
+     * The Ship page and automation both read it here, so a packer never sees
+     * a rate marked on time that automation treated as late. A commitment
+     * counts from {@see soonestShipDateFor()}, read from the same ship dates
+     * the sources were quoted for (`carrier-aware-deadlines/01`).
+     */
+    public function deadlineFor(Package $package): ?Carbon
+    {
+        return $package->shipment?->getDeliverByDate(
+            $package->location_id,
+            $this->soonestShipDateFor($package->id),
+        );
+    }
+
+    /**
      * The customs terms the last getShippingRates() call quoted on.
      */
     public function getCustomsTerms(): ?ResolvedCustomsTerms
@@ -239,6 +273,7 @@ class ShippingRateService
         $this->unratedSources = [];
         $this->ratedPackageId = null;
         $this->ratedShippingMethodId = null;
+        $this->soonestShipDate = null;
         $this->droppedRates = [];
         $this->customsTerms = null;
         $this->allRatesDroppedForCustomsTerms = false;
@@ -260,6 +295,7 @@ class ShippingRateService
         // after the calls would let a pickup cutoff or an End of Day run in
         // between hand the offer a later day than the one it was priced for.
         $shipDates = $this->shipDatesFor($tasks, $rateRequest->locationId);
+        $soonestShipDate = collect($shipDates)->filter()->min();
 
         // Before the quote log: a rate the package's packaging rules out was
         // never offered, and must not be logged as one (ADR-0005 decision 4).
@@ -319,6 +355,7 @@ class ShippingRateService
         $rates = $this->offer($package, $rateOptions, $rateTaskKeys, $shipDates, $rateRequest->fingerprint());
         $this->ratedPackageId = $package->id;
         $this->ratedShippingMethodId = $package->shipment?->shipping_method_id;
+        $this->soonestShipDate = $soonestShipDate;
 
         return $rates;
     }

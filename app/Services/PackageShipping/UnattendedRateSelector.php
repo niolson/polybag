@@ -244,7 +244,6 @@ class UnattendedRateSelector
             return $withheld($rule);
         };
 
-        $deadline = $package->shipment->getDeliverByDate($package->location_id);
         $requirements = $this->offerRequirementsFor($package);
 
         // Phase 2 runs lazily on first need (skipped when a top-priority blind
@@ -256,12 +255,18 @@ class UnattendedRateSelector
         /** @var Collection<int, RateResponse>|null $rates */
         $rates = null;
 
-        $ensureQuoted = function () use (&$quoted, &$withheldRates, &$rates, &$trace, $quote, $plan, $withheld): void {
+        // Read once the quote is in hand: a commitment counts from the soonest
+        // ship date among the carriers just quoted, the same deadline the Ship
+        // page shows (`carrier-aware-deadlines/01`).
+        $deadline = null;
+
+        $ensureQuoted = function () use (&$quoted, &$withheldRates, &$rates, &$trace, &$deadline, $quote, $plan, $withheld, $package): void {
             if ($quoted !== null) {
                 return;
             }
 
             $quoted = $quote();
+            $deadline = $this->shippingRateService->deadlineFor($package);
             $offered = $quoted
                 ->reject(fn (RateResponse $rate): bool => $plan->excludes($rate))
                 ->values();
