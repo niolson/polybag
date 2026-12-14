@@ -102,10 +102,10 @@
                         <thead class="text-xs text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-white/5 dark:text-gray-400">
                             <tr>
                                 <th class="px-4 py-3">Carrier</th>
-                                <th class="px-4 py-3">Date</th>
+                                <th class="px-4 py-3">Mailing Date</th>
                                 <th class="px-4 py-3">Manifest Number</th>
                                 <th class="px-4 py-3">Packages</th>
-                                <th class="px-4 py-3">Time</th>
+                                <th class="px-4 py-3">Generated</th>
                                 <th class="px-4 py-3"></th>
                             </tr>
                         </thead>
@@ -116,7 +116,7 @@
                                     <td class="px-4 py-3">{{ \Carbon\Carbon::parse($manifest->manifest_date)->format('M j') }}</td>
                                     <td class="px-4 py-3 font-mono text-xs">{{ $manifest->manifest_number }}</td>
                                     <td class="px-4 py-3">{{ $manifest->package_count }}</td>
-                                    <td class="px-4 py-3 text-gray-500 dark:text-gray-400">{{ $manifest->created_at->tz($manifest->location?->timezone ?? \App\Models\Location::timezone())->format('g:i A') }}</td>
+                                    <td class="px-4 py-3 text-gray-500 dark:text-gray-400">{{ $manifest->created_at->tz($manifest->location?->timezone ?? \App\Models\Location::timezone())->format('M j, g:i A') }}</td>
                                     <td class="px-4 py-3 text-right">
                                         @if(!empty($manifest->image))
                                             <x-filament::button

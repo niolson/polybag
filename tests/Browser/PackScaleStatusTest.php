@@ -96,6 +96,11 @@ it('re-initializes the QZ Tray scale backend when qz-tray:connected fires on Pac
             };
 
             const pack = Alpine.$data(document.querySelector('[x-data*="scaleConnected"]'));
+            const status = () => document.querySelector('[data-testid="scale-status"]').innerText.trim();
+
+            // A scale is set up but QZ Tray has not connected yet.
+            const whileWaiting = [pack.scaleConnecting, status()];
+
             document.dispatchEvent(new CustomEvent('qz-tray:connected'));
             await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -121,6 +126,7 @@ it('re-initializes the QZ Tray scale backend when qz-tray:connected fires on Pac
             await new Promise((resolve) => setTimeout(resolve, 50));
 
             return {
+                whileWaiting,
                 connectedState,
                 afterDisconnect,
                 reconnected: [pack.scaleConnected, claims],
@@ -128,7 +134,8 @@ it('re-initializes the QZ Tray scale backend when qz-tray:connected fires on Pac
         })()
     JS);
 
-    expect($result['connectedState'])->toBe(['qztray', true, '2.00', 1])
+    expect($result['whileWaiting'])->toBe([true, 'Connecting to scale...'])
+        ->and($result['connectedState'])->toBe(['qztray', true, '2.00', 1])
         ->and($result['afterDisconnect'])->toBe([false, '', 1, 1])
         ->and($result['reconnected'])->toBe([true, 2]);
 

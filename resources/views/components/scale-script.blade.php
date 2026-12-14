@@ -353,10 +353,28 @@
         },
 
         /**
+         * How long a configured scale may take to connect on page load before the
+         * page stops saying it is connecting. QZ Tray has to start its own
+         * connection first, which takes a few seconds; WebHID is near instant.
+         */
+        connectGraceMs: 10000,
+
+        /**
          * Connect the configured scale and keep it connected across deferred QZ
          * loads, WebHID plug/unplug events, and QZ reconnects without double-claiming.
+         *
+         * onConnecting(true) fires on load when this browser has a scale set up,
+         * and onConnecting(false) once it connects, fails, or the grace period
+         * passes, so a page can say "Connecting to scale..." rather than "No scale
+         * connected" while QZ Tray is still starting.
          */
-        autoConnect({ onReading, onConnect = null, onDisconnect = null }) {
+        autoConnect({ onReading, onConnect = null, onDisconnect = null, onConnecting = null }) {
+            const setConnecting = (connecting) => {
+                if (typeof onConnecting === 'function') {
+                    onConnecting(connecting);
+                }
+            };
+
             const connect = async () => {
                 if (this._connected || this._connecting) return;
 
@@ -376,10 +394,19 @@
                     console.error('Failed to auto-connect scale:', error);
                 } finally {
                     this._connecting = false;
+                    setConnecting(false);
                 }
             };
 
             this.initBackend();
+            if (this.getScaleDeviceInfo()) {
+                setConnecting(true);
+                setTimeout(() => {
+                    if (!this._connected) {
+                        setConnecting(false);
+                    }
+                }, this.connectGraceMs);
+            }
             if (this.backend === 'webhid') {
                 connect();
 

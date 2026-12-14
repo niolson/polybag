@@ -11,6 +11,7 @@
     <div
         x-data="{
             scaleConnected: false,
+            scaleConnecting: false,
             scaleStable: true,
             scaleUnderZero: false,
             scaleReadingIsZero: false,
@@ -55,6 +56,9 @@
                 }
 
                 ScaleUtils.autoConnect({
+                    onConnecting: (connecting) => {
+                        this.scaleConnecting = connecting;
+                    },
                     onConnect: () => {
                         this.scaleConnected = true;
                     },

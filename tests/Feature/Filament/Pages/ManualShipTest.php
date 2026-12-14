@@ -449,6 +449,7 @@ it('shows the scale status under Weight as Pack does', function (): void {
     Livewire::test(ManualShip::class)
         ->assertSeeHtml('data-testid="scale-status"')
         ->assertSee('No scale connected')
+        ->assertSee('Connecting to scale...')
         ->assertSee('Negative weight — zero the scale')
         ->assertSee('Scale in motion...')
         ->assertSee('Too light for the scale to read.');

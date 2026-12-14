@@ -48,6 +48,8 @@ readonly class UnattendedRateSelection
      * @param  RuleTrace  $trace  What each shipping rule in scope did, for the Ship page's panel, the decline reason and the decision log
      * @param  int|null  $selectedByRuleId  The Prefer or Require routing rule that selected `$rate` or `$blindOffer`, or null when chosen by rate shopping / sole blind offer
      * @param  string|null  $selectedByRuleName  The name of the Prefer or Require routing rule that selected `$rate` or `$blindOffer`
+     * @param  Collection<int, RateResponse>|null  $qualifyingWithheld  Rates that met the shipping method's requirements but a rule withheld from automation, cheapest first, so a refusal for the requirements doesn't claim none met them
+     * @param  bool  $qualifyingWithheldByPriceLimitsOnly  Whether every one of `$qualifyingWithheld` was withheld by a Price limit rule
      */
     public function __construct(
         public ?RateResponse $rate,
@@ -74,6 +76,8 @@ readonly class UnattendedRateSelection
         public RuleTrace $trace = new RuleTrace,
         public ?int $selectedByRuleId = null,
         public ?string $selectedByRuleName = null,
+        public ?Collection $qualifyingWithheld = null,
+        public bool $qualifyingWithheldByPriceLimitsOnly = false,
     ) {
         if ($rate !== null && $blindOffer !== null) {
             throw new \InvalidArgumentException('Unattended shipping may select either a rate or a blind purchase, never both.');
@@ -256,6 +260,44 @@ readonly class UnattendedRateSelection
     private function copy(array $changes): self
     {
         return new self(...[...get_object_vars($this), ...$changes]);
+    }
+
+    /**
+     * The same selection, naming the rates that met the shipping method's
+     * requirements but a rule withheld from automation.
+     *
+     * @param  Collection<int, RateResponse>  $rates
+     */
+    public function withQualifyingWithheld(Collection $rates, bool $byPriceLimitsOnly): self
+    {
+        return $this->copy([
+            'qualifyingWithheld' => $rates->values(),
+            'qualifyingWithheldByPriceLimitsOnly' => $byPriceLimitsOnly,
+        ]);
+    }
+
+    public function qualifyingWithheldAnything(): bool
+    {
+        return $this->qualifyingWithheld?->isNotEmpty() ?? false;
+    }
+
+    /**
+     * "FedEx 2Day® ($97.35) and FedEx 2Day® A.M. ($117.45)", as a packer
+     * finds them on the Ship page.
+     */
+    public function qualifyingWithheldSummary(): string
+    {
+        $names = ($this->qualifyingWithheld ?? collect())
+            ->map(fn (RateResponse $rate): string => (str_starts_with($rate->serviceName, $rate->carrier)
+                ? $rate->serviceName
+                : trim("{$rate->carrier} {$rate->serviceName}"))
+                ." ({$rate->priceDescription()})")
+            ->unique()
+            ->values();
+
+        return $names->count() > 1
+            ? $names->slice(0, -1)->implode(', ').' and '.$names->last()
+            : (string) $names->first();
     }
 
     /**
