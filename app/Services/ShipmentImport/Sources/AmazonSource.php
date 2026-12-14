@@ -22,9 +22,9 @@ use App\Jobs\LookUpAmazonCatalogIdentifiersJob;
 use App\Models\AmazonCatalogLookup;
 use App\Models\Carrier;
 use App\Models\DataSource;
-use App\Models\Location;
 use App\Models\Product;
 use App\Models\Shipment;
+use App\Services\AmazonPromiseDates;
 use App\Services\ClientContext;
 use App\Services\ProductCatalog\AmazonCatalogLookups;
 use App\Services\ProductCatalog\AmazonListingCatalog;
@@ -859,6 +859,8 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
         $fulfillment = $order['fulfillment'] ?? [];
         $serviceLevel = $fulfillment['fulfillmentServiceLevel'] ?? null;
         $defaultShippingMethod = $this->config['shipping_method'] ?? null;
+        $marketplaceId = $this->marketplaceIdOf($order, $this->primaryMarketplaceId());
+        $promiseDates = app(AmazonPromiseDates::class);
 
         return [
             'source_record_id' => $order['orderId'] ?? '',
@@ -885,8 +887,9 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
             '_channel_id' => $this->config['channel_name'] ?? null,
             'shipping_method_id' => filled($serviceLevel) ? $serviceLevel : $defaultShippingMethod,
             '_shipping_method_fallback' => $defaultShippingMethod,
-            'deliver_by' => Location::localDateFromTimestamp($fulfillment['deliverByWindow']['latestDateTime'] ?? null),
-            'ship_by' => Location::localDateFromTimestamp($fulfillment['shipByWindow']['latestDateTime'] ?? null),
+            // The marketplace's day, not the Location's (`carrier-aware-deadlines/03`).
+            'deliver_by' => $promiseDates->dateOf($fulfillment['deliverByWindow']['latestDateTime'] ?? null, $marketplaceId, SearchOrders::class),
+            'ship_by' => $promiseDates->dateOf($fulfillment['shipByWindow']['latestDateTime'] ?? null, $marketplaceId, SearchOrders::class),
             'ordered_at' => $order['createdTime'] ?? null,
             '_preserve_existing_fields' => $preserveExistingFields,
             'metadata' => [
@@ -944,6 +947,18 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
     }
 
     /**
+     * The marketplace an order was placed in, else the connection's primary.
+     *
+     * @param  array<string, mixed>  $order
+     */
+    private function marketplaceIdOf(array $order, ?string $primaryMarketplaceId): ?string
+    {
+        $marketplaceId = $order['salesChannel']['marketplaceId'] ?? null;
+
+        return is_string($marketplaceId) && $marketplaceId !== '' ? $marketplaceId : $primaryMarketplaceId;
+    }
+
+    /**
      * The ASINs in these orders the catalog should be asked about: those where
      * some SKU has no Product yet, or a Product missing its barcode or part
      * number that the catalog has not answered for within the recheck window.
@@ -973,8 +988,7 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
         $marketplaceByAsin = [];
 
         foreach ($orders as $order) {
-            $marketplaceId = $order['salesChannel']['marketplaceId'] ?? null;
-            $marketplaceId = is_string($marketplaceId) && $marketplaceId !== '' ? $marketplaceId : $primaryMarketplaceId;
+            $marketplaceId = $this->marketplaceIdOf($order, $primaryMarketplaceId);
 
             foreach ($order['orderItems'] ?? [] as $item) {
                 $asin = is_array($item) ? ($item['product']['asin'] ?? null) : null;

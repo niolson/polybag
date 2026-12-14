@@ -9,6 +9,7 @@ use App\DataTransferObjects\Shipping\RateResponse;
 use App\Enums\AmazonChannelType;
 use App\Enums\BoxSizeType;
 use App\Enums\CarrierPackaging;
+use App\Enums\DeliveryEstimate;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
@@ -41,11 +42,14 @@ use App\Services\PackageShipping\EloquentPackageShippingWorkflow;
 use App\Services\PostageSources\ObservedServiceMapper;
 use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\PostageSourceDispatcher;
+use App\Services\RateSelector;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\PackageExportService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShippingRateService;
 use App\Services\TrackingService;
+use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Database\Seeders\ReferenceDataSeeder;
 use Database\Seeders\SpecialServiceSeeder;
 use Illuminate\Support\Facades\Cache;
@@ -376,7 +380,26 @@ it('quotes every eligible offer under the carrier Amazon named for it', function
         ->and($rates->pluck('serviceCode')->all())->toBe(['ONTRAC_MFN_GROUND', 'UPS_PTP_NEXT_DAY_AIR_SAVER'])
         ->and($rates->first()->price)->toBe(5.79)
         ->and($rates->first()->serviceName)->toBe('OnTrac Ground')
-        ->and($rates->first()->deliveryDate)->toBe('2026-09-08T06:59:59Z');
+        // 23:59:59 Pacific on the 7th, Amazon's day (`carrier-aware-deadlines/03`).
+        ->and($rates->first()->deliveryDate)->toBe('2026-09-07');
+});
+
+it('reads a promise as the marketplace day before its UTC date, against a deadline and on the page', function (): void {
+    $this->travelTo(CarbonImmutable::parse('2026-09-01 12:00:00', 'America/Los_Angeles'));
+    Saloon::fake([GetShippingRates::class => amazonRatesResponse()]);
+
+    $onTrac = amazonAdapter()->getRates(RateRequest::fromPackage($this->package), [])
+        ->firstWhere('serviceCode', 'ONTRAC_MFN_GROUND');
+
+    // OnTrac's promise ends 2026-09-08T06:59:59Z: on time for a deadline of the
+    // 7th, read as UTC it was a day late; late for a deadline of the 6th.
+    $classify = fn (string $deadline) => app(RateSelector::class)->classify(collect([$onTrac]), Carbon::parse($deadline))->first();
+
+    expect($classify('2026-09-07')->isOnTime)->toBeTrue()
+        ->and($classify('2026-09-07')->delivery)->toBe(DeliveryEstimate::OnTime)
+        ->and($classify('2026-09-06')->isOnTime)->toBeFalse()
+        ->and($classify('2026-09-06')->delivery)->toBe(DeliveryEstimate::Late)
+        ->and($onTrac->deliveryDescription())->toBe('Delivers Mon, Sep 7');
 });
 
 it('sends a getRates body that conforms to the published Shipping v2 schema', function (): void {
@@ -2006,7 +2029,11 @@ it('tracks through Amazon with the carrier identifier it recorded', function ():
         ->and($response->events)->toHaveCount(2)
         // Newest first, and located from Amazon's own vocabulary.
         ->and($response->events[0]->description)->toBe('Out for delivery')
-        ->and($response->events[0]->location)->toBe('Seattle, WA, US');
+        ->and($response->events[0]->location)->toBe('Seattle, WA, US')
+        // Amazon's promised day, the 7th Pacific, not the UTC 8th
+        // (`carrier-aware-deadlines/03`), stored and shown that way.
+        ->and($response->estimatedDeliveryAt?->toIso8601String())->toBe('2026-09-07T23:59:59-07:00')
+        ->and(view('filament.components.package-tracking', ['package' => $package->fresh()])->render())->toContain('Sep 7, 2026');
 
     Saloon::assertSent(fn (GetShipmentTracking $request): bool => $request->query()->all() === [
         'trackingId' => 'D10012345678901',

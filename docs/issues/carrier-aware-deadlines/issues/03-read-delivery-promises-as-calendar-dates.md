@@ -1,6 +1,6 @@
 # Read delivery promises as calendar dates, one way
 
-Status: needs-triage
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -31,21 +31,28 @@ disagree for any other offset. `2026-04-08T17:00:00-05:00` against an Apr 8 dead
 says late while the badge says on time. A packer would see an on-time rate that
 automation refused.
 
-No adapter sends such an offset today (see the table below), so this is latent. It
-is also the reason the second defect looks the same on the page and in automation.
+They also disagree on a delivery date before today: `isOnTime()` calls it on time if it
+is on or before the deadline, while `deliveryEstimate()` calls it Unknown.
+
+No adapter sends a non-UTC offset today (see the table below; Amazon sends every
+timestamp in UTC with a `Z`, never an offset), so this is latent. It is also the reason
+the second defect looks the same on the page and in automation.
 
 ### 2. Amazon's promise is a Pacific day written in UTC (live)
 
 Amazon gives every promise as the last second of a day in UTC: `…T06:59:59Z` in
 daylight saving time, `…T07:59:59Z` outside it. That is 23:59:59 Pacific, the end of
-the day *before* the UTC date.
+the day *before* the UTC date. The timestamp carries no offset, so the day cannot be read
+from the string: it has to come from a timezone the code knows.
 
 - **Rates.** Amazon Buy Shipping (`AmazonBuyShippingAdapter`) and Amazon Shipping sold
   directly (`AmazonShippingAdapter`) pass `promise.deliveryWindow.end` through as the
   rate's `deliveryDate`. Both checks read it as UTC, so every Amazon rate arrives a day
   later than Amazon promised. A rate delivering on the deadline day reads late, on the
   Ship page and to automation. Against a `commitment_days` deadline, an Amazon Shipping
-  rate that meets the commitment exactly reads late too.
+  rate that meets the commitment exactly reads late too. The rate's "Delivers Tue, Sep 8"
+  line (`RateResponse::deliveryDescription()`, through `parsedDeliveryDate()`) shows the UTC
+  date, a day late.
 - **Imports.** `AmazonSource` turns `deliverByWindow.latestDateTime` and
   `shipByWindow.latestDateTime` into `deliver_by` and `ship_by` through
   `Location::localDateFromTimestamp()`, which converts into the default location's
@@ -56,14 +63,21 @@ the day *before* the UTC date.
     promise, and can buy one that arrives late against the customer's promise, which
     counts against the seller's on-time delivery rate.
   - Due-to-ship filters and the late flags treat an order as due a day after it is.
+  - The Delivery Performance report compares delivery with `deliver_by`, so it counts an
+    Amazon delivery a day late as on time.
   - At an Eastern location the two errors cancel for Amazon's own rates, both a day
     late, so an Amazon Buy Shipping rate looks right there. It looks late at a Pacific
     location.
+- **Tracking.** `AmazonPostageSource` reports Amazon's `promisedDeliveryDate` as the
+  Label's `estimated_delivery_at`, and `package-tracking.blade.php` shows
+  `Carbon::parse(...)->format('M j, Y')` of it: the UTC date, a day late at every
+  location.
 
-The import test fixture (`tests/Feature/AmazonImportExportTest.php`, the
-`deliverByWindow` around line 191) assumes the window ends at 23:59:59 *at the
-location* (`2026-08-16T03:59:59Z`, commented as New York). The captured real
-order does not.
+The import test fixture (`tests/Feature/AmazonImportExportTest.php`, around line 185)
+assumes both windows end at 23:59:59 *at the location*: `deliverByWindow` ends
+`2026-08-16T03:59:59Z` (commented as New York) and `shipByWindow` ends
+`2026-08-13T03:00:00Z`, with the assertion near line 531 relying on it. The captured real
+order does not look like either.
 
 ## What is known
 
@@ -78,71 +92,162 @@ Delivery dates each source sends, from adapters and saved responses:
 | Amazon Shipping (`EXTERNAL`) | `promise.deliveryWindow.end` | Assumed the same; never seen in production | No, if the assumption holds |
 | Fake, FedEx sandbox stand-in | — | date | Yes |
 
-Evidence for the Pacific day, all in gitignored `.scratch/amazon-shipping-v2/`:
+### Whose day it is
 
-- Six production `getRates` probes (`probe-09-quote-*.json`) from a Washington ship-from
-  to Puerto Rico, Guam, the Northern Mariana Islands and American Samoa all end
-  at `06:59:59Z`. Those destinations span UTC−4 to UTC+10, so the day is not the
-  buyer's.
-- A real production order (`order-*.json`) has
-  `deliverByWindow` `2025-11-05T08:00:00Z`–`2025-11-06T07:59:59Z` and `shipByWindow`
-  ending `2025-11-04T07:59:59Z`: whole Pacific days, outside daylight saving time.
-- A production `getRates` probe on 2026-12-14 (`probe-17-rates-*.json`, script
-  `probe-17-promise-timezone.php`) quoted one unshipped order (ship-to Washington) from
-  ship-froms in Washington, New York, Chicago, Denver, Phoenix and Honolulu. All 10
-  eligible rates ended at `07:59:59Z`, which is 23:59:59 Pacific Standard Time. If the
-  day followed the ship-from, New York would end at `04:59:59Z` and Honolulu at
-  `09:59:59Z`.
+Evidence from our own production probes, all in gitignored `.scratch/amazon-shipping-v2/`,
+all from one US seller based in Pacific time:
 
-So the day is the **marketplace's**: America/Los_Angeles for the US, for rates and order
-windows alike. It is not the ship-from's (the December probe) or the ship-to's (the
-September probes to UTC−4 through UTC+10). It follows daylight saving time:
-`06:59:59Z` in summer and `07:59:59Z` in winter. `deliveryWindow.start` equals `end`
-on every rate, so the promise is one deadline, not a range.
+- **Not the ship-to's.** Six `getRates` quotes (`probe-09-quote-*.json`) of real orders
+  to Puerto Rico (UTC−4), Guam and Saipan (UTC+10) and American Samoa (UTC−11) all end at
+  `06:59:59Z`. Amazon reads the ship-to from the order for Buy Shipping, so these are the
+  orders' real destinations.
+- **Not the ship-from's.** A quote on 2026-12-14 (`probe-17-rates-*.json`, script
+  `probe-17-promise-timezone.php`) of one order from ship-froms in Washington, New York,
+  Chicago, Denver, Phoenix and Honolulu ended at `07:59:59Z` every time. If the day
+  followed the ship-from, New York would end at `04:59:59Z` and Honolulu at `09:59:59Z`.
+  A PolyBag Location is a ship-from, so its timezone is not Amazon's day either.
+- **Order windows match.** A real order (`order-*.json`) has `deliverByWindow`
+  `2025-11-05T08:00:00Z`–`2025-11-06T07:59:59Z` and `shipByWindow` ending
+  `2025-11-04T07:59:59Z`: whole Pacific days.
+- `deliveryWindow.start` equals `end` on every production rate, so the promise is one
+  deadline, not a range.
 
-Not verified: Amazon Shipping sold directly (`channelType: EXTERNAL`). Its production
-`getRates` returns 403 `A-101` for this account (`probe-01-prod-rates.json`), and its
-sandbox returns a canned `03:00:00Z`. It is the same API and the same `promise` object,
-so it is assumed to follow the same convention. Confirm it on the first production
-quote.
+Those probes cannot tell the marketplace's timezone from the seller's own, since this
+seller is in Pacific time. Amazon documents neither: no SP-API model or reference states a
+timezone for ship-by, deliver-by or promise windows (searched 2026-12-14). Outside
+evidence:
+
+- An Amazon moderator on the US Seller Forums: "Pacific Daylight Time (PDT) is the
+  relevant time zone for your US orders and the one that the OTDR metric is based on", and
+  "11:59 PM Pacific … is the default deadline for the promised delivery day"
+  ([thread](https://sellercentral.amazon.com/seller-forums/discussions/t/0740e31a-3a95-427f-9bd7-b0228d5b77c6),
+  [another](https://sellercentral.amazon.com/seller-forums/discussions/t/48bdbb3a-6875-4912-8613-259f314c7533)).
+- Sellers in Eastern time, US and Canadian, report Pacific-midnight deadlines. A
+  seller's timezone setting moves only the order cut-off, not the end of the day. That
+  points to the marketplace, not the seller.
+- Canada: one seller in Eastern time reports a drop-off deadline of `07:59:59Z`, 23:59:59
+  PST
+  ([thread](https://sellercentral.amazon.ca/seller-forums/discussions/t/594680a1-0798-47f3-9b66-b6c21b5ac745)).
+- Mexico: no deadline data. A developer matching sales totals found Mexico and Canada
+  "seem to report in PST"
+  ([amzn/selling-partner-api-models#1418](https://github.com/amzn/selling-partner-api-models/issues/1418)),
+  and the `ScaleLeap/amazon-marketplaces` library maps MX to America/Los_Angeles.
+- Brazil: nothing found. The same library maps BR to America/Sao_Paulo.
+- Germany, for comparison: the example in Amazon's own Orders v0 model ends
+  `LatestShipDate` at `21:59:59Z` in May, 23:59:59 CEST, the marketplace's local day.
+- [amzn/selling-partner-api-models#4782](https://github.com/amzn/selling-partner-api-models/issues/4782):
+  Amazon developer support suggests the marketplace's timezone, or the ship-to's within a
+  multi-zone marketplace, for *displaying a purchase time*. The ship-to part is ruled out
+  for deadlines by the probes above.
+
+**Decision (2026-12-14): the day is the marketplace's.** US, Canada and Mexico are
+America/Los_Angeles; Brazil is America/Sao_Paulo. Only the US is verified; Canada is
+supported by one seller report, Mexico and Brazil are assumptions.
+
+Not verified either: Amazon Shipping sold directly (`channelType: EXTERNAL`). Its
+production `getRates` returns 403 `A-101` for this account (`probe-01-prod-rates.json`),
+and its sandbox returns canned times. It is the same API and the same `promise` object,
+so it is assumed to follow the same convention.
 
 ## What to build
 
 - **One comparison.** `RateSelector` decides on-time once, by calendar date, and both
-  `isOnTime` and `delivery` come from it. The badge, the sort, the highlight and
-  automation can then never disagree.
-- **A calendar date on the rate.** Each source turns its own delivery promise into a
-  date at the boundary, since only the adapter knows its convention: USPS, UPS and FedEx
-  keep the date they already give; Amazon takes the date of `deliveryWindow.end` in the
-  marketplace's timezone (America/Los_Angeles for the US). `RateSelector` then compares
-  dates and never parses an instant.
+  `isOnTime` and `delivery` come from it, so the badge, the sort, the highlight and
+  automation can never disagree. A delivery date before today is Unknown, the same as no
+  date: late against a deadline, on time with none.
+- **A calendar date on the rate.** Each adapter turns its own delivery promise into a
+  `Y-m-d` date at the boundary, since only the adapter knows its convention: USPS and UPS
+  keep the date they give, FedEx drops the time from its local date-time, and Amazon takes
+  the date of `deliveryWindow.end` in the marketplace's timezone. `RateSelector` then
+  compares dates and never parses an instant.
+- **A timezone per marketplace.** Add `AmazonMarketplace::timezone()` with the mapping in
+  the decision above. Give the Amazon code one helper that turns an Amazon timestamp and a
+  marketplace ID into a calendar date, used by both rate adapters, `AmazonSource` and
+  tracking. The marketplace is the order's (`salesChannel.marketplaceId` on import,
+  `marketplaceIdFor()` in Buy Shipping) or, with no order, the connection's
+  (`primaryAmazonMarketplaceId()`, as `AmazonShippingAdapter` already does). An unknown
+  marketplace ID falls back to America/Los_Angeles.
+- **A check on the assumption.** When the helper reads a timestamp that is not 23:59:59 in
+  the marketplace's timezone, log a warning with the marketplace and the raw value, and
+  still return the date. That catches a wrong guess for Canada, Mexico or Brazil, the
+  first production `EXTERNAL` quote, or a change on Amazon's side. Skip the warning against
+  the sandbox, whose times are canned.
 - **Amazon imports in the marketplace's timezone.** `deliver_by` and `ship_by` from
-  Amazon take the date in the same timezone as its rates, not the location's.
+  Amazon go through the helper, not the location's timezone.
   `localDateFromTimestamp()` stays for sources whose timestamps are instants meant for
-  the location (check Shopify's `deliveryMethod` and `fulfillBy` before changing them).
-- Correct the import fixture to the shape Amazon sends.
+  the location (check Shopify's `deliveryMethod` and `fulfillBy` before changing them);
+  correct its docblock, which says carriers and marketplaces quote windows this way.
+- **Amazon tracking.** The Label's estimated delivery shows Amazon's promised day:
+  `AmazonPostageSource` expresses `promisedDeliveryDate` in the marketplace's timezone,
+  so the page's `format('M j, Y')` shows the Pacific date.
+- Correct the import fixture to the shape Amazon sends, for both windows.
 
 ## Open questions
 
-- ~~Is Amazon's day the marketplace's or the ship-from's?~~ The marketplace's, settled by
-  the 2026-12-14 probe above. Only the US marketplace has been seen. If another
-  marketplace is ever supported, map each marketplace to its timezone; don't hard-code
-  Pacific.
+- Canada, Mexico and Brazil timezones are assumptions; the warning above is how they get
+  confirmed. If a warning shows another zone, change the mapping.
 - Amazon Shipping (`EXTERNAL`) promises are assumed to use the same convention; see
   above.
 - Existing Amazon Shipments at non-Pacific locations carry `deliver_by` and `ship_by` a
-  day late. There are no live tenants (pre-alpha), so a re-import may be enough rather
-  than a backfill; `amazon_deliver_by_window` and `amazon_ship_by_window` are kept in
-  metadata if a backfill is wanted.
+  day late. There are no live tenants (pre-alpha), so a re-import is enough; no backfill.
+  `amazon_deliver_by_window` and `amazon_ship_by_window` are kept in metadata if one is
+  ever wanted.
 
 ## Tests
 
 - A delivery date with a non-UTC offset on the deadline day is on time in both
-  `isOnTime` and the badge.
+  `isOnTime` and the badge. A delivery date before today is Unknown and late against a
+  deadline in both.
 - An Amazon Buy Shipping rate ending `06:59:59Z` on the day after the deadline is on
-  time against that deadline; one ending a day later is late.
+  time against that deadline; one ending a day later is late. Its `deliveryDate` is the
+  Pacific date, and its "Delivers" line shows it.
 - An Amazon order whose `deliverByWindow` ends `2025-11-06T07:59:59Z` imports
   `deliver_by` 2025-11-05 at both an Eastern and a Pacific location; `ship_by` likewise.
+- A Brazil-marketplace timestamp is read in America/Sao_Paulo.
+- A timestamp that is not 23:59:59 in its marketplace's timezone logs a warning and
+  still gives a date; none is logged against the sandbox.
+- An Amazon Label's estimated delivery from `promisedDeliveryDate` `…T06:59:59Z` shows
+  the day before the UTC date.
 - USPS, UPS and FedEx rates classify as they do today.
 
 ## Comments
+
+**2026-12-14, triage (AI-generated).** Checked against the code before marking it ready.
+Added: the past-date disagreement between the two checks, the rate's "Delivers" line, the
+Delivery Performance report and Amazon tracking's estimated delivery as further places the
+day is read late, and the `shipByWindow` fixture. Corrected the probe's destination span
+(American Samoa is UTC−11). `AmazonMarketplace` already supports Canada, Mexico and Brazil,
+so the per-marketplace timezone is needed now rather than "if another marketplace is ever
+supported". A location's timezone was considered and rejected: the ship-from probe shows
+Amazon's day does not move with the ship-from. Inferring the day from the end-of-day shape
+(the UTC date of `end` minus 12 hours) was considered, since it needs no timezone table;
+the marketplace mapping plus a warning was chosen as easier to read, with the warning to
+catch a wrong guess.
+
+**2026-12-14, done (AI-generated).** Built as specified.
+
+- `RateSelector::classify()` makes one calendar-date comparison, `deliveryEstimate()`,
+  and derives `isOnTime` from it: on time with no deadline, otherwise only when the
+  estimate is `OnTime`. This settles the decision `ui-review/01` left open: a past-dated
+  rate is no longer on time for automation, so a method that excludes late rates now skips
+  it, as it skips a dateless one.
+- `RateResponse::$deliveryDate` is documented as a `Y-m-d` calendar day. FedEx's
+  `commitDate()` keeps the date of `dayFormat` and still reads a bare weekday as the next
+  such day. USPS, UPS and the fakes already sent dates.
+- `AmazonMarketplace::timezone()` holds the mapping. `App\Services\AmazonPromiseDates`
+  turns an Amazon timestamp and a marketplace ID into the day (`dateOf()`) or into the
+  marketplace's local time (`inMarketplaceTime()`). It falls back to Pacific for an
+  unknown marketplace and logs a warning, except against the sandbox, when a timestamp is
+  not 23:59:59 there. Both rate adapters, `AmazonSource` (the order's
+  `salesChannel.marketplaceId`, else the connection's primary) and
+  `AmazonPostageSource::trackingFrom()` (the Shipment's marketplace, else the postage
+  connection's primary) use it.
+- `Location::localDateFromTimestamp()` is left for Shopify, unchanged; its docblock now
+  says it is not for Amazon.
+- The import fixture's windows are whole Pacific days. Tests: `AmazonPromiseDatesTest`
+  (each marketplace, the fallback, the warning, the sandbox), the one-comparison and
+  past-date cases in `RateSelectorTest`, an Amazon Buy Shipping promise against
+  deadlines and on the page, the Amazon Shipping rate's date, an Eastern and a Pacific
+  import of the real order's windows, Amazon tracking's estimated delivery, and FedEx's
+  commit date. The import and Buy Shipping tests fail on the old code.
+

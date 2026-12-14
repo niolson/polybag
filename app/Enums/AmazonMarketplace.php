@@ -2,6 +2,8 @@
 
 namespace App\Enums;
 
+use App\Services\AmazonPromiseDates;
+
 enum AmazonMarketplace: string
 {
     case UnitedStates = 'ATVPDKIKX0DER';
@@ -26,6 +28,23 @@ enum AmazonMarketplace: string
             self::Canada => 'CA',
             self::Mexico => 'MX',
             self::Brazil => 'BR',
+        };
+    }
+
+    /**
+     * The timezone whose calendar day Amazon's promises and order windows end
+     * on (`carrier-aware-deadlines/03`). Amazon gives each as the last second
+     * of a day in UTC with no offset, so the day can only be read in a zone
+     * the code knows. Only the US is verified, by production probes; it held
+     * whatever the ship-from or ship-to. Canada rests on one seller's report,
+     * Mexico and Brazil are assumptions: {@see AmazonPromiseDates} logs a
+     * timestamp that does not end the day here, which is how to find out.
+     */
+    public function timezone(): string
+    {
+        return match ($this) {
+            self::UnitedStates, self::Canada, self::Mexico => 'America/Los_Angeles',
+            self::Brazil => 'America/Sao_Paulo',
         };
     }
 

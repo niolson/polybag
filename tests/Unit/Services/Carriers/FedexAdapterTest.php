@@ -289,6 +289,34 @@ it('fetches rates from FedEx API', function (): void {
     Saloon::assertSent(Rates::class);
 });
 
+// `carrier-aware-deadlines/03`: a rate carries the calendar day it delivers.
+it('gives a rate the calendar day of its commit', function (array $dateDetail, ?string $deliveryDate): void {
+    $this->travelTo(CarbonImmutable::parse('2026-07-06 10:00:00')); // a Monday
+
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        Rates::class => MockResponse::make(['output' => ['rateReplyDetails' => [[
+            'serviceType' => 'FEDEX_GROUND',
+            'serviceName' => 'FedEx Ground',
+            'ratedShipmentDetails' => [['totalNetCharge' => 12.75]],
+            'commit' => ['dateDetail' => $dateDetail],
+        ]]]]),
+    ]);
+
+    $rates = $this->adapter->getRates(new RateRequest(
+        originPostalCode: '98072',
+        destinationPostalCode: '90210',
+        packages: [new PackageData(weight: 5.0, length: 12, width: 10, height: 8)],
+    ), ['FEDEX_GROUND']);
+
+    expect($rates->sole()->deliveryDate)->toBe($deliveryDate);
+})->with([
+    'a local date-time' => [['dayFormat' => '2026-07-10T23:59:00', 'dayOfWeek' => 'FRI'], '2026-07-10'],
+    'a date' => [['dayFormat' => '2026-07-10'], '2026-07-10'],
+    'only a weekday, read as the next one' => [['dayOfWeek' => 'FRIDAY'], '2026-07-10'],
+    'nothing' => [[], null],
+]);
+
 // FedEx's Rate API refuses any duties payment type but SENDER
 // (RATE.PAYMENTTYPE.NOTALLOWED); only the ship request bills the recipient.
 it('uses request countries and sends the only duties payment type FedEx rating accepts', function (): void {
