@@ -7,6 +7,7 @@ use App\Models\Location;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 class ShipDateService
@@ -28,27 +29,53 @@ class ShipDateService
     private const DEFAULT_PICKUP_DAYS = [1, 2, 3, 4, 5]; // Mon-Fri
 
     /**
+     * How far to look for a pickup day before giving up. Holidays and
+     * closures can take out more than a week; a year of them cannot happen.
+     */
+    private const PICKUP_SEARCH_DAYS = 366;
+
+    /**
+     * How far before the date a search starts from closures are still read.
+     * Only `previousPickupDay()` looks back, from the current ship date, and
+     * a month without a pickup does not happen.
+     */
+    private const CLOSURE_LOOKBACK_DAYS = 31;
+
+    /**
      * The date a label goes out on, for the carrier expected to carry it.
      *
      * Takes the carrier row, never a name: the purchase is dated by the carrier
      * resolved when its offer was issued, so a rename between quote and
      * purchase changes nothing (ADR-0006, guideline 12). Null is a carrier with
-     * no row — one Amazon names that nobody has seeded — and gets no cutoff
-     * and the default pickup days.
+     * no row — one Amazon names that nobody has seeded — and gets no cutoff,
+     * the default pickup days and every built-in holiday.
+     *
+     * A pickup day is one of the carrier's days of the week that is neither
+     * on its holiday list nor a closure for it at the location
+     * ({@see PickupCalendar}, `carrier-aware-deadlines/02`).
      */
     public function getShipDate(?Carrier $carrier, ?int $locationId = null): CarbonImmutable
     {
         $location = $this->resolveLocation($locationId);
+        $pivot = $this->getPivot($carrier, $location?->id);
+        $today = CarbonImmutable::now($location->timezone ?? 'America/New_York')->startOfDay();
+
+        return $this->shipDateFor($carrier, $location, $pivot, $this->pickupDayTest($carrier, $location, $pivot, $today));
+    }
+
+    /**
+     * @param  Closure(CarbonImmutable): bool  $isPickupDay
+     */
+    private function shipDateFor(?Carrier $carrier, ?Location $location, ?object $pivot, Closure $isPickupDay): CarbonImmutable
+    {
         $tz = $location?->timezone ?? 'America/New_York';
-        $pivot = $this->getPivot($carrier, $locationId);
-        $pickupDays = $this->pickupDaysFor($pivot);
         $lastEndOfDay = $pivot?->last_end_of_day_at ? CarbonImmutable::parse($pivot->last_end_of_day_at) : null;
         $now = CarbonImmutable::now($tz);
         $today = $now->startOfDay();
 
         // If we already ended the shipping day today (in local time), ship date = next pickup day
         if ($lastEndOfDay && $lastEndOfDay->tz($tz)->isToday()) {
-            return $this->getNextPickupDay($pickupDays, $today);
+            return $this->nextPickupDay($isPickupDay, $today);
         }
 
         // The cutoff is a property of the carrier row. A carrier with no row, or
@@ -56,38 +83,45 @@ class ShipDateService
         $cutoffHour = $carrier?->pickup_cutoff_hour;
 
         if ($cutoffHour !== null && $now->hour >= $cutoffHour) {
-            return $this->getNextPickupDay($pickupDays, $today);
+            return $this->nextPickupDay($isPickupDay, $today);
         }
 
         // Otherwise, today if it's a pickup day, else next pickup day
-        if (in_array($today->dayOfWeek, $pickupDays)) {
+        if ($isPickupDay($today)) {
             return $today;
         }
 
-        return $this->getNextPickupDay($pickupDays, $today);
+        return $this->nextPickupDay($isPickupDay, $today);
     }
 
     /**
      * The date a delivery commitment of some business days runs to.
      *
-     * A ship date on a weekend rolls forward: the first weekday on or after it
-     * is day 0, and the commitment counts Mon–Fri after that, for every
-     * carrier. A five-day commitment shipped Monday, Saturday or Sunday is due
-     * the Monday after; a Saturday delivery is early rather than a day that
-     * counts (`carrier-aware-deadlines/01`).
+     * A ship date on a weekend or holiday rolls forward: the first business
+     * day on or after it is day 0, and the commitment counts business days
+     * after that, for every carrier. A five-day commitment shipped Monday,
+     * Saturday or Sunday is due the Monday after; a Saturday delivery is early
+     * rather than a day that counts (`carrier-aware-deadlines/01`). At a US
+     * location a business day is a weekday that is none of the eleven
+     * federal holidays, whichever carrier works it; closures do not count
+     * against it (`carrier-aware-deadlines/02`).
+     *
+     * @param  int|null  $locationId  Whose country decides the holidays; the default location when null
      */
-    public function commitmentDeadline(CarbonInterface $shipDate, int $businessDays): Carbon
+    public function commitmentDeadline(CarbonInterface $shipDate, int $businessDays, ?int $locationId = null): Carbon
     {
+        $location = $this->resolveLocation($locationId);
+        $calendar = app(PickupCalendar::class);
         $date = Carbon::parse($shipDate->toDateString());
 
-        while ($date->isWeekend()) {
+        while (! $calendar->countsTowardCommitment($location, $date)) {
             $date->addDay();
         }
 
         for ($added = 0; $added < $businessDays;) {
             $date->addDay();
 
-            if (! $date->isWeekend()) {
+            if ($calendar->countsTowardCommitment($location, $date)) {
                 $added++;
             }
         }
@@ -106,35 +140,71 @@ class ShipDateService
     }
 
     /**
-     * @param  array<int, int>|Carrier|null  $pickupDaysOrCarrier
+     * The carrier's first pickup day at a location strictly after a date:
+     * today at the location when no date is given.
      */
-    public function getNextPickupDay(array|Carrier|null $pickupDaysOrCarrier, CarbonImmutable|int|null $afterOrLocationId = null, ?CarbonImmutable $after = null): CarbonImmutable
+    public function getNextPickupDay(?Carrier $carrier, ?int $locationId = null, ?CarbonImmutable $after = null): CarbonImmutable
     {
-        // Support both calling conventions:
-        // getNextPickupDay(array $pickupDays, CarbonImmutable $after)
-        // getNextPickupDay(?Carrier $carrier, ?int $locationId, ?CarbonImmutable $after)
-        if (! is_array($pickupDaysOrCarrier)) {
-            $locationId = is_int($afterOrLocationId) ? $afterOrLocationId : null;
-            $location = $this->resolveLocation($locationId);
-            $tz = $location?->timezone ?? 'America/New_York';
-            $afterDate = $after ?? CarbonImmutable::today($tz);
-            $pickupDays = $this->pickupDaysFor($this->getPivot($pickupDaysOrCarrier, $locationId));
-        } else {
-            $pickupDays = $pickupDaysOrCarrier;
-            $afterDate = $afterOrLocationId instanceof CarbonImmutable ? $afterOrLocationId : CarbonImmutable::today();
-        }
+        $location = $this->resolveLocation($locationId);
+        $afterDate = $after ?? CarbonImmutable::today($location?->timezone ?? 'America/New_York');
 
-        $date = $afterDate->addDay();
+        return $this->nextPickupDay(
+            $this->pickupDayTest($carrier, $location, $this->getPivot($carrier, $location?->id), $afterDate),
+            $afterDate,
+        );
+    }
 
-        for ($i = 0; $i < 7; $i++) {
-            if (in_array($date->dayOfWeek, $pickupDays)) {
+    /**
+     * @param  Closure(CarbonImmutable): bool  $isPickupDay
+     */
+    private function nextPickupDay(Closure $isPickupDay, CarbonImmutable $after): CarbonImmutable
+    {
+        $date = $after->addDay();
+
+        for ($i = 0; $i < self::PICKUP_SEARCH_DAYS; $i++) {
+            if ($isPickupDay($date)) {
                 return $date;
             }
             $date = $date->addDay();
         }
 
-        // Safety: if no pickup days configured, return tomorrow
-        return $afterDate->addDay();
+        // Safety: if no pickup day can be found, return tomorrow
+        return $after->addDay();
+    }
+
+    /**
+     * The last pickup day strictly before a date.
+     *
+     * @param  Closure(CarbonImmutable): bool  $isPickupDay
+     */
+    private function previousPickupDay(Closure $isPickupDay, CarbonImmutable $before): CarbonImmutable
+    {
+        $date = $before->subDay();
+
+        for ($i = 0; $i < self::PICKUP_SEARCH_DAYS; $i++) {
+            if ($isPickupDay($date)) {
+                return $date;
+            }
+            $date = $date->subDay();
+        }
+
+        return $before->subDay();
+    }
+
+    /**
+     * Whether a carrier picks up at a location on a date: one of its pickup
+     * days of the week, and neither a built-in holiday on its list nor a
+     * closure for it.
+     *
+     * @param  CarbonImmutable  $searchFrom  The date the caller's search starts from; closures from a month before it on are read
+     * @return Closure(CarbonImmutable): bool
+     */
+    private function pickupDayTest(?Carrier $carrier, ?Location $location, ?object $pivot, CarbonImmutable $searchFrom): Closure
+    {
+        $pickupDays = $this->pickupDaysFor($pivot);
+        $noPickupOn = app(PickupCalendar::class)->noPickupTest($location, $carrier, $searchFrom->subDays(self::CLOSURE_LOOKBACK_DAYS));
+
+        return fn (CarbonImmutable $date): bool => in_array($date->dayOfWeek, $pickupDays) && ! $noPickupOn($date);
     }
 
     /**
@@ -144,25 +214,6 @@ class ShipDateService
      * it: direct labels, Amazon's offers on this carrier, and Shopify labels
      * dated as this carrier.
      */
-    /**
-     * The last pickup day strictly before a date, within the week before it.
-     *
-     * @param  array<int, int>  $pickupDays
-     */
-    private function getPreviousPickupDay(array $pickupDays, CarbonImmutable $before): CarbonImmutable
-    {
-        $date = $before->subDay();
-
-        for ($i = 0; $i < 7; $i++) {
-            if (in_array($date->dayOfWeek, $pickupDays)) {
-                return $date;
-            }
-            $date = $date->subDay();
-        }
-
-        return $before->subDay();
-    }
-
     public function endShippingDay(Carrier $carrier, ?int $locationId = null): void
     {
         $locationId = $locationId ?? Location::getDefault()?->id;
@@ -209,17 +260,17 @@ class ShipDateService
      * cutoff, or the midnight after it for a carrier with no cutoff, which is
      * when the previous batch closed without anyone ending it. Either way
      * the batch starts no earlier than the last pickup, so an End of Day from
-     * weeks ago cannot count everything bought since.
+     * weeks ago cannot count everything bought since. The last pickup skips
+     * holidays and closures, so the batch after a Monday holiday starts at
+     * Friday's pickup.
      */
     public function currentBatchStartedAt(Carrier $carrier, ?int $locationId = null): CarbonImmutable
     {
-        $pivot = $this->getPivot($carrier, $locationId);
         $location = $this->resolveLocation($locationId);
+        $pivot = $this->getPivot($carrier, $location?->id);
         $tz = $location !== null ? $location->timezone : 'America/New_York';
-        $previousPickupDay = $this->getPreviousPickupDay(
-            $this->pickupDaysFor($pivot),
-            $this->getShipDate($carrier, $locationId),
-        );
+        $isPickupDay = $this->pickupDayTest($carrier, $location, $pivot, CarbonImmutable::now($tz)->startOfDay());
+        $previousPickupDay = $this->previousPickupDay($isPickupDay, $this->shipDateFor($carrier, $location, $pivot, $isPickupDay));
 
         if ($pivot?->last_end_of_day_at) {
             $lastEndOfDay = CarbonImmutable::parse($pivot->last_end_of_day_at);
@@ -254,7 +305,7 @@ class ShipDateService
         // An empty set falls back rather than passing through. A row can hold one
         // — `endShippingDay()` writes the pivot without pickup days, and a saved
         // config with nothing ticked stores `[]` — and passing it through would
-        // leave `getNextPickupDay()` no day to find, sending it to its tomorrow
+        // leave `nextPickupDay()` no day to find, sending it to its tomorrow
         // fallback and dating labels for Sundays.
         //
         // Note that nothing here means "this carrier never collects at this

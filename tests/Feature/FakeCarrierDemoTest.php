@@ -22,6 +22,7 @@ use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
 use App\Services\ManifestService;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
@@ -36,8 +37,8 @@ use Saloon\Laravel\Facades\Saloon;
 beforeEach(function (): void {
     app(CarrierRegistry::class)->reset();
     Cache::flush();
-    // A Wednesday morning, clear of the USPS cutoff and the weekend.
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    // A Wednesday morning, clear of the USPS cutoff, the weekend and every holiday.
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
 });
 
 afterEach(function (): void {

@@ -790,9 +790,10 @@ class Shipment extends Model
      * (`carrier-aware-deadlines/01`). Without a ship date — nothing rated yet,
      * or only Amazon Buy Shipping, which dates its own labels — the count
      * starts at the next weekday at the Package's location (today, if today
-     * is one), not the UTC date.
+     * is one), not the UTC date. At a US location the count skips federal
+     * holidays too (`carrier-aware-deadlines/02`).
      *
-     * @param  int|null  $locationId  The Package's location, whose timezone and next ship date the count starts from; the Shipment's own location, else the default, when null
+     * @param  int|null  $locationId  The Package's location, whose timezone, next ship date and holidays the count uses; the Shipment's own location, else the default, when null
      * @param  CarbonInterface|null  $soonestShipDate  The earliest date any rated carrier can ship, from `ShippingRateService::soonestShipDateFor()`
      */
     public function getDeliverByDate(?int $locationId = null, ?CarbonInterface $soonestShipDate = null): ?Carbon
@@ -806,10 +807,12 @@ class Shipment extends Model
         $commitmentDays = $this->shippingMethod?->commitment_days;
         if ($commitmentDays) {
             $shipDates = app(ShipDateService::class);
+            $locationId ??= $this->location_id;
 
             return $shipDates->commitmentDeadline(
-                $soonestShipDate ?? $shipDates->getShipDate(null, $locationId ?? $this->location_id),
+                $soonestShipDate ?? $shipDates->getShipDate(null, $locationId),
                 $commitmentDays,
+                $locationId,
             );
         }
 

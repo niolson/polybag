@@ -7,11 +7,13 @@ use App\Enums\Role;
 use App\Filament\Resources\Clients\Schemas\ClientForm;
 use App\Filament\Resources\LocationResource;
 use App\Filament\Support\AddressForm;
+use App\Filament\Support\PickupClosureForm;
 use App\Filament\Support\TimezoneOptions;
 use App\Models\Carrier;
 use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Location;
+use App\Models\LocationClosure;
 use App\Models\Setting;
 use App\Services\AccountLockoutService;
 use App\Services\AddressReferenceService;
@@ -44,6 +46,7 @@ use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\DB;
 use UnitEnum;
 
 /**
@@ -171,6 +174,15 @@ class Settings extends Page
                         ->map(fn ($cl): array => [
                             'carrier_id' => $cl->carrier_id,
                             'pickup_days' => $cl->pickup_days ?? [],
+                        ])
+                        ->toArray(),
+                    'closures' => $location->closures()
+                        ->orderBy('date')
+                        ->get()
+                        ->map(fn (LocationClosure $closure): array => [
+                            'date' => $closure->date->toDateString(),
+                            'name' => $closure->name,
+                            'carrier_id' => $closure->carrier_id,
                         ])
                         ->toArray(),
                 ];
@@ -346,6 +358,30 @@ class Settings extends Page
                                                 ->defaultItems(0)
                                                 ->addActionLabel('Add Carrier')
                                                 ->columnSpanFull(),
+                                        ]),
+
+                                    Section::make('Closures')
+                                        ->description(PickupClosureForm::DESCRIPTION)
+                                        ->visible(fn (): bool => ! (bool) app(SettingsService::class)->get('multi_location_enabled', false))
+                                        ->collapsible()
+                                        ->schema([
+                                            Repeater::make('location.closures')
+                                                ->hiddenLabel()
+                                                ->schema(PickupClosureForm::fields())
+                                                ->columns(3)
+                                                ->defaultItems(0)
+                                                ->addActionLabel('Add Closure')
+                                                ->columnSpanFull(),
+                                        ]),
+
+                                    Section::make('Days Without Pickup')
+                                        ->description('The next twelve months of holidays and closures at your warehouse, and which carriers have no pickup on each.')
+                                        ->visible(fn (): bool => ! (bool) app(SettingsService::class)->get('multi_location_enabled', false))
+                                        ->collapsible()
+                                        ->schema([
+                                            // Read fresh, not the request's memoized default, so a save that
+                                            // changes the country redraws the right holidays.
+                                            PickupClosureForm::calendar(fn (): ?Location => Location::query()->where('is_default', true)->first()),
                                         ]),
                                 ]),
 
@@ -851,23 +887,40 @@ class Settings extends Page
             if ($location) {
                 $locationFields = $data['location'];
                 $carrierLocationsData = $locationFields['carrierLocations'] ?? [];
-                unset($locationFields['carrierLocations']);
+                $closuresData = $locationFields['closures'] ?? [];
+                unset($locationFields['carrierLocations'], $locationFields['closures']);
 
-                $location->update($locationFields);
-                Location::clearDefaultCache();
+                // One transaction, so a failure part-way through the replacement
+                // of closures cannot leave the location with none.
+                DB::transaction(function () use ($location, $locationFields, $carrierLocationsData, $closuresData): void {
+                    $location->update($locationFields);
+                    Location::clearDefaultCache();
 
-                // Sync carrier locations by carrier_id (preserves last_end_of_day_at)
-                $submittedCarrierIds = [];
-                foreach ($carrierLocationsData as $item) {
-                    if (filled($item['carrier_id'] ?? null)) {
-                        $location->carrierLocations()->updateOrCreate(
-                            ['carrier_id' => $item['carrier_id']],
-                            ['pickup_days' => $item['pickup_days'] ?? []],
-                        );
-                        $submittedCarrierIds[] = $item['carrier_id'];
+                    // Sync carrier locations by carrier_id (preserves last_end_of_day_at)
+                    $submittedCarrierIds = [];
+                    foreach ($carrierLocationsData as $item) {
+                        if (filled($item['carrier_id'] ?? null)) {
+                            $location->carrierLocations()->updateOrCreate(
+                                ['carrier_id' => $item['carrier_id']],
+                                ['pickup_days' => $item['pickup_days'] ?? []],
+                            );
+                            $submittedCarrierIds[] = $item['carrier_id'];
+                        }
                     }
-                }
-                $location->carrierLocations()->whereNotIn('carrier_id', $submittedCarrierIds)->delete();
+                    $location->carrierLocations()->whereNotIn('carrier_id', $submittedCarrierIds)->delete();
+
+                    // Closures carry no history worth keeping an id for: replace them.
+                    $location->closures()->delete();
+                    $location->closures()->createMany(collect($closuresData)
+                        ->filter(fn (array $item): bool => filled($item['date'] ?? null) && filled($item['name'] ?? null))
+                        ->map(fn (array $item): array => [
+                            'date' => $item['date'],
+                            'name' => $item['name'],
+                            'carrier_id' => filled($item['carrier_id'] ?? null) ? $item['carrier_id'] : null,
+                        ])
+                        ->values()
+                        ->all());
+                });
             }
         }
 

@@ -4,6 +4,7 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\LocationResource\Pages;
 use App\Filament\Support\AddressForm;
+use App\Filament\Support\PickupClosureForm;
 use App\Filament\Support\TimezoneOptions;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
@@ -18,6 +19,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 
 class LocationResource extends Resource
 {
@@ -111,6 +113,26 @@ class LocationResource extends Resource
                             ->columnSpanFull(),
                     ])
                     ->description('Which days each carrier collects from this location. A carrier you do not list here is picked up Monday-Friday.')
+                    ->collapsible(),
+                Components\Section::make('Closures')
+                    ->schema([
+                        Forms\Components\Repeater::make('closures')
+                            ->relationship(modifyQueryUsing: fn (Builder $query): Builder => $query->orderBy('date'))
+                            ->hiddenLabel()
+                            ->schema(PickupClosureForm::fields())
+                            ->columns(3)
+                            ->defaultItems(0)
+                            ->addActionLabel('Add Closure')
+                            ->columnSpanFull(),
+                    ])
+                    ->description(PickupClosureForm::DESCRIPTION)
+                    ->collapsible(),
+                Components\Section::make('Days Without Pickup')
+                    ->schema([
+                        PickupClosureForm::calendar(fn (?Model $record): ?Location => $record instanceof Location ? $record : null),
+                    ])
+                    ->description('The next twelve months of holidays and closures at this location, and which carriers have no pickup on each.')
+                    ->visible(fn (?Model $record): bool => $record instanceof Location)
                     ->collapsible(),
                 Components\Section::make('Carrier Accounts')
                     ->schema([
