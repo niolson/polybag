@@ -15,6 +15,7 @@ use App\Models\Package;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -156,20 +157,17 @@ it('offers one Group by choice with every grouping in it', function (): void {
 });
 
 it('labels weeks by their dates and marks the current one as in progress', function (): void {
+    // Sunday evening at the location is already Monday in UTC: the week in
+    // progress is the location's, Dec 7–13, not the UTC date's.
+    $this->travelTo(CarbonImmutable::parse('2026-12-13 20:00', Location::timezone()));
     $user = User::factory()->create(['role' => Role::Manager]);
 
-    DailyShippingStat::create(['date' => now()->toDateString(), 'package_count' => 4, 'costed_package_count' => 4, 'total_cost' => 40, 'total_weight' => 0]);
-
-    $monday = now()->startOfWeek();
-    $sunday = now()->endOfWeek();
-    $label = $monday->month === $sunday->month
-        ? $monday->format('M j').'–'.$sunday->format('j')
-        : $monday->format('M j').' – '.$sunday->format('M j');
+    DailyShippingStat::create(['date' => LocalDateRange::now()->toDateString(), 'package_count' => 4, 'costed_package_count' => 4, 'total_cost' => 40, 'total_weight' => 0]);
 
     Livewire::actingAs($user)
         ->test(VolumeReport::class)
         ->set('groupBy', 'week')
-        ->assertSee($label)
+        ->assertSee('Dec 7–13')
         ->assertDontSee('-W')
         ->assertSee('In progress, not a full week');
 });
