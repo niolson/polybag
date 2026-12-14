@@ -47,31 +47,30 @@ it('expresses the timestamp in the marketplace timezone, so its date is the day'
 
 it('warns about a timestamp that does not end a day in its marketplace, and still gives its date', function (): void {
     Log::spy();
+    Log::shouldReceive('warning')->once()->withArgs(fn (string $message, array $context): bool => str_contains($message, 'does not end a day')
+        && $context['marketplace_id'] === AmazonMarketplace::Canada->value
+        && $context['timezone'] === 'America/Los_Angeles'
+        && $context['timestamp'] === '2026-12-16T04:59:59Z');
 
     $date = app(AmazonPromiseDates::class)->dateOf('2026-12-16T04:59:59Z', AmazonMarketplace::Canada->value, GetShippingRates::class);
 
     expect($date)->toBe('2026-12-15');
-    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context): bool => str_contains($message, 'does not end a day')
-        && $context['marketplace_id'] === AmazonMarketplace::Canada->value
-        && $context['timezone'] === 'America/Los_Angeles'
-        && $context['timestamp'] === '2026-12-16T04:59:59Z');
 });
 
 it('does not warn about a timestamp that ends the day', function (): void {
     Log::spy();
+    Log::shouldReceive('warning')->never();
 
     app(AmazonPromiseDates::class)->dateOf('2026-12-16T07:59:59Z', AmazonMarketplace::UnitedStates->value, GetShippingRates::class);
-
-    Log::shouldNotHaveReceived('warning');
 });
 
 it('does not warn about the sandbox, whose times are canned', function (): void {
     Setting::create(['key' => 'sandbox_mode', 'value' => '1', 'type' => 'boolean', 'group' => 'testing']);
     app(SettingsService::class)->clearCache();
     Log::spy();
+    Log::shouldReceive('warning')->never();
 
     $date = app(AmazonPromiseDates::class)->dateOf('2026-09-12T20:00:43.966Z', AmazonMarketplace::UnitedStates->value, GetShippingRates::class);
 
     expect($date)->toBe('2026-09-12');
-    Log::shouldNotHaveReceived('warning');
 });
