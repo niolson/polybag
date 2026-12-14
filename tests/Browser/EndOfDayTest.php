@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
 use App\Services\ShipDateService;
+use Carbon\CarbonImmutable;
 
 /**
  * End of Day in a browser: the day's USPS labels go on a manifest that is
@@ -16,8 +17,8 @@ use App\Services\ShipDateService;
  * nothing reaches USPS.
  */
 beforeEach(function (): void {
-    // A Wednesday morning: before the USPS cutoff and not a weekend.
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    // A Wednesday morning: before the USPS cutoff, and neither a weekend nor a holiday.
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
 
     app(CarrierRegistry::class)->registerInstance(Carrier::USPS, new FakeCarrierAdapter(Carrier::USPS));
 

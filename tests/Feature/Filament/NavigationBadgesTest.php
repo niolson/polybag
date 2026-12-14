@@ -20,6 +20,7 @@ use App\Models\ShippingOffer;
 use App\Models\User;
 use App\Services\PostageSources\UnresolvedPurchaseResolver;
 use App\Services\SettingsService;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
 
@@ -124,8 +125,8 @@ it('counts packages with an unfinished label purchase, as the Packages filter do
 });
 
 it('counts labels a manifest would take today, and none once they are on one', function (): void {
-    // A Wednesday morning, clear of the USPS cutoff and the weekend.
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    // A Wednesday morning, clear of the USPS cutoff, the weekend and every holiday.
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
     Carrier::factory()->usps()->create(['active' => true]);
 
     $onManifest = Package::factory()->usps()->create(['carrier_account_id' => null]);
@@ -146,7 +147,7 @@ it('counts labels a manifest would take today, and none once they are on one', f
 });
 
 it('leaves out labels dated after the ship date, and matches the page', function (): void {
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
     Carrier::factory()->usps()->create(['active' => true]);
 
     Package::factory()->usps()->count(2)->create(['carrier_account_id' => null]);
@@ -158,7 +159,7 @@ it('leaves out labels dated after the ship date, and matches the page', function
 });
 
 it('counts only the person\'s own location when multi-location is on', function (): void {
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
     config()->set('features.multi_location_enabled', true);
     Carrier::factory()->usps()->create(['active' => true]);
 

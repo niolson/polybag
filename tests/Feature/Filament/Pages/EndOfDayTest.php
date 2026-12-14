@@ -9,11 +9,12 @@ use App\Models\DataSource;
 use App\Models\Manifest;
 use App\Models\Package;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
-    // Freeze time to a Wednesday at 10 AM to avoid USPS 8 PM cutoff and weekend issues
-    $this->travelTo(now()->next('Wednesday')->setTime(10, 0));
+    // Freeze time to a Wednesday at 10 AM to avoid the USPS 8 PM cutoff, weekends and holidays
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
     $this->actingAs(User::factory()->admin()->create());
 });
 
