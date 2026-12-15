@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\CarrierPackaging;
 use App\Models\BoxSize;
 use App\Models\Carrier;
 use App\Models\CarrierService;
@@ -31,15 +32,23 @@ it('returns active box sizes formatted for packing, keyed by ID', function (): v
         'height' => 10,
         'width' => 8,
         'length' => 6,
+        'carrier_packaging' => null,
+    ]);
+    $flatRate = BoxSize::factory()->carrierPackaging(CarrierPackaging::UspsMediumFlatRateBox)->create([
+        'height' => 6,
+        'width' => 8.75,
+        'length' => 11.25,
     ]);
 
     $formatted = app(CacheService::class)->getBoxSizesForPacking();
 
-    expect(array_keys($formatted))->toBe([$box->id])
-        ->and($formatted[$box->id])->toHaveKeys(['id', 'label', 'height', 'width', 'length'])
+    expect(array_keys($formatted))->toEqualCanonicalizing([$box->id, $flatRate->id])
+        ->and($formatted[$box->id])->toHaveKeys(['id', 'label', 'height', 'width', 'length', 'is_flat_rate'])
         ->and($formatted[$box->id]['height'])->toBe('10.00')
         ->and($formatted[$box->id]['width'])->toBe('8.00')
-        ->and($formatted[$box->id]['length'])->toBe('6.00');
+        ->and($formatted[$box->id]['length'])->toBe('6.00')
+        ->and($formatted[$box->id]['is_flat_rate'])->toBeFalse()
+        ->and($formatted[$flatRate->id]['is_flat_rate'])->toBeTrue();
 });
 
 it('caches active carrier services', function (): void {

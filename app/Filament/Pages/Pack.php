@@ -33,6 +33,7 @@ use App\Services\Scanning\ScanCode;
 use App\Services\Scanning\ShipmentReferenceResolver;
 use App\Services\SettingsService;
 use App\Services\ShipmentLocationGuard;
+use App\Support\DimensionalWeight;
 use BackedEnum;
 use Filament\Pages\Page;
 use Illuminate\Contracts\Support\Htmlable;
@@ -456,6 +457,20 @@ class Pack extends Page
     public function boxName(): ?string
     {
         return $this->boxSizeId === null ? null : ($this->boxSizes[$this->boxSizeId]['label'] ?? null);
+    }
+
+    /**
+     * Passive reference DIM hint for the first render when the ÷139 DIM weight
+     * exceeds the rounded actual weight; Alpine keeps it current as the scale
+     * or dimensions change.
+     */
+    public function dimensionalWeightHint(): ?string
+    {
+        if ($this->boxSizeId !== null && ($this->boxSizes[$this->boxSizeId]['is_flat_rate'] ?? false)) {
+            return null;
+        }
+
+        return DimensionalWeight::passiveHint($this->length, $this->width, $this->height, $this->weight);
     }
 
     private function alreadyShippedMessage(): string

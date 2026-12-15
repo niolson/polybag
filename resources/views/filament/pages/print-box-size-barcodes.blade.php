@@ -101,7 +101,7 @@
                     <div class="barcode-code">{{ $scanCode }}</div>
                     <svg class="barcode-svg" data-code="{{ $scanCode }}"></svg>
                     <div class="barcode-label">{{ $boxSize->label }}</div>
-                    <div class="barcode-dimensions">{{ $boxSize->length }}" x {{ $boxSize->width }}" x {{ $boxSize->height }}"</div>
+                    <div class="barcode-dimensions">{{ $boxSize->dimensionsWithDimLabel() }}</div>
                 </div>
             @endforeach
         </div>

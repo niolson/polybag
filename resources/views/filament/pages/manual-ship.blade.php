@@ -1,6 +1,7 @@
 <x-filament-panels::page>
     <x-qz-tray />
     <x-scale-script />
+    <x-dimensional-weight-script />
 
     <div
         x-data="{
@@ -11,6 +12,7 @@
             scaleReadingIsZero: false,
             lastScaleWeight: null,
             minimumWeight: @js(\App\DataTransferObjects\PackageDrafts\Measurements::MINIMUM_SCALE_WEIGHT),
+            flatRateBoxSizeIds: @js($this->flatRateBoxSizeIds()),
             autoShipEnabled: @js($autoShipEnabled),
 
             // A steady 0.00 from the scale, still in Weight untouched, means the
@@ -20,6 +22,19 @@
                 return this.scaleConnected
                     && this.scaleReadingIsZero
                     && String($wire.data.weight) === this.lastScaleWeight;
+            },
+
+            effectiveWeight() {
+                return this.usesMinimumWeight() ? this.minimumWeight : $wire.data?.weight;
+            },
+
+            dimWeightHint() {
+                const boxId = $wire.data?.box_size_id;
+                if (boxId !== null && boxId !== '' && this.flatRateBoxSizeIds.includes(Number(boxId))) {
+                    return null;
+                }
+
+                return DimensionalWeightHint.hint($wire.data?.length, $wire.data?.width, $wire.data?.height, this.effectiveWeight());
             },
 
             init() {

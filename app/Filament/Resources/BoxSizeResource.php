@@ -7,17 +7,21 @@ use App\Enums\CarrierPackaging;
 use App\Filament\Resources\BoxSizeResource\Pages;
 use App\Models\BoxSize;
 use App\Services\SettingsService;
+use App\Support\DimensionalWeight;
 use BackedEnum;
 use Filament\Actions;
 use Filament\Forms;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\HtmlString;
 
 class BoxSizeResource extends Resource
 {
@@ -53,19 +57,22 @@ class BoxSizeResource extends Resource
                             ->numeric()
                             ->minValue(0.01)
                             ->maxValue(999)
-                            ->suffix('in'),
+                            ->suffix('in')
+                            ->live(onBlur: true),
                         Forms\Components\TextInput::make('width')
                             ->required()
                             ->numeric()
                             ->minValue(0.01)
                             ->maxValue(999)
-                            ->suffix('in'),
+                            ->suffix('in')
+                            ->live(onBlur: true),
                         Forms\Components\TextInput::make('height')
                             ->required()
                             ->numeric()
                             ->minValue(0.01)
                             ->maxValue(999)
-                            ->suffix('in'),
+                            ->suffix('in')
+                            ->live(onBlur: true),
                         Forms\Components\TextInput::make('max_weight')
                             ->required()
                             ->numeric()
@@ -78,6 +85,11 @@ class BoxSizeResource extends Resource
                             ->minValue(0)
                             ->maxValue(50)
                             ->suffix('lbs'),
+                        TextEntry::make('dimensional_weight_summary')
+                            ->hiddenLabel()
+                            ->state(fn (Get $get): ?HtmlString => self::renderDimensionalWeightSummary($get))
+                            ->visible(fn (Get $get): bool => self::dimensionalWeightSummary($get) !== null)
+                            ->columnSpanFull(),
                     ])->columns(5),
                 Components\Section::make('Carrier Settings')
                     ->schema([
@@ -86,6 +98,7 @@ class BoxSizeResource extends Resource
                             ->options(CarrierPackaging::groupedOptions())
                             ->nullable()
                             ->placeholder('Own packaging')
+                            ->live()
                             ->helperText('A carrier packaging is only useful for a carrier whose account or reseller can rate it: declaring a FedEx Pak on a UPS-only install simply yields no matching rates.'),
                     ]),
                 Components\Section::make('Billing')
@@ -122,6 +135,18 @@ class BoxSizeResource extends Resource
                 Tables\Columns\TextColumn::make('height')
                     ->numeric()
                     ->sortable(),
+                Tables\Columns\TextColumn::make('dim_weight')
+                    ->label('DIM (÷139)')
+                    ->state(function (BoxSize $record): string {
+                        if ($record->isFlatRatePackaging()) {
+                            return 'Flat rate';
+                        }
+
+                        $dimWeight = $record->referenceDimensionalWeight();
+
+                        return $dimWeight !== null ? "{$dimWeight} lb" : '—';
+                    })
+                    ->color(fn (BoxSize $record): ?string => $record->isFlatRatePackaging() ? 'gray' : null),
                 Tables\Columns\TextColumn::make('max_weight')
                     ->numeric()
                     ->sortable(),
@@ -168,6 +193,34 @@ class BoxSizeResource extends Resource
                         ->deselectRecordsAfterCompletion(),
                 ]),
             ]);
+    }
+
+    /**
+     * What the form's DIM summary shows, or null when there is nothing to show:
+     * flat-rate packaging always explains itself; own and weight-rated carrier
+     * packaging need all three dimensions.
+     *
+     * @return array{dim: ?DimensionalWeight, carrierPackaging: ?CarrierPackaging}|null
+     */
+    private static function dimensionalWeightSummary(Get $get): ?array
+    {
+        $carrierPackaging = DimensionalWeight::resolveCarrierPackaging($get('carrier_packaging'));
+        $dim = DimensionalWeight::fromDimensions($get('length'), $get('width'), $get('height'), $carrierPackaging);
+
+        if ($dim === null && ! $carrierPackaging?->isFlatRate()) {
+            return null;
+        }
+
+        return ['dim' => $dim, 'carrierPackaging' => $carrierPackaging];
+    }
+
+    private static function renderDimensionalWeightSummary(Get $get): ?HtmlString
+    {
+        $summary = self::dimensionalWeightSummary($get);
+
+        return $summary === null
+            ? null
+            : new HtmlString(view('filament.resources.box-size.dimensional-weight-summary', $summary)->render());
     }
 
     /**
