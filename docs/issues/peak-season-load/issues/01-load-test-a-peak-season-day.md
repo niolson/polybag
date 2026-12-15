@@ -29,8 +29,8 @@ measured 1, 5, 10 and 20 packers on 2026-10-25 and set the php-fpm pool to 20
   FedEx, Amazon SP-API or Shopify request limits.
 - **The code has changed since October.** Shipping rules now build a plan for each
   Package. The Ship page shows a rule trace and billable weight. Address validation now
-  runs a routing plan. The sidebar counts now refresh on a clock: at most 15 seconds old,
-  recounted once each, after a response is sent (`NavigationBadgeCache`, PR #746).
+  runs a routing plan. The sidebar counts now refresh on a clock: cached for 15 seconds, then
+  counted again by the next page to render (`NavigationBadgeCache`, PR #746).
 
 ## What to do
 

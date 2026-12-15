@@ -160,29 +160,15 @@ it('leaves the counts to the clock when Manual Ship buys a label', function (): 
     expect(Cache::get(NavigationBadgeCache::OPEN_SHIPMENTS))->toBe(9);
 });
 
-it('shows a cached count while it is fresh, then recounts it once on the clock', function (): void {
-    $this->withoutDefer();
+it('shows a cached count until it expires, then counts again', function (): void {
     Shipment::factory()->count(2)->create();
     expect(ShipmentResource::getNavigationBadge())->toBe('2');
 
     // Others ship and receive orders; nobody forgets anything.
     Shipment::factory()->create();
-    $this->travel(NavigationBadgeCache::FRESH_SECONDS - 1)->seconds();
+    $this->travel(NavigationBadgeCache::TTL_SECONDS - 1)->seconds();
     expect(ShipmentResource::getNavigationBadge())->toBe('2');
 
-    // Past fresh: this render still shows the cached number and recounts after
-    // its response (run at once here), so the next render has the new count.
     $this->travel(2)->seconds();
-    expect(ShipmentResource::getNavigationBadge())->toBe('2')
-        ->and(ShipmentResource::getNavigationBadge())->toBe('3');
-})->skip('Temporary: CI crash bisect, counts use Cache::remember.');
-
-it('never shows a count older than the stale limit', function (): void {
-    Shipment::factory()->count(2)->create();
-    expect(ShipmentResource::getNavigationBadge())->toBe('2');
-
-    Shipment::factory()->create();
-    $this->travel(NavigationBadgeCache::STALE_SECONDS + 1)->seconds();
-
     expect(ShipmentResource::getNavigationBadge())->toBe('3');
 });

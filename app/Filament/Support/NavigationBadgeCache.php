@@ -10,10 +10,13 @@ use Illuminate\Support\Facades\Cache;
  * The sidebar's operational counts, refreshed on a clock rather than by the
  * actions that change them. At peak a warehouse runs twenty or more packers,
  * about a purchase a second; counting again after each one would recount every
- * badge that often. Instead a count is at most FRESH_SECONDS old before the
- * next sidebar to render recounts it, once, after its response is sent, while
- * every sidebar meanwhile reads the cached number. The cost stays the same
- * however many people are working.
+ * badge that often. Instead a count is cached for TTL_SECONDS, and the first
+ * sidebar to render after it expires counts it again while every other sidebar
+ * reads the cached number. The cost stays the same however many people are
+ * working.
+ *
+ * Not Cache::flexible: its recount runs through defer(), and with it the CI
+ * test workers crashed (a segfault, then a premature exit) in unrelated tests.
  *
  * A few deliberate, rare actions (End Shipping Day, Generate Manifest, a pack
  * slip run, a batch finishing) forget the counts they change, so the person
@@ -21,13 +24,7 @@ use Illuminate\Support\Facades\Cache;
  */
 class NavigationBadgeCache
 {
-    public const FRESH_SECONDS = 15;
-
-    /**
-     * After this a count is recounted before it is shown, so a count can never
-     * be older than this, even if a background recount failed.
-     */
-    public const STALE_SECONDS = 60;
+    public const TTL_SECONDS = 15;
 
     public const OPEN_SHIPMENTS = 'shipments_open_count';
 
@@ -67,8 +64,7 @@ class NavigationBadgeCache
      */
     public static function remember(string $key, Closure $count): mixed
     {
-        // TEMPORARY (PR #746 CI crash bisect): plain remember, no deferred recount.
-        return Cache::remember($key, self::FRESH_SECONDS, $count);
+        return Cache::remember($key, self::TTL_SECONDS, $count);
     }
 
     public static function forget(string ...$keys): void
