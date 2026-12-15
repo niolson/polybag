@@ -1,6 +1,6 @@
 # Show DIM math on Box Sizes and reference DIM weight on box pickers
 
-Status: needs-triage
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -45,20 +45,21 @@ have no DIM visibility at all:
 
 ## What to build
 
-- **Flat-rate classification on `CarrierPackaging`:** Add a helper (e.g.,
-  `CarrierPackaging::isFlatRate(): bool`) that returns `true` only for packaging that is
-  always flat-rate (the USPS Flat Rate envelopes/boxes; verify whether `Fedex10kgBox` /
-  `Fedex25kgBox` should be treated as fixed-rate weight boxes or excluded). Do **not**
-  treat `carrier_packaging !== null` as universally DIM-exempt.
-- **Shared reference DIM calculator:** A small helper (e.g., on `BoxSize` or a dedicated
-  value helper) computing:
+- **Flat-rate classification on `CarrierPackaging`:** Add
+  `CarrierPackaging::isFlatRate(): bool` returning `true` only for packaging that is
+  always flat/fixed-rate: the nine USPS Flat Rate cases plus `Fedex10kgBox` and
+  `Fedex25kgBox` (international fixed-rate zone boxes up to 10 kg / 25 kg, never
+  DIM-billed). Do **not** treat `carrier_packaging !== null` as universally DIM-exempt.
+- **Shared reference DIM calculator:** A dedicated `App\Support\DimensionalWeight` helper
+  (with thin convenience helpers on `BoxSize`) computing:
   - Rounded dimensions (`ceil` per side), cubic inches, and cubic feet
   - Reference DIM weight at `÷139` (`ceil(cubicInches / 139)`), returning `null` only
     for flat-rate packaging (`$box->carrier_packaging?->isFlatRate()`) or incomplete
     dimensions
   - Whether the box exceeds the 1 ft³ (1,728 in³) USPS DIM threshold
 - **Box Sizes form (`BoxSizeResource::form()`):** A live-updating informational summary
-  under the Dimensions section showing:
+  under the Dimensions section (`live(onBlur: true)` on dimensions, `live()` on
+  `carrier_packaging`) showing:
   - For **own packaging**:
     - The DIM math: e.g. `10 × 8 × 6 = 480 in³ (0.28 ft³)` (calling out rounded-up sides
       when any dimension is fractional)
@@ -66,24 +67,29 @@ have no DIM visibility at all:
       (with a brief note that negotiated carrier contracts may use a higher divisor)
     - USPS note: under 1 ft³ → billed by actual weight (or Cubic pricing where eligible);
       over 1 ft³ → USPS DIM applies (`÷139`)
-  - For **USPS Flat Rate packaging**: note that flat-rate packaging is not billed by
-    dimensional weight.
+  - For **flat-rate packaging** (USPS Flat Rate envelopes/boxes, and FedEx 10kg / 25kg
+    Boxes with their 10 kg / 25 kg weight limits): note that flat-rate packaging is not
+    billed by dimensional weight.
   - For **other carrier-supplied packaging** (FedEx Pak/Box/Tube, UPS Express Boxes,
     etc.): still show the `÷139` DIM math, noting that standard weight-based rates on
     carrier packaging may still apply DIM weight unless flat-rate pricing (e.g. FedEx
     One Rate) is chosen.
 - **Box Sizes table (`BoxSizeResource::table()`):** Add a `DIM (÷139)` column showing
-  the reference DIM weight (e.g., `4 lb`, or `Flat rate` / `—` for flat-rate packaging)
+  the reference DIM weight (e.g., `4 lb`, or `Flat rate` for flat-rate packaging)
   so operators can scan their catalog for DIM jumps.
-- **Box pickers (`Pack`, `ManualShip`, Batch Ship modal in `ShipmentResource`):**
-  Include the reference DIM weight alongside dimensions in box picker labels/metadata
-  (e.g., `10" × 8" × 6" · 4 lb DIM`), omitting it for flat-rate packaging.
-- **Pack page passive hint (`Pack` / `pack.blade.php`):** Keep this purely passive
+- **Box pickers & barcode sheet (`ManualShip`, Batch Ship modal in `ShipmentResource`,
+  and `PrintBoxSizeBarcodes`):**
+  - Share one picker label format across `ManualShip` and Batch Ship:
+    `Label (L" × W" × H" · 4 lb DIM)`, omitting the DIM suffix for flat-rate packaging.
+  - Append `· 4 lb DIM` to the dimensions line on `PrintBoxSizeBarcodes` (the packer's
+    actual box selector for Scan & Pack), omitting it for flat-rate packaging.
+- **Passive inline DIM hint (`Pack` and `ManualShip`):** Keep this purely passive
   (no blocking, no modal). When a non-flat-rate box (or custom dimensions) is entered
   alongside a scale/typed weight and the reference `÷139` DIM weight exceeds
   `ceil(actualWeight)`, show a subtle inline hint beside the weight/box (e.g.,
-  `DIM 4 lb (÷139)`) so the packer can see at a glance when UPS/FedEx will bill higher
-  than the scale weight.
+  `DIM 15 lb (÷139)`) so the packer can see at a glance when UPS/FedEx will bill higher
+  than the scale weight. At or under 1 ft³ (1,728 in³), where USPS bills by actual
+  weight, the hint reads `DIM 4 lb (÷139, not USPS)`.
 
 ## Out of scope
 
@@ -103,3 +109,14 @@ have no DIM visibility at all:
   Rate / Simple Rate is chosen. Re-verified USPS 2026 Cubic limits (Priority Mail Cubic
   ≤ 0.5 ft³, Ground Advantage Cubic ≤ 1.0 ft³, 20 lb max weight, longest side expanded
   from 18" to 22").
+- **2026-12-14 (implemented):** Added `CarrierPackaging::isFlatRate()` (9 USPS Flat Rate
+  cases plus `Fedex10kgBox` and `Fedex25kgBox`), `App\Support\DimensionalWeight`, and
+  `BoxSize` convenience helpers (`dimensionsWithDimLabel()`, `pickerLabel()`). Added the
+  live-updating DIM math summary and `DIM (÷139)` table column to `BoxSizeResource`,
+  shared reference DIM labels across `ManualShip`, Batch Ship (`ShipmentResource`), and
+  `PrintBoxSizeBarcodes`, and added passive inline `DIM X lb (÷139)` hints on both `Pack`
+  and `ManualShip` (omitted for flat-rate packaging or when `dimWeight <= ceil(weight)`).
+- **2026-12-15 (review fixes):** The passive hint now says `not USPS` at or under 1 ft³,
+  so USPS shippers are not told about a charge USPS won't make. The browser half of the
+  hint lives once in `<x-dimensional-weight-script>` (shared by Pack and Manual Ship) and
+  mirrors `DimensionalWeight::passiveHint()`.

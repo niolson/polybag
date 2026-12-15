@@ -124,6 +124,49 @@ enum CarrierPackaging: string implements HasLabel
     }
 
     /**
+     * Whether this packaging is inherently flat- or fixed-rate and therefore
+     * exempt from dimensional-weight pricing.
+     *
+     * Only USPS Flat Rate envelopes/boxes and FedEx's fixed-rate international
+     * 10kg/25kg boxes qualify. Other carrier-supplied packaging (FedEx Pak,
+     * Tube, and standard Boxes; UPS Pak, Tube, and Express Boxes) is
+     * weight-rated and can still incur DIM weight unless a flat-rate pricing
+     * option (such as FedEx One Rate) is selected at rate time.
+     */
+    public function isFlatRate(): bool
+    {
+        return match ($this) {
+            self::UspsFlatRateEnvelope,
+            self::UspsLegalFlatRateEnvelope,
+            self::UspsPaddedFlatRateEnvelope,
+            self::UspsSmallFlatRateBox,
+            self::UspsMediumFlatRateBox,
+            self::UspsLargeFlatRateBox,
+            self::UspsExpressFlatRateEnvelope,
+            self::UspsExpressLegalFlatRateEnvelope,
+            self::UspsExpressPaddedFlatRateEnvelope,
+            self::Fedex10kgBox,
+            self::Fedex25kgBox => true,
+            self::FedexEnvelope,
+            self::FedexPak,
+            self::FedexTube,
+            self::FedexBox,
+            self::FedexExtraSmallBox,
+            self::FedexSmallBox,
+            self::FedexMediumBox,
+            self::FedexLargeBox,
+            self::FedexExtraLargeBox,
+            self::UpsLetter,
+            self::UpsPak,
+            self::UpsTube,
+            self::UpsExpressBox,
+            self::UpsExpressBoxSmall,
+            self::UpsExpressBoxMedium,
+            self::UpsExpressBoxLarge => false,
+        };
+    }
+
+    /**
      * Select options grouped by carrier, for the Box Size forms.
      *
      * @return array<string, array<string, string>>

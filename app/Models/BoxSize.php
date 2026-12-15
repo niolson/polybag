@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\BoxSizeType;
 use App\Enums\CarrierPackaging;
 use App\Services\CacheService;
+use App\Support\DimensionalWeight;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -51,5 +52,55 @@ class BoxSize extends Model
     public function scopeActive(Builder $query): Builder
     {
         return $query->where('active', true);
+    }
+
+    public function isFlatRatePackaging(): bool
+    {
+        return $this->carrier_packaging?->isFlatRate() ?? false;
+    }
+
+    public function dimensionalWeight(): ?DimensionalWeight
+    {
+        return DimensionalWeight::fromDimensions(
+            $this->length,
+            $this->width,
+            $this->height,
+            $this->carrier_packaging,
+        );
+    }
+
+    public function referenceDimensionalWeight(): ?int
+    {
+        return $this->dimensionalWeight()?->dimWeight;
+    }
+
+    /**
+     * Formatted box dimensions with optional reference DIM weight suffix
+     * (e.g. `10" × 8" × 6" · 4 lb DIM`), omitting DIM for flat-rate packaging.
+     */
+    public function dimensionsWithDimLabel(): string
+    {
+        $dimensions = sprintf(
+            '%s" × %s" × %s"',
+            DimensionalWeight::formatInches((float) $this->length),
+            DimensionalWeight::formatInches((float) $this->width),
+            DimensionalWeight::formatInches((float) $this->height),
+        );
+
+        $dimWeight = $this->referenceDimensionalWeight();
+
+        if ($dimWeight === null) {
+            return $dimensions;
+        }
+
+        return sprintf('%s · %d lb DIM', $dimensions, $dimWeight);
+    }
+
+    /**
+     * Option label shared by box pickers (Manual Ship and Batch Ship).
+     */
+    public function pickerLabel(): string
+    {
+        return sprintf('%s (%s)', $this->label, $this->dimensionsWithDimLabel());
     }
 }

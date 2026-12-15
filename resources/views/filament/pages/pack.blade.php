@@ -1,6 +1,7 @@
 <x-filament-panels::page>
     <x-qz-tray />
     <x-scale-script />
+    <x-dimensional-weight-script />
 
     @if($shipment?->location && app(\App\Services\SettingsService::class)->get('multi_location_enabled', false))
         <div class="rounded-lg border border-primary-300 bg-primary-50 px-4 py-3 text-sm font-medium text-primary-800 dark:border-primary-700 dark:bg-primary-950 dark:text-primary-200">
@@ -501,6 +502,14 @@
                 return this.usesMinimumWeight() ? this.minimumWeight : this.weight;
             },
 
+            dimWeightHint() {
+                if (this.boxSizeId !== null && this.boxSizes[this.boxSizeId]?.is_flat_rate) {
+                    return null;
+                }
+
+                return DimensionalWeightHint.hint(this.length, this.width, this.height, this.effectiveWeight());
+            },
+
             isReadyToShip() {
                 if (!this.hasShipment || this.misScan) return false;
 
@@ -723,10 +732,11 @@
                     <x-scale-status />
 
                     {{-- Named, so a wrong box is seen before the label is bought. --}}
-                    <div class="min-h-5">
+                    <div class="min-h-5 flex flex-wrap items-center gap-x-3">
                         <p x-show="boxName()" @if(! $this->boxName()) x-cloak @endif class="text-gray-600 dark:text-gray-300" data-testid="box-name">
                             Box: <span class="font-medium text-gray-950 dark:text-white" x-text="boxName()">{{ $this->boxName() }}</span>
                         </p>
+                        <p x-show="dimWeightHint()" @if(! $this->dimensionalWeightHint()) x-cloak @endif class="text-gray-500 dark:text-gray-400" data-testid="pack-dim-hint" x-text="dimWeightHint()">{{ $this->dimensionalWeightHint() }}</p>
                     </div>
                 </div>
             </x-filament::fieldset>

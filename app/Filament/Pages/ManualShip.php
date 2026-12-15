@@ -29,6 +29,7 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
 use App\Services\AddressValidationService;
+use App\Services\CacheService;
 use App\Services\ClientContext;
 use App\Services\ManualShipContents;
 use App\Services\PackageLabels\SessionLastLabel;
@@ -46,6 +47,7 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
@@ -221,6 +223,8 @@ class ManualShip extends Page implements HasForms
                                                     ->minValue(0.01)
                                                     ->step(0.01),
                                             ])
+                                            ->columnSpanFull(),
+                                        View::make('filament.components.manual-ship-dim-hint')
                                             ->columnSpanFull(),
                                     ])
                                     ->columns(2),
@@ -678,8 +682,24 @@ class ManualShip extends Page implements HasForms
             ->orderBy('label')
             ->get()
             ->mapWithKeys(fn (BoxSize $box): array => [
-                $box->id => sprintf('%s (%s" x %s" x %s")', $box->label, $box->length, $box->width, $box->height),
+                $box->id => $box->pickerLabel(),
             ])
+            ->all();
+    }
+
+    /**
+     * IDs of flat-rate box sizes, so the passive client-side DIM hint skips
+     * them without a round-trip.
+     *
+     * @return list<int>
+     */
+    public function flatRateBoxSizeIds(): array
+    {
+        return app(CacheService::class)
+            ->getBoxSizes()
+            ->filter(fn (BoxSize $box): bool => $box->isFlatRatePackaging())
+            ->pluck('id')
+            ->values()
             ->all();
     }
 

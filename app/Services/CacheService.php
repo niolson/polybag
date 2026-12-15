@@ -38,7 +38,7 @@ class CacheService
     /**
      * Active box sizes for the Pack page, keyed by ID: a `%B<id>` scan names one.
      *
-     * @return array<int, array{id: int, label: string, height: string, width: string, length: string}>
+     * @return array<int, array{id: int, label: string, height: string, width: string, length: string, is_flat_rate: bool}>
      */
     public function getBoxSizesForPacking(): array
     {
@@ -50,6 +50,7 @@ class CacheService
                 'height' => (string) $box->height,
                 'width' => (string) $box->width,
                 'length' => (string) $box->length,
+                'is_flat_rate' => $box->isFlatRatePackaging(),
             ]])
             ->all();
     }

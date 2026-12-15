@@ -793,7 +793,7 @@ class ShipmentResource extends Resource
                             ->label('Box Size')
                             ->options(fn (): array => BoxSize::query()->active()->get()
                                 ->sortBy(fn (BoxSize $box): float => (float) $box->length * (float) $box->width * (float) $box->height)
-                                ->mapWithKeys(fn (BoxSize $box): array => [$box->id => $box->label])
+                                ->mapWithKeys(fn (BoxSize $box): array => [$box->id => $box->pickerLabel()])
                                 ->all())
                             ->required()
                             ->searchable(),
