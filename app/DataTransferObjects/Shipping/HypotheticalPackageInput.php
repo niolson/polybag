@@ -28,5 +28,13 @@ final readonly class HypotheticalPackageInput
         public ?int $itemCount = null,
         public ?int $channelId = null,
         public array $amazonPrograms = [],
+        public ?float $length = null,
+        public ?float $width = null,
+        public ?float $height = null,
     ) {}
+
+    public function hasDimensions(): bool
+    {
+        return $this->length !== null || $this->width !== null || $this->height !== null;
+    }
 }

@@ -7,6 +7,7 @@ use App\Models\Location;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
+use App\Support\DimensionalWeight;
 use Illuminate\Support\Collection;
 
 /**
@@ -33,6 +34,7 @@ final readonly class RuleContext
         public ?string $country,
         public ?string $region,
         public ?string $postalCode,
+        public ?DimensionalWeight $dimensionalWeight = null,
     ) {}
 
     /**
@@ -41,7 +43,7 @@ final readonly class RuleContext
     public static function for(Shipment $shipment, ?Package $package = null): self
     {
         $shipment->loadMissing(['shipmentItems.product', 'location']);
-        $package?->loadMissing('location');
+        $package?->loadMissing(['location', 'boxSize']);
 
         $country = self::code($shipment->validated_country ?? $shipment->country);
         $region = self::code($shipment->validated_state_or_province ?? $shipment->state_or_province);
@@ -53,6 +55,15 @@ final readonly class RuleContext
             $region = null;
         }
 
+        $dimensionalWeight = $package !== null
+            ? DimensionalWeight::fromDimensions(
+                $package->length,
+                $package->width,
+                $package->height,
+                $package->boxSize?->carrier_packaging,
+            )
+            : null;
+
         return new self(
             shipment: $shipment,
             package: $package,
@@ -62,7 +73,63 @@ final readonly class RuleContext
             country: $country,
             region: $region,
             postalCode: self::code($shipment->validated_postal_code ?? $shipment->postal_code),
+            dimensionalWeight: $dimensionalWeight,
         );
+    }
+
+    /**
+     * The Package's actual weight when present, else the sum of item product weights.
+     */
+    public function actualWeight(): float
+    {
+        if ($this->package !== null && $this->package->weight !== null) {
+            return (float) $this->package->weight;
+        }
+
+        return (float) $this->items->sum(fn (ShipmentItem $item): int|float => $item->quantity * ($item->product->weight ?? 0));
+    }
+
+    /**
+     * Greater of actual weight and reference ÷139 dimensional weight, falling
+     * back to actual weight when dimensions are absent or flat-rate.
+     */
+    public function effectiveWeight(): float
+    {
+        $actual = $this->actualWeight();
+        $dimWeight = $this->dimensionalWeight?->dimWeight;
+
+        if ($dimWeight === null) {
+            return $actual;
+        }
+
+        return max($actual, (float) $dimWeight);
+    }
+
+    /**
+     * Whole-pound excess of reference ÷139 dimensional weight over rounded-up
+     * actual weight (`max(0, dimWeight - ceil(actualWeight))`).
+     *
+     * Returns `0.0` for flat-rate packaging (never DIM-billed), and `null`
+     * when dimensions are absent or actual weight is non-positive.
+     */
+    public function dimExcess(): ?float
+    {
+        if ($this->dimensionalWeight === null) {
+            return null;
+        }
+
+        if ($this->dimensionalWeight->isFlatRate) {
+            return 0.0;
+        }
+
+        $dimWeight = $this->dimensionalWeight->dimWeight;
+        $actual = $this->actualWeight();
+
+        if ($dimWeight === null || $actual <= 0) {
+            return null;
+        }
+
+        return max(0.0, (float) $dimWeight - ceil($actual));
     }
 
     public function isUsTerritory(): bool

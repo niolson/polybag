@@ -156,6 +156,9 @@ class TestShippingRules extends Page implements HasForms
             'address_type' => 'residential',
             'is_po_box' => false,
             'weight' => null,
+            'length' => null,
+            'width' => null,
+            'height' => null,
             'order_value' => null,
             'item_count' => 1,
             'channel_id' => null,
@@ -202,7 +205,7 @@ class TestShippingRules extends Page implements HasForms
                                 $this->refreshSimulationIfReady();
                             })
                             ->visible(fn (Get $get): bool => $get('mode') === self::MODE_SHIPMENT)
-                            ->helperText('Uses the shipment\'s real method, client, validated destination, items, value, channel, Amazon programs, and active Package Draft weight when present.'),
+                            ->helperText('Uses the shipment\'s real method, client, validated destination, items, value, channel, Amazon programs, and active Package Draft weight and dimensions when present.'),
                         Grid::make(['default' => 1, 'md' => 3])
                             ->visible(fn (Get $get): bool => $get('mode') === self::MODE_HYPOTHETICAL)
                             ->schema([
@@ -303,6 +306,39 @@ class TestShippingRules extends Page implements HasForms
                                     ->minValue(0)
                                     ->step(0.01)
                                     ->placeholder('e.g. 2.5')
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function (): void {
+                                        $this->refreshSimulationIfReady();
+                                    }),
+                                TextInput::make('length')
+                                    ->label('Length')
+                                    ->suffix('in')
+                                    ->numeric()
+                                    ->minValue(0)
+                                    ->step(0.01)
+                                    ->placeholder('e.g. 12')
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function (): void {
+                                        $this->refreshSimulationIfReady();
+                                    }),
+                                TextInput::make('width')
+                                    ->label('Width')
+                                    ->suffix('in')
+                                    ->numeric()
+                                    ->minValue(0)
+                                    ->step(0.01)
+                                    ->placeholder('e.g. 10')
+                                    ->live(onBlur: true)
+                                    ->afterStateUpdated(function (): void {
+                                        $this->refreshSimulationIfReady();
+                                    }),
+                                TextInput::make('height')
+                                    ->label('Height')
+                                    ->suffix('in')
+                                    ->numeric()
+                                    ->minValue(0)
+                                    ->step(0.01)
+                                    ->placeholder('e.g. 8')
                                     ->live(onBlur: true)
                                     ->afterStateUpdated(function (): void {
                                         $this->refreshSimulationIfReady();
@@ -476,6 +512,9 @@ class TestShippingRules extends Page implements HasForms
             itemCount: is_numeric($state['item_count'] ?? null) ? (int) $state['item_count'] : null,
             channelId: is_numeric($state['channel_id'] ?? null) ? (int) $state['channel_id'] : null,
             amazonPrograms: $amazonPrograms,
+            length: is_numeric($state['length'] ?? null) ? (float) $state['length'] : null,
+            width: is_numeric($state['width'] ?? null) ? (float) $state['width'] : null,
+            height: is_numeric($state['height'] ?? null) ? (float) $state['height'] : null,
         );
 
         $this->simulationSnapshot = $simulator->simulateHypothetical($input)->toViewArray();

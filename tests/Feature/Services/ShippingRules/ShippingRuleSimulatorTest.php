@@ -4,11 +4,13 @@ use App\DataTransferObjects\Shipping\HypotheticalPackageInput;
 use App\DataTransferObjects\Shipping\ShippingRuleSimulationResult;
 use App\DataTransferObjects\Shipping\SimulatedSpecialService;
 use App\Enums\AmazonOrderProgram;
+use App\Enums\CarrierPackaging;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSourceKind;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShippingRuleSoldThrough;
 use App\Enums\SpecialServiceMode;
+use App\Models\BoxSize;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Channel;
@@ -627,4 +629,98 @@ it('evaluates multi-client scope and Amazon program conditions on hypothetical i
 
     expect($unmatchedClient->automationStatus)->toBe(ShippingRuleSimulationResult::STATUS_READY)
         ->and($unmatchedClient->trace)->toBe([]);
+});
+
+it('simulates effective weight and DIM excess on hypothetical dimensions with zero database writes', function (): void {
+    ShippingRule::factory()
+        ->holdForPerson()
+        ->withConditions([
+            ['type' => 'dim_excess', 'data' => ['operator' => '>=', 'value' => 5]],
+        ])
+        ->create(['name' => 'Hold Oversized Box']);
+
+    ShippingRule::factory()
+        ->alsoRateShop([$this->fedexGround])
+        ->forMethods($this->method)
+        ->withConditions([
+            ['type' => 'effective_weight', 'data' => ['operator' => '>=', 'value' => 10]],
+        ])
+        ->create(['name' => 'Bulky Compare FedEx']);
+
+    $writeQueries = [];
+    DB::listen(function ($query) use (&$writeQueries): void {
+        if (preg_match('/^\s*(insert|update|delete|replace)\b/i', $query->sql) === 1) {
+            $writeQueries[] = $query->sql;
+        }
+    });
+
+    // 1.5 lb actual in 16 × 12 × 10 box → 14 lb DIM, 14 lb effective, +12 lb excess
+    $oversized = app(ShippingRuleSimulator::class)->simulateHypothetical(new HypotheticalPackageInput(
+        shippingMethodId: $this->method->id,
+        weight: 1.5,
+        length: 16,
+        width: 12,
+        height: 10,
+    ));
+
+    expect($writeQueries)->toBe([])
+        ->and($oversized->automationStatus)->toBe(ShippingRuleSimulationResult::STATUS_HELD)
+        ->and($oversized->automationStatusLabel)->toBe('Held by Hold Oversized Box')
+        ->and($oversized->alsoRateShopRules)->toHaveCount(1)
+        ->and($oversized->alsoRateShopRules[0]['ruleName'])->toBe('Bulky Compare FedEx')
+        ->and($oversized->contextSummary['Dimensions'])->toBe('16 × 12 × 10 in (14 lb DIM ÷139)')
+        ->and($oversized->contextSummary['Effective weight'])->toBe('14 lbs (+12 lb DIM excess)');
+
+    // Without dimensions, DIM excess does not match (and does not decline as unreadable)
+    $noDims = app(ShippingRuleSimulator::class)->simulateHypothetical(new HypotheticalPackageInput(
+        shippingMethodId: $this->method->id,
+        weight: 1.5,
+    ));
+
+    expect($noDims->automationStatus)->toBe(ShippingRuleSimulationResult::STATUS_READY)
+        ->and($noDims->alsoRateShopRules)->toBe([])
+        ->and($noDims->contextSummary)->not->toHaveKey('Dimensions');
+});
+
+it('simulates open Shipments with flat-rate Package Drafts and without Package Drafts cleanly under DIM rules', function (): void {
+    ShippingRule::factory()
+        ->holdForPerson()
+        ->withConditions([
+            ['type' => 'dim_excess', 'data' => ['operator' => '>=', 'value' => 5]],
+        ])
+        ->create(['name' => 'Hold Oversized Box']);
+
+    $unpackedShipment = Shipment::factory()->create([
+        'status' => ShipmentStatus::Open,
+        'shipping_method_id' => $this->method->id,
+        'country' => 'US',
+        'state_or_province' => 'OH',
+        'postal_code' => '43004',
+    ]);
+
+    $unpackedResult = app(ShippingRuleSimulator::class)->simulateShipment($unpackedShipment);
+
+    expect($unpackedResult->automationStatus)->toBe(ShippingRuleSimulationResult::STATUS_READY)
+        ->and($unpackedResult->plan->hasUnreadableRules())->toBeFalse();
+
+    $flatRateBox = BoxSize::factory()->create([
+        'length' => 14,
+        'width' => 12,
+        'height' => 6,
+        'carrier_packaging' => CarrierPackaging::UspsMediumFlatRateBox,
+    ]);
+
+    Package::factory()->for($unpackedShipment)->create([
+        'box_size_id' => $flatRateBox->id,
+        'weight' => 1.5,
+        'length' => 14,
+        'width' => 12,
+        'height' => 6,
+        'status' => PackageStatus::Unshipped,
+    ]);
+
+    $flatRateResult = app(ShippingRuleSimulator::class)->simulateShipment($unpackedShipment->fresh());
+
+    expect($flatRateResult->automationStatus)->toBe(ShippingRuleSimulationResult::STATUS_READY)
+        ->and($flatRateResult->contextSummary['Dimensions'])->toBe('14 × 12 × 6 in (flat rate)');
 });

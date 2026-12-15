@@ -45,6 +45,22 @@ abstract class NumericCondition implements ShippingRuleCondition
         return false;
     }
 
+    protected function valueHelperText(): ?string
+    {
+        return null;
+    }
+
+    /**
+     * Outcome when {@see actual()} returns null (missing package/shipment data).
+     * Defaults to {@see RuleConditionOutcome::Unreadable} to fail safe;
+     * conditions whose inputs are legitimately absent before packing (such as
+     * box dimensions) may return {@see RuleConditionOutcome::NotMatched}.
+     */
+    protected function missingValueOutcome(): RuleConditionOutcome
+    {
+        return RuleConditionOutcome::Unreadable;
+    }
+
     public function isAvailable(): bool
     {
         return true;
@@ -65,6 +81,7 @@ abstract class NumericCondition implements ShippingRuleCondition
                     ->live(),
                 TextInput::make('value')
                     ->label($this->valueLabel())
+                    ->helperText($this->valueHelperText())
                     ->numeric()
                     ->required(),
                 TextInput::make('max_value')
@@ -142,7 +159,7 @@ abstract class NumericCondition implements ShippingRuleCondition
         $actual = $this->actual($context);
 
         if ($actual === null) {
-            return RuleConditionOutcome::Unreadable;
+            return $this->missingValueOutcome();
         }
 
         return RuleConditionOutcome::fromMatch(match ($operator) {
