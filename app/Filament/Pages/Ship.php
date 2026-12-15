@@ -19,7 +19,6 @@ use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
 use App\Filament\Resources\ShipmentResource;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
-use App\Filament\Support\NavigationBadgeCache;
 use App\Filament\Support\ResolveUnaccountedPurchaseAction;
 use App\Models\Client;
 use App\Models\ClientTaxRegistration;
@@ -1009,9 +1008,6 @@ class Ship extends Page
         // returned to afterwards, so its VOID and REPRINT commands must act on
         // this Label, not the last one auto-shipped (ADR-0007, decision 4).
         app(SessionLastLabel::class)->remember($this->package);
-
-        // The page leaves next, so the counts need only be forgotten, not re-rendered.
-        NavigationBadgeCache::forget(...NavigationBadgeCache::AFTER_PURCHASE);
 
         // Manual Ship's errand is done. A later visit, after a void and a repack
         // on Scan & Pack, belongs to packing.

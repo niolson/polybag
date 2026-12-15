@@ -14,7 +14,6 @@ use App\Services\SettingsService;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Cache;
 use UnitEnum;
 
 class PickBatchResource extends Resource
@@ -44,7 +43,7 @@ class PickBatchResource extends Resource
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember(NavigationBadgeCache::PICK_BATCHES_IN_PROGRESS, NavigationBadgeCache::TTL, fn (): int => PickBatch::query()
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::PICK_BATCHES_IN_PROGRESS, fn (): int => PickBatch::query()
             ->where('status', PickBatchStatus::InProgress)
             ->count());
 

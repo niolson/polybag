@@ -3,18 +3,31 @@
 namespace App\Filament\Support;
 
 use App\Models\Location;
+use Closure;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * The sidebar's operational counts. Each is cached for a minute so the sidebar
- * doesn't recount on every page, which left a count wrong for up to that minute
- * after the action that changed it. An action forgets only the counts it
- * changes: Pack buys every few seconds at a busy station, and recounting every
- * badge after each purchase would undo the cache.
+ * The sidebar's operational counts, refreshed on a clock rather than by the
+ * actions that change them. At peak a warehouse runs twenty or more packers,
+ * about a purchase a second; counting again after each one would recount every
+ * badge that often. Instead a count is at most FRESH_SECONDS old before the
+ * next sidebar to render recounts it, once, after its response is sent, while
+ * every sidebar meanwhile reads the cached number. The cost stays the same
+ * however many people are working.
+ *
+ * A few deliberate, rare actions (End Shipping Day, Generate Manifest, a pack
+ * slip run, a batch finishing) forget the counts they change, so the person
+ * who did it sees the result at once.
  */
 class NavigationBadgeCache
 {
-    public const TTL = 60;
+    public const FRESH_SECONDS = 15;
+
+    /**
+     * After this a count is recounted before it is shown, so a count can never
+     * be older than this, even if a background recount failed.
+     */
+    public const STALE_SECONDS = 60;
 
     public const OPEN_SHIPMENTS = 'shipments_open_count';
 
@@ -32,11 +45,11 @@ class NavigationBadgeCache
     public const END_OF_DAY = 'nav:end_of_day_unmanifested';
 
     /**
-     * What a Label purchase changes: the order leaves Open and with it the pack
-     * slip queue, the Label joins End of Day, and an unresolved purchase may
-     * have been settled. Pick batches and label batches are left alone.
+     * What a run of purchases changes: orders leave Open and with them the pack
+     * slip queue, Labels join End of Day, and an unresolved purchase may have
+     * been settled. Forgotten when a batch finishes, never per purchase.
      */
-    public const AFTER_PURCHASE = [self::OPEN_SHIPMENTS, self::PACK_SLIPS_NOT_PRINTED, self::END_OF_DAY, self::PACKAGES_UNRESOLVED_PURCHASE];
+    public const AFTER_PURCHASES = [self::OPEN_SHIPMENTS, self::PACK_SLIPS_NOT_PRINTED, self::END_OF_DAY, self::PACKAGES_UNRESOLVED_PURCHASE];
 
     /**
      * Per location when multi-location is on, so one location's count is never shown at another.
@@ -44,6 +57,17 @@ class NavigationBadgeCache
     public static function endOfDayUnmanifested(?int $locationId): string
     {
         return self::END_OF_DAY.':'.($locationId ?? 'all');
+    }
+
+    /**
+     * @template TValue
+     *
+     * @param  Closure(): TValue  $count
+     * @return TValue
+     */
+    public static function remember(string $key, Closure $count): mixed
+    {
+        return Cache::flexible($key, [self::FRESH_SECONDS, self::STALE_SECONDS], $count, ['seconds' => 10]);
     }
 
     public static function forget(string ...$keys): void

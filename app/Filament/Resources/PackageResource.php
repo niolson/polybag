@@ -48,7 +48,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\HtmlString;
 
 class PackageResource extends Resource
@@ -70,7 +69,7 @@ class PackageResource extends Resource
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember(NavigationBadgeCache::PACKAGES_UNRESOLVED_PURCHASE, NavigationBadgeCache::TTL, fn (): int => app(UnresolvedPurchaseResolver::class)->packagesNeedingAPersonCount());
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::PACKAGES_UNRESOLVED_PURCHASE, fn (): int => app(UnresolvedPurchaseResolver::class)->packagesNeedingAPersonCount());
 
         return $count > 0 ? number_format($count) : null;
     }

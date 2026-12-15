@@ -27,7 +27,6 @@ use Filament\Pages\Page;
 use Filament\Support\Enums\Size;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Cache;
 use Livewire\WithPagination;
 
 class EndOfDay extends Page
@@ -69,7 +68,7 @@ class EndOfDay extends Page
             ? auth()->user()?->resolveLocation()?->id
             : null;
 
-        $count = Cache::remember(NavigationBadgeCache::endOfDayUnmanifested($locationId), NavigationBadgeCache::TTL, fn (): int => self::unmanifestedCount($locationId));
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::endOfDayUnmanifested($locationId), fn (): int => self::unmanifestedCount($locationId));
 
         return $count > 0 ? number_format($count) : null;
     }

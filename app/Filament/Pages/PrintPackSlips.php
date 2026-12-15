@@ -32,7 +32,6 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use LogicException;
@@ -126,7 +125,7 @@ class PrintPackSlips extends Page implements HasTable
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember(NavigationBadgeCache::PACK_SLIPS_NOT_PRINTED, NavigationBadgeCache::TTL, fn (): int => app(PackSlipQueue::class)
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::PACK_SLIPS_NOT_PRINTED, fn (): int => app(PackSlipQueue::class)
             ->notPrinted()
             ->reorder()
             ->count());

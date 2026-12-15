@@ -36,7 +36,7 @@ class ViewLabelBatch extends ViewRecord
         // The poll stops once the batch finishes; its last tick recounts the
         // sidebar, which the batch's purchases changed throughout.
         if ($this->batch()->isComplete()) {
-            $this->refreshNavigationBadges(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, ...NavigationBadgeCache::AFTER_PURCHASE);
+            $this->refreshNavigationBadges(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, ...NavigationBadgeCache::AFTER_PURCHASES);
         }
     }
 

@@ -20,9 +20,7 @@ use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
-use App\Filament\Concerns\RefreshesNavigationBadges;
 use App\Filament\Support\AddressForm;
-use App\Filament\Support\NavigationBadgeCache;
 use App\Models\BoxSize;
 use App\Models\Channel;
 use App\Models\Package;
@@ -68,7 +66,6 @@ class ManualShip extends Page implements HasForms
     use InteractsWithForms;
     use NotifiesUser;
     use PrintsLabels;
-    use RefreshesNavigationBadges;
 
     public ?array $data = [];
 
@@ -573,7 +570,6 @@ class ManualShip extends Page implements HasForms
         }
 
         $this->notifyLabelBought('Label Bought', $package);
-        $this->refreshNavigationBadges(...NavigationBadgeCache::AFTER_PURCHASE);
         $this->resetForm();
     }
 

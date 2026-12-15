@@ -59,7 +59,7 @@ it('counts again after a forget, rather than showing the cached number', functio
     Shipment::factory()->create();
     expect(ShipmentResource::getNavigationBadge())->toBe('2');
 
-    NavigationBadgeCache::forget(...NavigationBadgeCache::AFTER_PURCHASE);
+    NavigationBadgeCache::forget(...NavigationBadgeCache::AFTER_PURCHASES);
     expect(ShipmentResource::getNavigationBadge())->toBe('3');
 });
 
@@ -103,13 +103,12 @@ it('recounts the sidebar after Generate Manifest', function (): void {
     expect(Cache::has(NavigationBadgeCache::endOfDayUnmanifested(null)))->toBeFalse();
 });
 
-it('recounts the sidebar after Pack buys a label automatically', function (): void {
+it('leaves the counts to the clock when Pack buys a label, however busy the warehouse', function (): void {
     $this->actingAs(User::factory()->create(['role' => Role::Packer, 'auto_ship_enabled' => true]));
     $product = Product::factory()->create(['barcode' => '1234567890123']);
     $shipment = Shipment::factory()->create();
     $item = ShipmentItem::factory()->create(['shipment_id' => $shipment->id, 'product_id' => $product->id, 'quantity' => 1, 'transparency' => false]);
     Cache::put(NavigationBadgeCache::OPEN_SHIPMENTS, 9, 60);
-    Cache::put(NavigationBadgeCache::PICK_BATCHES_IN_PROGRESS, 9, 60);
 
     $workflow = Mockery::mock(PackageShippingWorkflow::class);
     $workflow->shouldReceive('autoShip')->once()->andReturn(new PackageShippingResult(success: true, title: 'Label Bought', response: ShipResponse::success(trackingNumber: 'TRACK1', cost: 5.0, carrier: 'USPS', service: 'Ground')));
@@ -126,13 +125,13 @@ it('recounts the sidebar after Pack buys a label automatically', function (): vo
             'transparency' => false,
             'transparency_codes' => [],
         ]], BoxSize::factory()->create()->id, '1.5', '10', '8', '6', false)
-        ->assertDispatched('refresh-sidebar');
+        ->assertNotified('Label Bought (Auto Ship)')
+        ->assertNotDispatched('refresh-sidebar');
 
-    expect(Cache::has(NavigationBadgeCache::OPEN_SHIPMENTS))->toBeFalse()
-        ->and(Cache::has(NavigationBadgeCache::PICK_BATCHES_IN_PROGRESS))->toBeTrue();
+    expect(Cache::get(NavigationBadgeCache::OPEN_SHIPMENTS))->toBe(9);
 });
 
-it('recounts the sidebar after Manual Ship buys a label automatically', function (): void {
+it('leaves the counts to the clock when Manual Ship buys a label', function (): void {
     auth()->user()->update(['auto_ship_enabled' => true]);
     Cache::put(NavigationBadgeCache::OPEN_SHIPMENTS, 9, 60);
 
@@ -155,7 +154,35 @@ it('recounts the sidebar after Manual Ship buys a label automatically', function
             'length' => 6,
         ])
         ->call('ship')
-        ->assertDispatched('refresh-sidebar');
+        ->assertNotified('Label Bought')
+        ->assertNotDispatched('refresh-sidebar');
 
-    expect(Cache::has(NavigationBadgeCache::OPEN_SHIPMENTS))->toBeFalse();
+    expect(Cache::get(NavigationBadgeCache::OPEN_SHIPMENTS))->toBe(9);
+});
+
+it('shows a cached count while it is fresh, then recounts it once on the clock', function (): void {
+    $this->withoutDefer();
+    Shipment::factory()->count(2)->create();
+    expect(ShipmentResource::getNavigationBadge())->toBe('2');
+
+    // Others ship and receive orders; nobody forgets anything.
+    Shipment::factory()->create();
+    $this->travel(NavigationBadgeCache::FRESH_SECONDS - 1)->seconds();
+    expect(ShipmentResource::getNavigationBadge())->toBe('2');
+
+    // Past fresh: this render still shows the cached number and recounts after
+    // its response (run at once here), so the next render has the new count.
+    $this->travel(2)->seconds();
+    expect(ShipmentResource::getNavigationBadge())->toBe('2')
+        ->and(ShipmentResource::getNavigationBadge())->toBe('3');
+});
+
+it('never shows a count older than the stale limit', function (): void {
+    Shipment::factory()->count(2)->create();
+    expect(ShipmentResource::getNavigationBadge())->toBe('2');
+
+    Shipment::factory()->create();
+    $this->travel(NavigationBadgeCache::STALE_SECONDS + 1)->seconds();
+
+    expect(ShipmentResource::getNavigationBadge())->toBe('3');
 });

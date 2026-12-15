@@ -57,7 +57,6 @@ use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\HtmlString;
 use Livewire\Component;
 
@@ -244,7 +243,7 @@ class ShipmentResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember(NavigationBadgeCache::OPEN_SHIPMENTS, NavigationBadgeCache::TTL, function () {
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::OPEN_SHIPMENTS, function () {
             return Shipment::where('status', ShipmentStatus::Open)->count();
         });
 

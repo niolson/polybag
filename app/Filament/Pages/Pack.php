@@ -21,9 +21,7 @@ use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
-use App\Filament\Concerns\RefreshesNavigationBadges;
 use App\Filament\Resources\PackageResource;
-use App\Filament\Support\NavigationBadgeCache;
 use App\Models\BoxSize;
 use App\Models\Location;
 use App\Models\Package;
@@ -51,7 +49,6 @@ class Pack extends Page
 {
     use NotifiesUser;
     use PrintsLabels;
-    use RefreshesNavigationBadges;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-archive-box-arrow-down';
 
@@ -559,7 +556,6 @@ class Pack extends Page
             return;
         }
 
-        $this->refreshNavigationBadges(...NavigationBadgeCache::AFTER_PURCHASE);
         app(SessionLastLabel::class)->remember($package);
 
         if ($result->response->labelData) {

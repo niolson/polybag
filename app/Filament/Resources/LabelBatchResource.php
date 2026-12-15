@@ -20,7 +20,6 @@ use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Cache;
 
 class LabelBatchResource extends Resource
 {
@@ -84,7 +83,7 @@ class LabelBatchResource extends Resource
      */
     private static function batchesNeedingAttention(): array
     {
-        return Cache::remember(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, NavigationBadgeCache::TTL, function (): array {
+        return NavigationBadgeCache::remember(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, function (): array {
             $unprinted = LabelBatchItem::query()
                 ->where('status', LabelBatchItemStatus::Success)
                 ->whereIn('package_id', Package::query()->select('id')->whereNull('label_printed_at')->printable())
