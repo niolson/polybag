@@ -1158,6 +1158,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                     userId: $request->userId,
                     blindOffer: $blindOffer,
                     hasReportPrinter: $request->hasReportPrinter,
+                    labelBatchId: $request->labelBatchId,
                 ),
                 $plan,
             );
@@ -1656,6 +1657,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                     rateQuoteId: $offer?->rate_quote_id,
                     plan: $plan,
                     billableWeight: $offer?->billable_weight === null ? null : (float) $offer->billable_weight,
+                    labelBatchId: $request->labelBatchId,
                 );
 
                 // Only a recorded purchase marks its quote selected; a refusal,

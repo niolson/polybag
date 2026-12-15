@@ -574,5 +574,12 @@ describe('demo preparation', function (): void {
             ->and($batch->failed_shipments)->toBe(2)
             ->and($batch->items->where('status', LabelBatchItemStatus::Failed))->toHaveCount(2)
             ->and($batch->items->where('status', LabelBatchItemStatus::Failed)->first()->error_message)->not->toBeEmpty();
+
+        $batchPackageIds = $batch->items->where('status', LabelBatchItemStatus::Success)->pluck('package_id');
+
+        expect(PackageLabel::query()->whereNull('voided_at')->whereIn('package_id', $batchPackageIds)->pluck('label_batch_id')->unique()->all())
+            ->toBe([$batch->id])
+            ->and(PackageLabel::query()->whereNotIn('package_id', $batchPackageIds)->whereNotNull('label_batch_id')->exists())
+            ->toBeFalse();
     });
 });

@@ -15,5 +15,8 @@ readonly class PackageAutoShippingRequest
         // is choosing it now. A Shipment shipped since is then refused: buying
         // for a shipped order is a manager's reship, decided on Pack or Ship.
         public bool $fromBatch = false,
+        // The LabelBatch that triggered this purchase, recorded on the bought
+        // PackageLabel for Batch Ship attribution (`billable-weight/03`).
+        public ?int $labelBatchId = null,
     ) {}
 }

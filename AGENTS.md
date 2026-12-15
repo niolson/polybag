@@ -192,8 +192,10 @@ Preserve these domain terms in code and prose — see `CONTEXT.md`. In particula
    Changed items make a printed slip out of date. Turning off `pack_slips_enabled` hides these flows;
    a Shipment in an in-progress pick batch prints with its batch, not from the queue
 9. **Reports** (Manager and up) — Volume, Fulfillment Speed, Delivery Performance, Packages
-   by User, Voided Labels, Client Billing (multi-client only; bills prepaid duties on DDP
-   Labels), and Prepaid Duties (only while DDP is in use). Volume reads the
+   by User, Dimensional Weight, Voided Labels, Client Billing (multi-client only; bills
+   prepaid duties on DDP Labels), and Prepaid Duties (only while DDP is in use).
+   Dimensional Weight counts Labels whose carrier-reported billable weight exceeds the
+   whole-pound actual weight, and attributes Batch Ship by `package_labels.label_batch_id`. Volume reads the
    `daily_shipping_stats` rollup, keyed by client and catalog service and rebuilt by
    `stats:aggregate`
 

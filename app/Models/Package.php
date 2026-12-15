@@ -755,16 +755,17 @@ class Package extends Model
      * @param  array<string, mixed>|null  $customsTerms  What the Label declared (`CustomsTermsSnapshot`), recorded on the Label only; null when nothing was declared or the adapter does not send customs terms
      * @param  int|null  $rateQuoteId  The logged quote the Label was bought from, through its Offer; null for a blind purchase, which logs no quote. Recorded on the Label only, for analytics over the quote log
      * @param  float|null  $billableWeight  Carrier-reported billable weight in pounds from the quoted Offer (`billable-weight/01`); recorded on the Label only, never projected onto `packages`
+     * @param  int|null  $labelBatchId  The Batch Ship run that bought this Label, when bought through Batch Ship (`billable-weight/03`)
      *
      * @throws \InvalidArgumentException If the postage source and the response's pointers disagree
      * @throws \RuntimeException If the package state changed (optimistic locking)
      */
-    public function markShipped(ShipResponse $response, PostageSource $postageSource, ?int $shippedByUserId = null, ?int $carrierServiceId = null, bool $announce = true, ?array $customsTerms = null, ?int $rateQuoteId = null, ?ShippingRulePlan $plan = null, ?float $billableWeight = null): void
+    public function markShipped(ShipResponse $response, PostageSource $postageSource, ?int $shippedByUserId = null, ?int $carrierServiceId = null, bool $announce = true, ?array $customsTerms = null, ?int $rateQuoteId = null, ?ShippingRulePlan $plan = null, ?float $billableWeight = null, ?int $labelBatchId = null): void
     {
         // Before the transaction, so a rejected provenance writes nothing at all.
         $this->assertProvenanceIsConsistent($postageSource, $response);
 
-        DB::transaction(function () use ($response, $postageSource, $shippedByUserId, $carrierServiceId, $announce, $customsTerms, $rateQuoteId, $billableWeight): void {
+        DB::transaction(function () use ($response, $postageSource, $shippedByUserId, $carrierServiceId, $announce, $customsTerms, $rateQuoteId, $billableWeight, $labelBatchId): void {
             $normalizedCarrierId = app(CarrierNormalizer::class)->resolve($response->carrier)?->id;
 
             // A blind purchase names no catalog service, but the service the
@@ -855,6 +856,7 @@ class Package extends Model
                 'carrier_service_id' => $carrierServiceId,
                 'rate_quote_id' => $rateQuoteId,
                 'billable_weight' => $billableWeight,
+                'label_batch_id' => $labelBatchId,
                 'source_label_reference' => $response->sourceLabelReference,
                 'customs_terms' => $customsTerms === null ? null : json_encode($customsTerms, JSON_THROW_ON_ERROR),
                 'duties_cost' => $response->dutiesCost,

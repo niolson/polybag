@@ -73,6 +73,7 @@ class PackageLabel extends Model
         'label_orientation',
         'ship_date',
         'manifest_id',
+        'label_batch_id',
         'purchased_at',
         'purchased_by_user_id',
         'source_label_reference',
@@ -226,6 +227,14 @@ class PackageLabel extends Model
     public function serviceDisplayName(): ?string
     {
         return $this->carrierService->name ?? $this->service;
+    }
+
+    /**
+     * @return BelongsTo<LabelBatch, $this>
+     */
+    public function labelBatch(): BelongsTo
+    {
+        return $this->belongsTo(LabelBatch::class);
     }
 
     /**
