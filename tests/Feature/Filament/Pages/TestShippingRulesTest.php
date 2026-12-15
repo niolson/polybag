@@ -255,3 +255,38 @@ it('renders full Phase 1 plan output for an existing open Shipment with Package 
         ->assertSee('Compare UPS')
         ->assertSee('Added by: Prefer Priority');
 });
+
+it('simulates hypothetical dimensions for Effective Weight and DIM Weight Excess rules', function (): void {
+    $this->actingAs(User::factory()->admin()->create());
+
+    ShippingRule::factory()
+        ->holdForPerson()
+        ->withConditions([
+            ['type' => 'dim_excess', 'data' => ['operator' => '>=', 'value' => 5]],
+        ])
+        ->create(['name' => 'Hold Oversized Box']);
+
+    ShippingRule::factory()
+        ->alsoRateShop([$this->upsGround])
+        ->forMethods($this->method)
+        ->withConditions([
+            ['type' => 'effective_weight', 'data' => ['operator' => '>=', 'value' => 10]],
+        ])
+        ->create(['name' => 'Bulky UPS Compare']);
+
+    Livewire::test(TestShippingRules::class)
+        ->fillForm([
+            'mode' => TestShippingRules::MODE_HYPOTHETICAL,
+            'shipping_method_id' => $this->method->id,
+            'weight' => '1.5',
+            'length' => '16',
+            'width' => '12',
+            'height' => '10',
+        ])
+        ->call('simulate')
+        ->assertSee('Held by Hold Oversized Box')
+        ->assertSee('16 × 12 × 10 in (14 lb DIM ÷139)')
+        ->assertSee('14 lbs (+12 lb DIM excess)')
+        ->assertSee('Bulky UPS Compare')
+        ->assertSee('Added by: Bulky UPS Compare');
+});

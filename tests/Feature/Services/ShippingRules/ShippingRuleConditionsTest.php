@@ -2,8 +2,10 @@
 
 use App\Contracts\ShippingRuleCondition;
 use App\DataTransferObjects\Shipping\RuleContext;
+use App\Enums\CarrierPackaging;
 use App\Enums\DestinationZone;
 use App\Enums\RuleConditionOutcome;
+use App\Models\BoxSize;
 use App\Models\Channel;
 use App\Models\Location;
 use App\Models\Package;
@@ -15,6 +17,8 @@ use App\Services\ShippingRules\Conditions\AddressTypeCondition;
 use App\Services\ShippingRules\Conditions\AmazonProgramCondition;
 use App\Services\ShippingRules\Conditions\ChannelCondition;
 use App\Services\ShippingRules\Conditions\DestinationCondition;
+use App\Services\ShippingRules\Conditions\DimExcessCondition;
+use App\Services\ShippingRules\Conditions\EffectiveWeightCondition;
 use App\Services\ShippingRules\Conditions\ItemCountCondition;
 use App\Services\ShippingRules\Conditions\OrderValueCondition;
 use App\Services\ShippingRules\Conditions\PostalCodeCondition;
@@ -63,8 +67,10 @@ describe('the registry', function (): void {
         $keys = array_map(fn (ShippingRuleCondition $condition): string => $condition->key(), $registry->all());
 
         expect($keys)->toBe(array_unique($keys))
-            ->and($keys)->toBe(['weight', 'order_value', 'item_count', 'destination', 'postal_code', 'channel', 'address_type', 'amazon_program'])
+            ->and($keys)->toBe(['weight', 'effective_weight', 'dim_excess', 'order_value', 'item_count', 'destination', 'postal_code', 'channel', 'address_type', 'amazon_program'])
             ->and($registry->find('weight'))->toBeInstanceOf(WeightCondition::class)
+            ->and($registry->find('effective_weight'))->toBeInstanceOf(EffectiveWeightCondition::class)
+            ->and($registry->find('dim_excess'))->toBeInstanceOf(DimExcessCondition::class)
             ->and($registry->find('residential'))->toBeNull()
             ->and($registry->find('future_condition_type'))->toBeNull();
     });
@@ -154,6 +160,17 @@ describe('numeric conditions', function (): void {
             ->and(evaluateCondition(WeightCondition::class, $withoutPackage, ['operator' => '>=']))->toBe(RuleConditionOutcome::Unreadable);
     });
 
+    it('weighs the item lines while the Package has no weight recorded', function (): void {
+        $shipment = Shipment::factory()->create();
+        $product = Product::factory()->create(['weight' => 3]);
+        ShipmentItem::factory()->create(['shipment_id' => $shipment->id, 'product_id' => $product->id, 'quantity' => 2]);
+        $unweighed = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => null]);
+        $weighedAtZero = Package::factory()->create(['shipment_id' => $shipment->id, 'weight' => 0]);
+
+        expect(evaluateCondition(WeightCondition::class, RuleContext::for($shipment->fresh(), $unweighed), ['operator' => 'between', 'value' => 6, 'max_value' => 6]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(WeightCondition::class, RuleContext::for($shipment->fresh(), $weighedAtZero), ['operator' => '<=', 'value' => 0]))->toBe(RuleConditionOutcome::Matched);
+    });
+
     it('counts units across item lines', function (): void {
         $shipment = Shipment::factory()->create();
         ShipmentItem::factory()->count(3)->create(['shipment_id' => $shipment->id, 'quantity' => 2]);
@@ -162,6 +179,145 @@ describe('numeric conditions', function (): void {
         expect(evaluateCondition(ItemCountCondition::class, $context, ['operator' => '>=', 'value' => 6]))->toBe(RuleConditionOutcome::Matched)
             ->and(evaluateCondition(ItemCountCondition::class, $context, ['operator' => '<=', 'value' => 5]))->toBe(RuleConditionOutcome::NotMatched)
             ->and(evaluateCondition(ItemCountCondition::class, $context, ['operator' => 'near', 'value' => 5]))->toBe(RuleConditionOutcome::Unreadable);
+    });
+
+    it('evaluates effective weight using max(actual, reference ÷139 DIM) and falls back cleanly', function (): void {
+        $shipment = Shipment::factory()->create();
+        $product = Product::factory()->create(['weight' => 2.5]);
+        ShipmentItem::factory()->create(['shipment_id' => $shipment->id, 'product_id' => $product->id, 'quantity' => 2]);
+
+        // 16 × 12 × 10 = 1920 in³ → ceil(1920 / 139) = 14 lb DIM vs 1.5 lb actual → 14 lb effective
+        $bulkyLight = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 1.5,
+            'length' => 16,
+            'width' => 12,
+            'height' => 10,
+        ]);
+
+        // Fractional dimension 10.25 × 8 × 7 rounds up to 11 × 8 × 7 = 616 in³ → 5 lb DIM vs 1.5 lb actual
+        $fractional = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 1.5,
+            'length' => 10.25,
+            'width' => 8,
+            'height' => 7,
+        ]);
+
+        // Heavy dense parcel: 20 lb actual in 10 × 8 × 6 (4 lb DIM) → 20 lb effective
+        $denseHeavy = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 20,
+            'length' => 10,
+            'width' => 8,
+            'height' => 6,
+        ]);
+
+        // Flat-rate packaging: DIM weight does not apply, uses actual weight (2 lb)
+        $flatRateBox = BoxSize::factory()->create([
+            'length' => 14,
+            'width' => 12,
+            'height' => 6,
+            'carrier_packaging' => CarrierPackaging::UspsMediumFlatRateBox,
+        ]);
+        $flatRatePackage = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'box_size_id' => $flatRateBox->id,
+            'weight' => 2.0,
+            'length' => 14,
+            'width' => 12,
+            'height' => 6,
+        ]);
+
+        // No Package yet → falls back to summed item weight (2 × 2.5 = 5 lb)
+        $withoutPackage = RuleContext::for($shipment->fresh());
+
+        expect(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $bulkyLight), ['operator' => '>=', 'value' => 14]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $bulkyLight), ['operator' => '>=', 'value' => 15]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $fractional), ['operator' => '>=', 'value' => 5]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $denseHeavy), ['operator' => '>=', 'value' => 20]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $flatRatePackage), ['operator' => '<=', 'value' => 2]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, RuleContext::for($shipment->fresh(), $flatRatePackage), ['operator' => '>=', 'value' => 3]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, $withoutPackage, ['operator' => 'between', 'value' => 5, 'max_value' => 5]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(EffectiveWeightCondition::class, $withoutPackage, ['operator' => '>=']))->toBe(RuleConditionOutcome::Unreadable);
+
+        $condition = app(EffectiveWeightCondition::class);
+        expect($condition->summarize(['operator' => '>=', 'value' => 10]))->toBe('Effective weight >= 10lbs')
+            ->and($condition->clause(['operator' => '>=', 'value' => 10]))->toBe('the effective weight is at least 10 lbs');
+    });
+
+    it('evaluates DIM weight excess and fails closed without turning unreadable when dimensions are absent', function (): void {
+        $shipment = Shipment::factory()->create();
+
+        // 16 × 12 × 10 = 14 lb DIM, 1.5 lb actual → ceil(1.5) = 2 → excess = 12 lb
+        $oversized = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 1.5,
+            'length' => 16,
+            'width' => 12,
+            'height' => 10,
+        ]);
+
+        // 10 × 8 × 6 = 4 lb DIM, 5 lb actual → ceil(5) = 5 → excess = 0 lb
+        $dense = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 5.0,
+            'length' => 10,
+            'width' => 8,
+            'height' => 6,
+        ]);
+
+        // Flat-rate box → 0 lb DIM excess
+        $flatRateBox = BoxSize::factory()->create([
+            'length' => 14,
+            'width' => 12,
+            'height' => 6,
+            'carrier_packaging' => CarrierPackaging::UspsMediumFlatRateBox,
+        ]);
+        $flatRatePackage = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'box_size_id' => $flatRateBox->id,
+            'weight' => 1.5,
+            'length' => 14,
+            'width' => 12,
+            'height' => 6,
+        ]);
+
+        // Package with dimensions but 0 actual weight → cannot compute excess (NotMatched)
+        $unweighed = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 0,
+            'length' => 16,
+            'width' => 12,
+            'height' => 10,
+        ]);
+
+        // Package without dimensions & Shipment without Package → NotMatched (never Unreadable)
+        $noDimsPackage = Package::factory()->create([
+            'shipment_id' => $shipment->id,
+            'weight' => 2.0,
+            'length' => null,
+            'width' => null,
+            'height' => null,
+        ]);
+        $withoutPackage = RuleContext::for($shipment->fresh());
+
+        expect(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $oversized), ['operator' => '>=', 'value' => 12]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $oversized), ['operator' => '>=', 'value' => 13]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $oversized), ['operator' => 'between', 'value' => 10, 'max_value' => 15]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $dense), ['operator' => '>=', 'value' => 1]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $dense), ['operator' => '<=', 'value' => 0]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $flatRatePackage), ['operator' => '>=', 'value' => 1]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $flatRatePackage), ['operator' => '<=', 'value' => 0]))->toBe(RuleConditionOutcome::Matched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $unweighed), ['operator' => '>=', 'value' => 1]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, RuleContext::for($shipment->fresh(), $noDimsPackage), ['operator' => '<=', 'value' => 5]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, $withoutPackage, ['operator' => '>=', 'value' => 5]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, $withoutPackage, ['operator' => '<=', 'value' => 5]))->toBe(RuleConditionOutcome::NotMatched)
+            ->and(evaluateCondition(DimExcessCondition::class, $withoutPackage, ['operator' => '>=']))->toBe(RuleConditionOutcome::Unreadable);
+
+        $condition = app(DimExcessCondition::class);
+        expect($condition->summarize(['operator' => '>=', 'value' => 5]))->toBe('DIM excess >= 5lbs')
+            ->and($condition->clause(['operator' => '>=', 'value' => 5]))->toBe('the dimensional weight excess is at least 5 lbs');
     });
 });
 

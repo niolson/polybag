@@ -3,11 +3,10 @@
 namespace App\Services\ShippingRules\Conditions;
 
 use App\DataTransferObjects\Shipping\RuleContext;
-use App\Models\ShipmentItem;
 
 /**
- * The Package's weight, or, before there is a Package, the item lines'
- * product weights added up.
+ * The Package's weight, or, before there is a Package or while its weight is
+ * not yet recorded, the item lines' product weights added up.
  */
 class WeightCondition extends NumericCondition
 {
@@ -53,10 +52,6 @@ class WeightCondition extends NumericCondition
 
     protected function actual(RuleContext $context): float
     {
-        if ($context->package !== null) {
-            return (float) $context->package->weight;
-        }
-
-        return (float) $context->items->sum(fn (ShipmentItem $item): int|float => $item->quantity * ($item->product->weight ?? 0));
+        return $context->actualWeight();
     }
 }

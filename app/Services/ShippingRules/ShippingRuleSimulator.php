@@ -38,6 +38,8 @@ use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use App\Services\Shipping\CandidateServiceResolver;
 use App\Services\SpecialServiceResolver;
+use App\Support\BillableWeight;
+use App\Support\DimensionalWeight;
 use Illuminate\Support\Collection;
 
 /**
@@ -74,7 +76,7 @@ class ShippingRuleSimulator
 
         $packageDraft = $shipment->packages()
             ->where('status', PackageStatus::Unshipped)
-            ->with(['location', 'packageItems.product', 'packageItems.shipmentItem'])
+            ->with(['location', 'boxSize', 'packageItems.product', 'packageItems.shipmentItem'])
             ->oldest('id')
             ->first();
 
@@ -170,13 +172,17 @@ class ShippingRuleSimulator
 
         $inMemoryPackage = null;
 
-        if ($input->weight !== null) {
+        if ($input->weight !== null || $input->hasDimensions()) {
             $inMemoryPackage = new Package;
             $inMemoryPackage->forceFill([
                 'weight' => $input->weight,
+                'length' => $input->length,
+                'width' => $input->width,
+                'height' => $input->height,
                 'location_id' => $location?->id,
             ]);
             $inMemoryPackage->setRelation('location', $location);
+            $inMemoryPackage->setRelation('boxSize', null);
             $inMemoryPackage->setRelation('shipment', $shipment);
         }
 
@@ -709,8 +715,8 @@ class ShippingRuleSimulator
 
         $summary['Address type'] = $addressLabel;
 
-        if ($context->package !== null) {
-            $weightText = rtrim(rtrim(number_format((float) $context->package->weight, 2), '0'), '.').' lbs';
+        if ($context->package !== null && $context->package->weight !== null) {
+            $weightText = $this->formatWeight((float) $context->package->weight);
             $summary['Package weight'] = ! $isHypothetical && $packageDraft !== null
                 ? "{$weightText} (from Package Draft)"
                 : $weightText;
@@ -718,10 +724,28 @@ class ShippingRuleSimulator
             $estimatedWeight = (float) $context->items->sum(
                 fn (ShipmentItem $item): int|float => $item->quantity * ($item->product->weight ?? 0),
             );
-            $weightText = rtrim(rtrim(number_format($estimatedWeight, 2), '0'), '.').' lbs';
+            $weightText = $this->formatWeight($estimatedWeight);
             $summary['Package weight'] = $isHypothetical
                 ? 'Unspecified (0 lbs)'
                 : "{$weightText} (estimated from items)";
+        }
+
+        if ($context->dimensionalWeight !== null) {
+            $dim = $context->dimensionalWeight;
+            $dimText = $dim->formattedRawDimensions().' in';
+
+            if ($dim->isFlatRate) {
+                $summary['Dimensions'] = "{$dimText} (flat rate)";
+            } else {
+                $summary['Dimensions'] = "{$dimText} ({$dim->dimWeight} lb DIM ÷".DimensionalWeight::STANDARD_DIVISOR.')';
+
+                $effectiveText = $this->formatWeight($context->effectiveWeight());
+                $dimExcess = $context->dimExcess();
+
+                $summary['Effective weight'] = $dimExcess !== null && $dimExcess > 0
+                    ? $effectiveText.' (+'.BillableWeight::format($dimExcess).' DIM excess)'
+                    : $effectiveText;
+            }
         }
 
         $orderValue = (float) ($context->shipment->value ?? 0);
@@ -915,5 +939,10 @@ class ShippingRuleSimulator
         $cleaned = trim((string) $value);
 
         return $cleaned === '' ? null : $cleaned;
+    }
+
+    private function formatWeight(float $pounds): string
+    {
+        return rtrim(rtrim(number_format($pounds, 2), '0'), '.').' lbs';
     }
 }

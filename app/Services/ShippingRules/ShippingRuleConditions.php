@@ -8,6 +8,8 @@ use App\Services\ShippingRules\Conditions\AddressTypeCondition;
 use App\Services\ShippingRules\Conditions\AmazonProgramCondition;
 use App\Services\ShippingRules\Conditions\ChannelCondition;
 use App\Services\ShippingRules\Conditions\DestinationCondition;
+use App\Services\ShippingRules\Conditions\DimExcessCondition;
+use App\Services\ShippingRules\Conditions\EffectiveWeightCondition;
 use App\Services\ShippingRules\Conditions\ItemCountCondition;
 use App\Services\ShippingRules\Conditions\OrderValueCondition;
 use App\Services\ShippingRules\Conditions\PostalCodeCondition;
@@ -25,6 +27,8 @@ class ShippingRuleConditions
      */
     private const CONDITIONS = [
         WeightCondition::class,
+        EffectiveWeightCondition::class,
+        DimExcessCondition::class,
         OrderValueCondition::class,
         ItemCountCondition::class,
         DestinationCondition::class,
