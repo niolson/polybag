@@ -67,7 +67,8 @@ class NavigationBadgeCache
      */
     public static function remember(string $key, Closure $count): mixed
     {
-        return Cache::flexible($key, [self::FRESH_SECONDS, self::STALE_SECONDS], $count, ['seconds' => 10]);
+        // TEMPORARY (PR #746 CI crash bisect): plain remember, no deferred recount.
+        return Cache::remember($key, self::FRESH_SECONDS, $count);
     }
 
     public static function forget(string ...$keys): void
