@@ -6,17 +6,20 @@ use App\Enums\ShipmentStatus;
 use App\Enums\TrackingStatus;
 use App\Filament\Pages\Reports\ClientBillingReport;
 use App\Filament\Pages\Reports\DeliveryPerformanceReport;
+use App\Filament\Pages\Reports\DimensionalWeightReport;
 use App\Filament\Pages\Reports\FulfillmentSpeedReport;
 use App\Filament\Pages\Reports\PrepaidDutiesReport;
 use App\Filament\Pages\Reports\UserShipmentsReport;
 use App\Filament\Pages\Reports\VoidedLabelsReport;
 use App\Filament\Pages\Reports\VolumeReport;
 use App\Filament\Support\LocalDateRange;
+use App\Models\BoxSize;
 use App\Models\CarrierService;
 use App\Models\Channel;
 use App\Models\Client;
 use App\Models\DailyShippingStat;
 use App\Models\DataSource;
+use App\Models\LabelBatch;
 use App\Models\Location;
 use App\Models\Package;
 use App\Models\PackageItem;
@@ -253,3 +256,51 @@ it('runs PrepaidDutiesReport, VoidedLabelsReport, FulfillmentSpeedReport, and De
     assert($deliveryPage instanceof DeliveryPerformanceReport);
     expect($deliveryPage->getSummary()['delivered'])->toBe(1);
 })->group('mysql');
+
+it('runs DimensionalWeightReport summary, groupings, and drilldown SQL cleanly on MySQL and SQLite', function (string $groupBy): void {
+    config()->set('features.multi_client_enabled', true);
+    app(SettingsService::class)->clearCache();
+
+    $client = Client::factory()->create(['name' => 'Gamma Goods']);
+    $box = BoxSize::factory()->create(['label' => 'Large Box', 'length' => 16, 'width' => 12, 'height' => 10]);
+    $service = CarrierService::factory()->create(['name' => 'FedEx Ground']);
+    $batch = LabelBatch::factory()->create();
+    $shipment = Shipment::factory()->create(['client_id' => $client->id]);
+    $package = Package::factory()->create([
+        'shipment_id' => $shipment->id,
+        'box_size_id' => $box->id,
+        'weight' => 2.50,
+    ]);
+    PackageLabel::factory()->active()->create([
+        'package_id' => $package->id,
+        'carrier' => 'FedEx',
+        'carrier_service_id' => $service->id,
+        'billable_weight' => 8.00,
+        'cost' => 19.25,
+        'label_batch_id' => $batch->id,
+        'purchased_at' => now(),
+        'purchased_by_user_id' => auth()->id(),
+    ]);
+
+    $breakdownTest = Livewire::test(DimensionalWeightReport::class)
+        ->set('groupBy', $groupBy)
+        ->assertOk();
+    $breakdownPage = $breakdownTest->instance();
+    assert($breakdownPage instanceof DimensionalWeightReport);
+
+    $summary = $breakdownPage->getSummary();
+    expect($summary['total_labels'])->toBe(1)
+        ->and($summary['dim_labels'])->toBe(1)
+        ->and($summary['excess_lbs'])->toBe(5.0)
+        ->and($summary['dim_spend'])->toBe(19.25);
+
+    $packagesPage = Livewire::test(DimensionalWeightReport::class)
+        ->set('viewMode', DimensionalWeightReport::VIEW_PACKAGES)
+        ->instance();
+    assert($packagesPage instanceof DimensionalWeightReport);
+
+    $rows = $packagesPage->getFilteredSortedTableQuery()?->get();
+    expect($rows)->not->toBeNull()
+        ->and($rows)->toHaveCount(1)
+        ->and((float) $rows->first()->getAttribute('excess_lbs'))->toBe(5.0);
+})->with(['box_size', 'user', 'source', 'carrier_service', 'client'])->group('mysql');

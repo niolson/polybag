@@ -1,6 +1,6 @@
 # Dimensional Weight report for spotting oversized boxes
 
-Status: needs-triage
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -57,12 +57,12 @@ multi-client is enabled):
   - **Workflow source (Single Ship vs. Batch Ship)** — separates individually bought
     labels from Batch Ship labels so managers can tell whether the problem is at the
     pack/ship station or in batch box selection.
-    - **Implementation detail:** Do *not* join `label_batch_items` by `package_id` alone
-      — if a batch label is voided and the Package is later re-bought on the Ship page,
-      joining on `package_id` would mislabel the re-bought label as Batch Ship. Match on
-      the Label itself (e.g., `package_id` + `tracking_number`, matching
-      `LabelBatchItem::serviceDisplayName()`, or add an explicit `label_batch_id` /
-      purchase-path column on `package_labels`).
+    - **Implementation detail:** Add a nullable `label_batch_id` foreign key
+      (`nullOnDelete`) on `package_labels`, populated when `GenerateLabelJob` buys a
+      label (and left `NULL` for Single Ship / Manual Ship). Because it lives on the
+      `package_labels` row itself, voiding a Batch Ship label and re-buying on the Ship
+      page leaves the new Label with `label_batch_id = null`, and the drilldown can link
+      directly to the originating Batch Ship run.
   - **Carrier / Service** — quantifies DIM exposure per carrier (useful for negotiating
     a `166`/`194` divisor or switching services/USPS Cubic).
   - **Client** (when multi-client is enabled) — supports 3PL packaging reviews with
@@ -70,14 +70,9 @@ multi-client is enabled):
 - **Drilldown table of DIM-billed packages:** Filterable by box size, user, workflow
   source, carrier, and client; shows shipment/package link, box size, actual weight,
   billable weight, excess lbs (`+X lb`), carrier/service, source (Single Ship / Batch
-  Ship), user, and label cost.
-
-## Open questions
-
-- Should the drilldown also allow exporting to CSV (matching other reports if they do)?
-- Is matching `label_batch_items` on `(package_id, tracking_number)` sufficient for
-  Single Ship vs. Batch Ship attribution, or should `package_labels` carry a nullable
-  `label_batch_id` FK?
+  Ship, linking to the Label Batch when applicable), user, and label cost.
+- **CSV export:** Include an `Export CSV` action matching the other reports
+  (`App\Support\Csv`), supporting exporting the breakdown and drilldown views.
 
 ## Comments
 
@@ -89,3 +84,5 @@ multi-client is enabled):
   agree; renamed "Packer" grouping to "User (label buyer)" because PolyBag does not
   separately store who packed a Package; noted that Batch Ship attribution must match
   the specific Label (not just `package_id`) so void-and-rebuy on Ship isn't mislabeled.
+- **2026-12-15:** Decided to include CSV export matching the other reports and to add a
+  nullable `label_batch_id` FK on `package_labels` for Batch Ship attribution.

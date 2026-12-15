@@ -128,6 +128,7 @@ it('updates batch item on successful label generation', function (): void {
         ->and($ctx['item']->service)->toBe('Test Service')
         ->and((float) $ctx['item']->cost)->toBe(7.50)
         ->and($ctx['package']->status)->toBe(PackageStatus::Shipped)
+        ->and($ctx['package']->activeLabel?->label_batch_id)->toBe($ctx['batch']->id)
         ->and($ctx['batch']->successful_shipments)->toBe(1)
         ->and((float) $ctx['batch']->total_cost)->toBe(7.50);
 });

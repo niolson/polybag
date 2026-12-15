@@ -374,6 +374,12 @@ class DemoReset extends Command
                 'service' => $package->service,
                 'cost' => $package->cost,
             ]);
+
+            // The batch bought these Labels, so reports attribute them to it.
+            PackageLabel::query()
+                ->where('package_id', $package->id)
+                ->whereNull('voided_at')
+                ->update(['label_batch_id' => $batch->id]);
         }
 
         foreach ($failing->values() as $index => $shipment) {

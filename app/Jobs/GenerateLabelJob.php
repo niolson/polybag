@@ -77,6 +77,7 @@ class GenerateLabelJob implements ShouldQueue
                     cleanupOnFailure: false,
                     hasReportPrinter: $this->hasReportPrinter,
                     fromBatch: true,
+                    labelBatchId: $item->label_batch_id,
                 ),
             );
 
