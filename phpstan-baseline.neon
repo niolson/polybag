@@ -974,12 +974,6 @@ parameters:
 			path: app/Models/CarrierService.php
 
 		-
-			message: '#^Call to function in_array\(\) with string and array\{App\\Enums\\LabelBatchStatus\:\:Completed, App\\Enums\\LabelBatchStatus\:\:CompletedWithErrors, App\\Enums\\LabelBatchStatus\:\:Failed\} will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 1
-			path: app/Models/LabelBatch.php
-
-		-
 			message: '#^Using nullsafe property access "\?\-\>weight" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
 			identifier: nullsafe.neverNull
 			count: 1
@@ -990,24 +984,6 @@ parameters:
 			identifier: function.impossibleType
 			count: 1
 			path: app/Models/PickBatch.php
-
-		-
-			message: '#^Match arm comparison between string and App\\Enums\\LabelBatchStatus\:\:Completed is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 3
-			path: app/Notifications/BatchLabelCompleted.php
-
-		-
-			message: '#^Match arm comparison between string and App\\Enums\\LabelBatchStatus\:\:CompletedWithErrors is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 3
-			path: app/Notifications/BatchLabelCompleted.php
-
-		-
-			message: '#^Match arm comparison between string and App\\Enums\\LabelBatchStatus\:\:Failed is always false\.$#'
-			identifier: match.alwaysFalse
-			count: 3
-			path: app/Notifications/BatchLabelCompleted.php
 
 		-
 			message: '#^Cannot call method diffForHumans\(\) on string\.$#'

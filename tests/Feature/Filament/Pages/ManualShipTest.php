@@ -25,6 +25,7 @@ use App\Models\User;
 use App\Services\AddressValidationService;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\ClientContext;
+use App\Services\PackageLabels\SessionLastLabel;
 use App\Services\SettingsService;
 use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -326,7 +327,8 @@ it('rejects shipping when no name or company is provided', function (): void {
             'length' => 6,
         ])
         ->call('ship')
-        ->assertNotified('Missing Info');
+        ->assertNotified('Missing Info')
+        ->assertHasErrors(['data.first_name', 'data.company']);
 
     expect(Shipment::count())->toBe(0);
 });
@@ -526,4 +528,44 @@ it('remembers the form for the leave-page warning without its weight', function 
 
     expect($page->get('savedDataHash'))->toBe($withoutWeight)
         ->and($withoutWeight)->not()->toBe($withWeight);
+});
+
+it('goes back to a Custom box once a dimension no longer matches the chosen box', function (): void {
+    $box = BoxSize::factory()->create(['length' => 8, 'width' => 6, 'height' => 4]);
+
+    Livewire::test(ManualShip::class)
+        ->set('data.box_size_id', (string) $box->id)
+        ->assertSet('data.height', '4')
+        ->set('data.length', '8.00')
+        ->assertSet('data.box_size_id', (string) $box->id)
+        ->set('data.height', '5.00')
+        ->assertSet('data.box_size_id', null)
+        ->assertSet('data.height', '5.00');
+});
+
+it('leaves every missing field to the form\'s own messages rather than browser bubbles', function (): void {
+    expect(Livewire::test(ManualShip::class)->html())
+        ->toMatch('/<form\b[^>]*\bid="manual-ship-form"[^>]*\bnovalidate\b/');
+});
+
+it('names the label Reprint Last Label would print, which may be one bought in Scan & Pack', function (): void {
+    Livewire::test(ManualShip::class)
+        ->assertSee('Reprint Last Label')
+        ->assertSeeHtml('title="No label has been bought in this session."');
+
+    $package = Package::factory()->shipped()->create();
+    $package->shipment->update(['shipment_reference' => 'PACKED-ON-PACK-1']);
+    app(SessionLastLabel::class)->remember($package);
+    $tracking = $package->activeLabel()->value('tracking_number');
+
+    Livewire::test(ManualShip::class)
+        ->assertSee('(PACKED-ON-PACK-1)')
+        ->assertSeeHtml('Reprints PACKED-ON-PACK-1, tracking '.$tracking.', the last label bought in this session.');
+
+    // Voided since: the button says so rather than that nothing was bought.
+    $package->activeLabel()->update(['voided_at' => now()]);
+
+    Livewire::test(ManualShip::class)
+        ->assertDontSee('(PACKED-ON-PACK-1)')
+        ->assertSeeHtml('title="The last label bought in this session ('.$tracking.') has been voided."');
 });

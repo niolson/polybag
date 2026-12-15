@@ -109,6 +109,43 @@ it('keeps Scan & Pack lit in the sidebar on the Ship page', function (): void {
     expect(Pack::getNavigationItemActiveRoutePattern())->toContain(Ship::getRouteName());
 });
 
+it('leads back to Manual Ship, even after a reload, when Manual Ship opened the page', function (): void {
+    $package = clarityPackage();
+    app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(noRatesOptions()));
+
+    session()->put('ship_return_url', '/manual-ship');
+
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->assertSet('returnUrl', '/manual-ship')
+        ->assertSee('Back to Manual Ship')
+        ->assertDontSee('Back to Pack</a>', escape: false);
+
+    // The one-time return URL is gone; the page still knows where it came from.
+    expect(session()->has('ship_return_url'))->toBeFalse();
+
+    Livewire::test(Ship::class, ['package_id' => $package->id])
+        ->assertSet('returnUrl', '/manual-ship')
+        ->assertSee('Back to Manual Ship');
+
+    expect(Ship::openedFromManualShip($package->id))->toBeTrue()
+        ->and(Ship::openedFromManualShip($package->id + 1))->toBeFalse();
+});
+
+it('lights Manual Ship, not Scan & Pack, on a Ship page Manual Ship opened', function (): void {
+    $manual = clarityPackage();
+    $packed = $manual->replicate();
+    $packed->shipment_id = Shipment::factory()->create(['shipping_method_id' => $manual->shipment->shipping_method_id])->id;
+    $packed->save();
+    app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(noRatesOptions()));
+
+    $activeItem = fn (string $html): ?string => preg_match('/fi-sidebar-item fi-active.*?<span[^>]*fi-sidebar-item-label[^>]*>\s*(.*?)\s*</s', $html, $m) ? $m[1] : null;
+
+    $first = $this->withSession(['ship_return_url' => '/manual-ship'])->get('/ship/'.$manual->id)->assertOk();
+    expect($activeItem($first->getContent()))->toBe('Manual Ship')
+        ->and($activeItem($this->get('/ship/'.$manual->id)->getContent()))->toBe('Manual Ship')
+        ->and($activeItem($this->get('/ship/'.$packed->id)->getContent()))->toBe('Scan &amp; Pack');
+});
+
 it('shows the price apart, the delivery in words, and lateness as a badge', function (): void {
     $package = clarityPackage();
     $rate = fn (string $code, float $price, array $extra = []): array => [
@@ -373,3 +410,25 @@ it('shows matched shipping rules by default and reveals non-matching rules on to
     'a Manager' => [true],
     'a packer' => [false],
 ]);
+
+it('wraps a long service name and keeps a rule outcome badge whole', function (): void {
+    $package = clarityPackage();
+    $name = 'Ground Advantage Machinable Cubic Non-Soft Pack Tier 2';
+
+    app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(new PackageShippingOptions(
+        rateOptions: [0 => (new RateResponse('USPS', 'GROUND', $name, 12.39))->toArray()],
+        rateOptionLabels: [0 => "[USPS] {$name}"],
+        rateOptionDescriptions: [0 => ''],
+        deliverByDate: null,
+        allRatesLate: false,
+        selectedRateIndex: 0,
+        ruleTrace: [
+            ['ruleId' => 2, 'ruleName' => 'Over $40', 'action' => "Don't buy automatically", 'outcome' => 'matched', 'conditionLabel' => null, 'summary' => 'kept 0 offers over $40.00 from automatic purchase', 'sentence' => "For every shipment, don't buy any rate over \$40.00 automatically."],
+        ],
+    )));
+
+    $html = Livewire::test(Ship::class, ['package_id' => $package->id])->html();
+
+    expect($html)->toMatch('/<span class="[^"]*\bbreak-words\b[^"]*">\s*'.preg_quote($name, '/').'/')
+        ->and($html)->toMatch('/fi-badge[^"]*shrink-0|shrink-0[^"]*fi-badge/');
+});

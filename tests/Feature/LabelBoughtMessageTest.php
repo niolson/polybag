@@ -55,7 +55,10 @@ it('names the carrier by its logo and the service as the catalog does, in the La
     ]);
     $package->packageItems()->create(['shipment_item_id' => $item->id, 'product_id' => $product->id, 'quantity' => 1]);
 
+    // Opened from Manual Ship, which the page remembers until the label is bought.
+    session()->put('ship_return_url', '/manual-ship');
     $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+    expect(Ship::openedFromManualShip($package->id))->toBeTrue();
     $component->set('rateOptions', [
         0 => quotedDirectly($package, (new RateResponse('USPS', 'USPS_GROUND_ADVANTAGE', 'USPS Ground Advantage', 8.40))->withCatalogIdentity($carrier->id, $service->id))->toArray(),
     ]);
@@ -63,6 +66,9 @@ it('names the carrier by its logo and the service as the catalog does, in the La
     ShippingOffer::query()->update(['carrier_service_id' => $service->id]);
     $component->set('selectedRateIndex', 0);
     $component->call('ship');
+
+    expect(Ship::openedFromManualShip($package->id))->toBeFalse();
+    $component->assertSet('returnUrl', '/manual-ship');
 
     $toast = sentNotifications()->sole();
 

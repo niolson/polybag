@@ -8,12 +8,12 @@ use App\Filament\Resources\PickBatches\Pages\ListPickBatches;
 use App\Filament\Resources\PickBatches\Pages\ViewPickBatch;
 use App\Filament\Resources\PickBatches\RelationManagers\PickBatchShipmentsRelationManager;
 use App\Filament\Resources\PickBatches\Tables\PickBatchesTable;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\PickBatch;
 use App\Services\SettingsService;
 use BackedEnum;
 use Filament\Resources\Resource;
 use Filament\Tables\Table;
-use Illuminate\Support\Facades\Cache;
 use UnitEnum;
 
 class PickBatchResource extends Resource
@@ -43,7 +43,7 @@ class PickBatchResource extends Resource
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember('nav:pick_batches_in_progress', 60, fn (): int => PickBatch::query()
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::PICK_BATCHES_IN_PROGRESS, fn (): int => PickBatch::query()
             ->where('status', PickBatchStatus::InProgress)
             ->count());
 

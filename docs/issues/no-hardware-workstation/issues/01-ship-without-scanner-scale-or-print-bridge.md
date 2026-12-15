@@ -144,3 +144,10 @@ Each one needs a maintainer to confirm it:
 
 - 2026-11-28: Opened from a design discussion about letting customer service, or someone
   evaluating PolyBag, ship an order without warehouse hardware.
+- 2026-12-14: A demo walkthrough asked for three things that belong here. A Box Size
+  picker on Pack for stations without box barcodes (§2 above). An on-screen **Clear**
+  button near *Unpack All Items* that does what `%CCLEAR` does, for mouse or touch
+  recovery when the wrong slip was loaded. And a way for a solo evaluator with no
+  scanner to find the packing loop: a demo-only *Simulate scan* or a visible `%CNEXT` hint on
+  Pack. The evaluator never found how `Print Pack Slips → Scan & Pack` works by
+  scanning, which is the part of PolyBag most worth seeing.

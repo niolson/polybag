@@ -12,6 +12,7 @@ use App\Services\SettingsService;
 use Filament\Facades\Filament;
 use Filament\Navigation\NavigationGroup;
 use Filament\Navigation\NavigationItem;
+use Filament\Pages\Page;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
@@ -110,4 +111,28 @@ it('badges the reference mapping pages with how many references need mapping', f
 
     expect(UnmappedShippingReferences::getNavigationBadge())->toBe('2')
         ->and(UnmappedChannelReferences::getNavigationBadge())->toBe('1');
+});
+
+it('titles each sidebar page as the sidebar names it', function (): void {
+    // Shortened to fit the sidebar; the page has room for the full name.
+    $abbreviated = [UnmappedChannelReferences::class, UnmappedShippingReferences::class];
+
+    $mismatched = [];
+
+    foreach (Filament::getCurrentPanel()->getPages() as $page) {
+        $instance = app($page);
+
+        if (! $instance instanceof Page || in_array($page, $abbreviated, true) || ! $instance::canAccess() || ! $instance::shouldRegisterNavigation()) {
+            continue;
+        }
+
+        $title = (string) $instance->getTitle();
+        $label = $instance::getNavigationLabel();
+
+        if ($title !== $label) {
+            $mismatched[] = "{$page}: titled \"{$title}\", listed as \"{$label}\"";
+        }
+    }
+
+    expect($mismatched)->toBe([]);
 });

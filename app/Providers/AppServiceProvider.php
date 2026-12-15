@@ -6,6 +6,7 @@ use App\Contracts\AddressValidationPlan;
 use App\Contracts\PackageDraftWorkflow;
 use App\Contracts\PackageLabelWorkflow;
 use App\Contracts\PackageShippingWorkflow;
+use App\Filament\Support\ValidationAttribute;
 use App\Http\Integrations\Shopify\ShopifyOAuthProvider;
 use App\Http\Integrations\Ups\UpsOAuthProvider;
 use App\Http\Integrations\USPS\UspsOAuthProvider;
@@ -43,6 +44,7 @@ use App\Services\ShippingRateService;
 use App\Services\ShippingRules\ShippingRuleActions;
 use App\Services\ShippingRules\ShippingRuleConditions;
 use App\Services\Validation\ShipmentValidationPlan;
+use Filament\Forms\Components\Field;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\URL;
@@ -112,6 +114,8 @@ class AppServiceProvider extends ServiceProvider
             Product::class,
         ]);
         Setting::observe(SettingObserver::class);
+
+        Field::configureUsing(ValidationAttribute::configure(...));
 
         // Register OAuth providers
         app(OAuthProviderRegistry::class)->register(new ShopifyOAuthProvider);

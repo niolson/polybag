@@ -128,7 +128,7 @@ class AddressForm
                                 ? (\Locale::getDisplayRegion('-'.$code, 'en') ?: $code)
                                 : 'the selected country';
 
-                            return "Use a valid phone number for {$country}. If the phone number is in a different country than the address, enter it in international format, such as +14155550132.";
+                            return "For a number outside {$country}, start with + and its country code.";
                         })
                 );
             }

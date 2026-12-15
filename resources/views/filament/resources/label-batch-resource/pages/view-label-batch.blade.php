@@ -27,7 +27,7 @@
             {{-- Progress bar --}}
             <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-4 overflow-hidden">
                 <div
-                    class="h-full rounded-full transition-all duration-500 ease-out {{ $this->record->isComplete() ? ($this->record->status === \App\Enums\LabelBatchStatus::Completed ? 'bg-success-500' : ($this->record->status === \App\Enums\LabelBatchStatus::Failed ? 'bg-danger-500' : 'bg-warning-500')) : 'bg-primary-500' }}"
+                    class="h-full rounded-full transition-all duration-500 ease-out {{ $this->getProgressBarColorClass() }}"
                     style="width: {{ $this->getProgressPercent() }}%"
                 ></div>
             </div>

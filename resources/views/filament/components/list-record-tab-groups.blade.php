@@ -2,10 +2,13 @@
     'groups' => [],
 ])
 
-<div class="fi-resource-list-tab-groups flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-center lg:gap-10">
+{{-- Groups sit side by side only while both fit, and wrap otherwise: centered in
+     one row, two wide groups overflowed both edges at 1280px with the sidebar open.
+     A group wider than the page on its own scrolls (`max-w-full`). --}}
+<div class="fi-resource-list-tab-groups flex flex-wrap items-end justify-center gap-x-10 gap-y-4">
     @foreach ($groups as $group)
         @php
-            $groupClasses = 'w-full lg:w-auto';
+            $groupClasses = 'w-full max-w-full lg:w-auto';
             $tabsClasses = 'justify-start';
         @endphp
 

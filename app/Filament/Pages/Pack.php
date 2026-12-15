@@ -35,12 +35,15 @@ use App\Services\SettingsService;
 use App\Services\ShipmentLocationGuard;
 use App\Support\DimensionalWeight;
 use BackedEnum;
+use Filament\Navigation\NavigationItem;
 use Filament\Pages\Page;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Session;
 use Livewire\Attributes\Renderless;
 use UnitEnum;
+
+use function Filament\Support\original_request;
 
 class Pack extends Page
 {
@@ -75,6 +78,22 @@ class Pack extends Page
     public static function getNavigationItemActiveRoutePattern(): array
     {
         return [static::getRouteName(), Ship::getRouteName(), PrintCommandBarcodes::getRouteName()];
+    }
+
+    /**
+     * Except a Ship page Manual Ship opened, which lights Manual Ship instead.
+     *
+     * @return array<NavigationItem>
+     */
+    public static function getNavigationItems(): array
+    {
+        $pattern = static::getNavigationItemActiveRoutePattern();
+
+        return array_map(
+            fn (NavigationItem $item): NavigationItem => $item->activeWhen(fn (): bool => original_request()->routeIs($pattern)
+                && ! (original_request()->routeIs(Ship::getRouteName()) && Ship::openedFromManualShip())),
+            parent::getNavigationItems(),
+        );
     }
 
     public ?Shipment $shipment = null;

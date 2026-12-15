@@ -8,8 +8,10 @@ use App\Enums\OrderShape;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\PackSlipState;
 use App\Enums\ShipByDue;
+use App\Filament\Concerns\RefreshesNavigationBadges;
 use App\Filament\Resources\PickBatches\PickBatchResource;
 use App\Filament\Resources\ShipmentResource;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\PickBatch;
 use App\Models\Shipment;
 use App\Models\User;
@@ -30,7 +32,6 @@ use Filament\Tables\Contracts\HasTable;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Url;
 use LogicException;
@@ -45,6 +46,7 @@ use UnitEnum;
 class PrintPackSlips extends Page implements HasTable
 {
     use InteractsWithTable;
+    use RefreshesNavigationBadges;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-document-text';
 
@@ -123,7 +125,7 @@ class PrintPackSlips extends Page implements HasTable
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember('nav:pack_slips_not_printed', 60, fn (): int => app(PackSlipQueue::class)
+        $count = NavigationBadgeCache::remember(NavigationBadgeCache::PACK_SLIPS_NOT_PRINTED, fn (): int => app(PackSlipQueue::class)
             ->notPrinted()
             ->reorder()
             ->count());
@@ -143,6 +145,7 @@ class PrintPackSlips extends Page implements HasTable
     public function refreshQueue(): void
     {
         $this->deselectAllTableRecords();
+        $this->refreshNavigationBadges(NavigationBadgeCache::PACK_SLIPS_NOT_PRINTED);
     }
 
     public function updatedActiveTab(): void

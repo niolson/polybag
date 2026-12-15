@@ -421,7 +421,8 @@
                                             @else
                                                 <span class="whitespace-nowrap">{{ $rate['carrier'] }}</span>
                                             @endif
-                                            <span class="whitespace-nowrap">{{ $rate['serviceName'] }}</span>
+                                            {{-- Wraps: a name like "Ground Advantage Machinable Cubic Non-Soft Pack Tier 2" otherwise runs under the price. --}}
+                                            <span class="min-w-0 break-words">{{ $rate['serviceName'] }}</span>
                                             @php
                                                 $resoldVia = match($rate['observedService']['source'] ?? null) {
                                                     'amazon' => 'via Amazon',

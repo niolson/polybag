@@ -169,6 +169,7 @@ class VolumeReport extends Page implements HasTable
                         DatePicker::make('until'),
                     ])
                     ->columns(2)
+                    ->columnSpan(2)
                     ->default()
                     ->query(fn (Builder $query, array $data): Builder => $this->withinDates($query, $data['from'] ?? null, $data['until'] ?? null)),
                 Tables\Filters\SelectFilter::make('location')
