@@ -9,6 +9,7 @@ use App\Enums\PackageStatus;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Enums\TrackingStatus;
+use App\Enums\VoidReason;
 use App\Filament\Pages\UnmappedShippingReferences;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
 use App\Models\BoxSize;
@@ -197,7 +198,8 @@ it('resets demo data end to end', function (): void {
         ->and(Manifest::where('carrier', '!=', Carrier::USPS)->exists())->toBeFalse();
 
     // The leftover package's label went with it: nothing orphaned an active row.
-    expect(PackageLabel::count())->toBe(Package::where('status', PackageStatus::Shipped)->count());
+    expect(PackageLabel::query()->whereNull('voided_at')->count())->toBe(Package::where('status', PackageStatus::Shipped)->count())
+        ->and(PackageLabel::query()->whereDoesntHave('package')->exists())->toBeFalse();
 
     // The recent shipment stays open for the live demo
     $recent = Shipment::where('shipment_reference', 'D00NEW0001')->firstOrFail();
@@ -350,7 +352,8 @@ it('clears package export claims before package IDs are reused', function (): vo
 
     // Package IDs were reused; had the first reset's label rows survived the
     // truncate, the second would have died on the unique index.
-    expect(PackageLabel::count())->toBe(Package::where('status', PackageStatus::Shipped)->count());
+    expect(PackageLabel::query()->whereNull('voided_at')->count())->toBe(Package::where('status', PackageStatus::Shipped)->count())
+        ->and(PackageLabel::query()->whereDoesntHave('package')->exists())->toBeFalse();
 });
 
 it('does not duplicate shipments when the live import runs after a reset', function (): void {
@@ -459,6 +462,15 @@ it('does not abort demo write-back when package exports are deferred', function 
         ->assertSuccessful();
 });
 
+it('imports sixty days of history by default', function (): void {
+    insertImportShipment($this->dataSource, 'D00OLD0045', now('UTC')->subDays(45)->format('Y-m-d H:i:s'));
+    insertImportShipment($this->dataSource, 'D00OLD0075', now('UTC')->subDays(75)->format('Y-m-d H:i:s'));
+
+    $this->artisan('demo:reset')->assertSuccessful();
+
+    expect(Shipment::pluck('shipment_reference')->all())->toBe(['D00OLD0045']);
+});
+
 it('refuses to run outside demo, local, or testing environments', function (): void {
     $this->app['env'] = 'production';
 
@@ -557,6 +569,35 @@ describe('demo preparation', function (): void {
         expect($old->tracking_status)->toBe(TrackingStatus::Delivered)
             ->and($old->delivered_at->greaterThan($old->shipped_at))->toBeTrue()
             ->and($new->tracking_status)->toBeNull();
+    });
+
+    it('voids an earlier label on two or three packages shipped in the last two weeks', function (): void {
+        foreach (range(1, 5) as $n) {
+            insertImportShipment($this->dataSource, sprintf('D00OLD%04d', $n), now('UTC')->subDays(2 + $n)->format('Y-m-d H:i:s'));
+        }
+
+        insertImportShipment($this->dataSource, 'D00OLD0099', now('UTC')->subDays(25)->format('Y-m-d H:i:s'));
+
+        $this->artisan('demo:reset', ['--days' => 30, '--open-hours' => 8])->assertSuccessful();
+
+        $voided = PackageLabel::query()->whereNotNull('voided_at')->with('package')->get();
+
+        expect($voided->count())->toBeIn([2, 3])
+            ->and($voided->pluck('package_id')->unique())->toHaveCount($voided->count());
+
+        foreach ($voided as $label) {
+            $package = $label->package;
+            $active = PackageLabel::query()->where('package_id', $package->id)->whereNull('voided_at')->sole();
+
+            expect($package->status)->toBe(PackageStatus::Shipped)
+                ->and($package->shipped_at->greaterThan(now()->subDays(14)))->toBeTrue()
+                ->and($label->void_reason)->toBe(VoidReason::Operator)
+                ->and($label->manifest_id)->toBeNull()
+                ->and($label->carrier)->toBe($package->carrier)
+                ->and($label->tracking_number)->not->toBe($active->tracking_number)
+                ->and($label->purchased_at->lessThan($label->voided_at))->toBeTrue()
+                ->and($label->voided_at->lessThan($active->purchased_at))->toBeTrue();
+        }
     });
 
     it('seeds one finished label batch with two failures', function (): void {

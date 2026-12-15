@@ -12,6 +12,7 @@ use App\Enums\PostageSource;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Enums\TrackingStatus;
+use App\Enums\VoidReason;
 use App\Models\BoxSize;
 use App\Models\Carrier;
 use App\Models\Channel;
@@ -52,7 +53,7 @@ class DemoReset extends Command
 {
     protected $signature = 'demo:reset
         {--source= : DataSource ID to seed from (defaults to the only active database source)}
-        {--days=30 : Days of shipment history to import from the demo database}
+        {--days=60 : Days of shipment history to import from the demo database}
         {--open-hours=8 : Shipments newer than this many hours stay open for the live demo}
         {--skip-export : Leave the import database untouched (its rows stay unexported)}
         {--full-export : Run the export query for every fabricated package, writing tracking back to each row (slow)}';
@@ -242,6 +243,7 @@ class DemoReset extends Command
         $this->ensureEuDutiesTerms();
         $this->attachSampleDocuments();
         $this->markOlderPackagesDelivered();
+        $this->seedVoidedLabels();
         $this->seedFinishedLabelBatch();
     }
 
@@ -326,6 +328,53 @@ class DemoReset extends Command
                     'tracking_updated_at' => $deliveredAt,
                 ]);
         }
+    }
+
+    /**
+     * Two or three Labels voided in the last two weeks, so Voided Labels is not
+     * empty. Each was bought on its Package's service shortly before the Label
+     * the Package has now, then voided before it reached a manifest, and the
+     * Package shipped again on the active one.
+     */
+    private function seedVoidedLabels(): void
+    {
+        $timezone = Location::timezone();
+        $packages = Package::query()
+            ->where('status', PackageStatus::Shipped)
+            ->whereBetween('shipped_at', [now()->subDays(14), now()->subDay()])
+            ->inRandomOrder()
+            ->limit(mt_rand(2, 3))
+            ->get();
+
+        foreach ($packages as $package) {
+            // The active Label's shipment came at least an hour after its order,
+            // so the voided purchase still follows the order.
+            $purchasedAt = $package->shipped_at->copy()->subMinutes(mt_rand(10, 45));
+            $voidedAt = $purchasedAt->copy()->addMinutes(mt_rand(2, 8));
+
+            DB::table('package_labels')->insert(PackageLabel::projectionFrom([
+                'tracking_number' => $this->generateTrackingNumber((string) $package->carrier),
+                'postage_source' => $package->postage_source?->value,
+                'carrier' => $package->carrier,
+                'service' => $package->service,
+                'cost' => round((float) $package->cost * mt_rand(85, 115) / 100, 2),
+                'label_format' => $package->label_format,
+                'label_dpi' => $package->label_dpi,
+                'label_orientation' => $package->label_orientation,
+                'ship_date' => $purchasedAt->copy()->setTimezone($timezone)->toDateString(),
+                'shipped_at' => $purchasedAt->format('Y-m-d H:i:s'),
+                'shipped_by_user_id' => $package->shipped_by_user_id,
+            ]) + [
+                'package_id' => $package->id,
+                'voided_at' => $voidedAt->format('Y-m-d H:i:s'),
+                'voided_by_user_id' => $package->shipped_by_user_id,
+                'void_reason' => VoidReason::Operator->value,
+                'created_at' => $purchasedAt->format('Y-m-d H:i:s'),
+                'updated_at' => $voidedAt->format('Y-m-d H:i:s'),
+            ]);
+        }
+
+        $this->components->twoColumnDetail('Voided labels seeded', (string) $packages->count());
     }
 
     /**
