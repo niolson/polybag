@@ -8,6 +8,7 @@ use App\Filament\Resources\ShipmentResource;
 use App\Models\DailyShippingStat;
 use App\Models\Location;
 use App\Models\Shipment;
+use App\Support\PeriodChange;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use Illuminate\Support\Carbon;
@@ -89,7 +90,11 @@ class StatsOverview extends BaseWidget
             return $stat->description('Nothing shipped in the '.$previousLabel);
         }
 
-        $change = (($total - $previous) / $previous) * 100;
+        if (! PeriodChange::hasMeaningfulPercent($total, $previous)) {
+            return $stat->description('Up from '.number_format($previous).' in the '.$previousLabel);
+        }
+
+        $change = PeriodChange::percent($total, $previous);
 
         return $stat
             ->description(number_format(abs($change), 1).'% '.($change >= 0 ? 'increase' : 'decrease').' on the '.$previousLabel)

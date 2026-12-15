@@ -173,6 +173,7 @@ class DeliveryPerformanceReport extends Page implements HasTable
                         DatePicker::make('until'),
                     ])
                     ->columns(2)
+                    ->columnSpan(2)
                     ->default(),
                 Tables\Filters\SelectFilter::make('location')
                     ->label('Location')

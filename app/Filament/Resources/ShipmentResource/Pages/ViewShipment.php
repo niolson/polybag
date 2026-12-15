@@ -40,7 +40,7 @@ class ViewShipment extends ViewRecord
             Actions\Action::make('validateAddress')
                 ->label('Validate Address')
                 ->icon('heroicon-o-shield-check')
-                ->color('success')
+                ->color('gray')
                 // Each validation is a billed call to the validator.
                 ->rateLimit(5)
                 ->action(function (): void {
@@ -78,10 +78,17 @@ class ViewShipment extends ViewRecord
                     }
                 }),
             Actions\Action::make('pack')
-                ->label('Pack')
+                // A shipped order is packed again only to send a replacement, a
+                // manager's decision (`ShipmentPolicy::reship()`), so it is named
+                // for that and kept out of the primary color.
+                ->label(fn (): string => $this->shipment()->status === ShipmentStatus::Shipped ? 'Pack Again' : 'Pack')
                 ->icon('heroicon-o-archive-box')
-                ->color('primary')
-                ->visible(fn (): bool => $this->shipment()->status !== ShipmentStatus::Cancelled)
+                ->color(fn (): string => $this->shipment()->status === ShipmentStatus::Shipped ? 'gray' : 'primary')
+                ->visible(fn (): bool => match ($this->shipment()->status) {
+                    ShipmentStatus::Open => true,
+                    ShipmentStatus::Shipped => auth()->user()->can('reship', $this->shipment()),
+                    default => false,
+                })
                 ->url(fn (): string => '/pack/'.$this->record->id),
             Actions\Action::make('printPackSlip')
                 ->label(fn (): string => $this->shipment()->hasPrintedPackSlip() ? 'Reprint Pack Slip' : 'Print Pack Slip')
@@ -124,7 +131,7 @@ class ViewShipment extends ViewRecord
                 ->authorize(fn (): bool => auth()->user()->can('printPackSlip', $this->shipment()))
                 ->url(fn (): string => route('shipments.pack-slip', $this->shipment()))
                 ->openUrlInNewTab(),
-            Actions\EditAction::make(),
+            Actions\EditAction::make()->color('gray'),
         ];
     }
 

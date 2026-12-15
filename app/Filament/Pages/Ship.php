@@ -19,6 +19,7 @@ use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
 use App\Filament\Resources\ShipmentResource;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Filament\Support\ResolveUnaccountedPurchaseAction;
 use App\Models\Client;
 use App\Models\ClientTaxRegistration;
@@ -44,6 +45,8 @@ use Illuminate\Support\Facades\Session;
 use Illuminate\Support\HtmlString;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Locked;
+
+use function Filament\Support\original_request;
 
 class Ship extends Page
 {
@@ -250,7 +253,9 @@ class Ship extends Page
         $recipient = trim(implode(' ', array_filter([$shipment->first_name, $shipment->last_name])));
         $place = implode(', ', array_filter([$shipment->city, $shipment->state_or_province, $shipment->country === 'US' ? null : $shipment->country]));
 
-        $links = ['<a href="'.e(Pack::getUrl(['shipment_id' => $shipment->id])).'" class="text-primary-600 hover:underline dark:text-primary-400">Back to Pack</a>'];
+        $links = [self::openedFromManualShip($this->package->id)
+            ? '<a href="'.e(ManualShip::getUrl()).'" class="text-primary-600 hover:underline dark:text-primary-400">Back to Manual Ship</a>'
+            : '<a href="'.e(Pack::getUrl(['shipment_id' => $shipment->id])).'" class="text-primary-600 hover:underline dark:text-primary-400">Back to Pack</a>'];
 
         if (ShipmentResource::canView($shipment)) {
             $links[] = '<a href="'.e(ShipmentResource::getUrl('view', ['record' => $shipment])).'" class="text-primary-600 hover:underline dark:text-primary-400">View Shipment</a>';
@@ -351,9 +356,36 @@ class Ship extends Page
                 .'Do not buy another label: a manager can check the order in the Shopify admin.';
     }
 
+    /**
+     * The Packages Manual Ship sent here this session, so the page keeps leading
+     * back to Manual Ship (and keeps it lit in the sidebar) after a reload or a
+     * Livewire round trip, when the one-time return URL is gone.
+     */
+    private const MANUAL_SHIP_PACKAGES = 'ship.manual_ship_packages';
+
+    /**
+     * Whether this Package came from Manual Ship rather than Scan & Pack: the
+     * one on the current route when none is given.
+     */
+    public static function openedFromManualShip(?int $packageId = null): bool
+    {
+        $packageId ??= (int) original_request()->route('package_id');
+
+        return $packageId > 0 && in_array($packageId, Session::get(self::MANUAL_SHIP_PACKAGES, []), true);
+    }
+
     public function mount($package_id = null): void
     {
         $this->returnUrl = Session::pull('ship_return_url', '/pack');
+
+        if ($package_id && $this->returnUrl === '/manual-ship') {
+            Session::put(self::MANUAL_SHIP_PACKAGES, array_slice(
+                array_values(array_unique([...Session::get(self::MANUAL_SHIP_PACKAGES, []), (int) $package_id])),
+                -20,
+            ));
+        } elseif ($package_id && self::openedFromManualShip((int) $package_id)) {
+            $this->returnUrl = '/manual-ship';
+        }
 
         if (! $package_id) {
             $this->redirect($this->returnUrl);
@@ -977,6 +1009,13 @@ class Ship extends Page
         // returned to afterwards, so its VOID and REPRINT commands must act on
         // this Label, not the last one auto-shipped (ADR-0007, decision 4).
         app(SessionLastLabel::class)->remember($this->package);
+
+        // The page leaves next, so the counts need only be forgotten, not re-rendered.
+        NavigationBadgeCache::forget(...NavigationBadgeCache::AFTER_PURCHASE);
+
+        // Manual Ship's errand is done. A later visit, after a void and a repack
+        // on Scan & Pack, belongs to packing.
+        Session::put(self::MANUAL_SHIP_PACKAGES, array_values(array_diff(Session::get(self::MANUAL_SHIP_PACKAGES, []), [$this->package->id])));
 
         $this->notifyLabelBought($title, $this->package);
 

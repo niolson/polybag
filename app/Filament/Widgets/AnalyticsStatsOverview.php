@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Models\DailyShippingStat;
 use App\Models\Location;
 use App\Services\ShippingCostSpikeDetector;
+use App\Support\PeriodChange;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 use Illuminate\Support\Facades\Cache;
@@ -106,8 +107,12 @@ class AnalyticsStatsOverview extends BaseWidget
             return $stat->description($this->weeklyUncostedNote($uncostedThisWeek, $uncostedLastWeek));
         }
 
+        if ($lastWeekCost > 0 && ! PeriodChange::hasMeaningfulPercent($thisWeekCost, $lastWeekCost)) {
+            return $stat->description('Up from $'.number_format($lastWeekCost, 2).' in the same days last week');
+        }
+
         if ($lastWeekCost > 0) {
-            $change = (($thisWeekCost - $lastWeekCost) / $lastWeekCost) * 100;
+            $change = PeriodChange::percent($thisWeekCost, $lastWeekCost);
             $stat = $stat->description(($change >= 0 ? '+' : '').number_format($change, 1).'% vs same days last week')
                 ->descriptionIcon($change <= 0 ? 'heroicon-m-arrow-trending-down' : 'heroicon-m-arrow-trending-up')
                 ->color($change <= 0 ? 'success' : 'danger');
@@ -128,8 +133,12 @@ class AnalyticsStatsOverview extends BaseWidget
             return $stat->description($this->monthlyUncostedNote($uncostedLast30, $uncostedPrev30));
         }
 
+        if ($prev30Cost > 0 && ! PeriodChange::hasMeaningfulPercent($last30Cost, $prev30Cost)) {
+            return $stat->description('Up from $'.number_format($prev30Cost, 2).' in the previous 30 days');
+        }
+
         if ($prev30Cost > 0) {
-            $change = (($last30Cost - $prev30Cost) / $prev30Cost) * 100;
+            $change = PeriodChange::percent($last30Cost, $prev30Cost);
             $stat = $stat->description(($change >= 0 ? '+' : '').number_format($change, 1).'% vs previous 30 days')
                 ->descriptionIcon($change <= 0 ? 'heroicon-m-arrow-trending-down' : 'heroicon-m-arrow-trending-up')
                 ->color($change <= 0 ? 'success' : 'danger');

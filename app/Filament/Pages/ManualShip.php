@@ -20,7 +20,9 @@ use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
+use App\Filament\Concerns\RefreshesNavigationBadges;
 use App\Filament\Support\AddressForm;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\BoxSize;
 use App\Models\Channel;
 use App\Models\Package;
@@ -42,6 +44,7 @@ use Filament\Forms;
 use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Concerns\InteractsWithForms;
 use Filament\Forms\Contracts\HasForms;
+use Filament\Navigation\NavigationItem;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Section;
@@ -58,11 +61,14 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use UnitEnum;
 
+use function Filament\Support\original_request;
+
 class ManualShip extends Page implements HasForms
 {
     use InteractsWithForms;
     use NotifiesUser;
     use PrintsLabels;
+    use RefreshesNavigationBadges;
 
     public ?array $data = [];
 
@@ -118,6 +124,20 @@ class ManualShip extends Page implements HasForms
 
     protected ?string $heading = 'Manual Ship';
 
+    /**
+     * Manual Ship stays lit on the Ship page it opened.
+     *
+     * @return array<NavigationItem>
+     */
+    public static function getNavigationItems(): array
+    {
+        return array_map(
+            fn (NavigationItem $item): NavigationItem => $item->activeWhen(fn (): bool => original_request()->routeIs(static::getRouteName())
+                || (original_request()->routeIs(Ship::getRouteName()) && Ship::openedFromManualShip())),
+            parent::getNavigationItems(),
+        );
+    }
+
     public static function canAccess(): bool
     {
         return (auth()->user()?->role->isAtLeast(Role::Manager) ?? false)
@@ -139,6 +159,27 @@ class ManualShip extends Page implements HasForms
         ]);
 
         $this->rememberData();
+    }
+
+    /**
+     * A box no longer describes the parcel once a dimension differs from it, so
+     * the picker goes back to Custom rather than carrying the box to the Ship page.
+     */
+    private function releaseBoxSizeIfResized(Get $get, Set $set): void
+    {
+        $box = $get('box_size_id') ? BoxSize::find($get('box_size_id')) : null;
+
+        if ($box === null) {
+            return;
+        }
+
+        foreach (['height', 'width', 'length'] as $dimension) {
+            if (abs((float) $get($dimension) - (float) $box->{$dimension}) > 0.001) {
+                $set('box_size_id', null);
+
+                return;
+            }
+        }
     }
 
     public function form(Schema $form): Schema
@@ -207,21 +248,27 @@ class ManualShip extends Page implements HasForms
                                                     ->required()
                                                     ->numeric()
                                                     ->minValue(0.01)
-                                                    ->step(0.01),
+                                                    ->step(0.01)
+                                                    ->live(onBlur: true)
+                                                    ->afterStateUpdated(fn (Get $get, Set $set) => $this->releaseBoxSizeIfResized($get, $set)),
                                                 Forms\Components\TextInput::make('width')
                                                     ->label('Width')
                                                     ->suffix('in')
                                                     ->required()
                                                     ->numeric()
                                                     ->minValue(0.01)
-                                                    ->step(0.01),
+                                                    ->step(0.01)
+                                                    ->live(onBlur: true)
+                                                    ->afterStateUpdated(fn (Get $get, Set $set) => $this->releaseBoxSizeIfResized($get, $set)),
                                                 Forms\Components\TextInput::make('length')
                                                     ->label('Length')
                                                     ->suffix('in')
                                                     ->required()
                                                     ->numeric()
                                                     ->minValue(0.01)
-                                                    ->step(0.01),
+                                                    ->step(0.01)
+                                                    ->live(onBlur: true)
+                                                    ->afterStateUpdated(fn (Get $get, Set $set) => $this->releaseBoxSizeIfResized($get, $set)),
                                             ])
                                             ->columnSpanFull(),
                                         View::make('filament.components.manual-ship-dim-hint')
@@ -232,7 +279,7 @@ class ManualShip extends Page implements HasForms
                                     ->schema([
                                         Forms\Components\TextInput::make('shipment_reference')
                                             ->label('Reference')
-                                            ->helperText('Optional. The reference number from the external channel.')
+                                            ->helperText('Optional. An order, invoice or internal reference.')
                                             ->maxLength(255),
                                         Forms\Components\Select::make('shipping_method_id')
                                             ->label('Shipping Method')
@@ -526,6 +573,7 @@ class ManualShip extends Page implements HasForms
         }
 
         $this->notifyLabelBought('Label Bought', $package);
+        $this->refreshNavigationBadges(...NavigationBadgeCache::AFTER_PURCHASE);
         $this->resetForm();
     }
 
@@ -636,6 +684,9 @@ class ManualShip extends Page implements HasForms
     private function validateBusinessRules(array $data): bool
     {
         if (blank($data['first_name'] ?? null) && blank($data['last_name'] ?? null) && blank($data['company'] ?? null)) {
+            // Neither field is required on its own, so say so beside both.
+            $this->addError('data.first_name', 'Enter a name or a company.');
+            $this->addError('data.company', 'Enter a name or a company.');
             $this->notifyError('Missing Info', 'Please enter a name or company.');
 
             return false;
@@ -710,6 +761,28 @@ class ManualShip extends Page implements HasForms
     private function rememberData(): void
     {
         $this->savedDataHash = md5((string) str(json_encode(Arr::except($this->data ?? [], 'weight'), JSON_UNESCAPED_UNICODE))->replace('\\', ''));
+    }
+
+    /**
+     * What Reprint would print, shown on the button: the last Label this
+     * browser session bought, which may be from Scan & Pack, not this page.
+     * Otherwise why there is nothing to reprint.
+     *
+     * @return array{reference: string, tracking: ?string}|string
+     */
+    public function lastLabelTarget(): array|string
+    {
+        $package = app(SessionLastLabel::class)->package();
+
+        if (is_string($package)) {
+            return $package;
+        }
+
+        return [
+            'reference' => filled($package->shipment?->shipment_reference) ? $package->shipment->shipment_reference : "Package {$package->id}",
+            // The Package's tracking column is its active Label's: the one remembered.
+            'tracking' => $package->tracking_number,
+        ];
     }
 
     public function reprintLastLabel(): void

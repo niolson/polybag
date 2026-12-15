@@ -60,6 +60,8 @@ class Settings extends Page
 
     protected static ?string $navigationLabel = 'App Settings';
 
+    protected static ?string $title = 'App Settings';
+
     protected static UnitEnum|string|null $navigationGroup = 'Admin';
 
     protected static ?int $navigationSort = 4;

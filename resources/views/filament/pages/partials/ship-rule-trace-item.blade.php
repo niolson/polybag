@@ -1,6 +1,8 @@
 <li class="py-2 flex items-start gap-2" wire:key="{{ $keyPrefix }}-{{ $entry['ruleId'] }}">
+    {{-- shrink-0: a long rule beside it squeezed "No match" down to "No…". --}}
     <x-filament::badge
         size="sm"
+        class="shrink-0"
         :color="match ($entry['outcome']) { 'matched' => 'success', 'unreadable' => 'warning', default => 'gray' }"
     >
         {{ match ($entry['outcome']) { 'matched' => 'Matched', 'unreadable' => "Can't check", default => 'No match' } }}

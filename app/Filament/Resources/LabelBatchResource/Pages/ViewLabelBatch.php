@@ -2,17 +2,23 @@
 
 namespace App\Filament\Resources\LabelBatchResource\Pages;
 
+use App\Enums\LabelBatchStatus;
 use App\Filament\Concerns\NotifiesUser;
+use App\Filament\Concerns\RefreshesNavigationBadges;
 use App\Filament\Resources\LabelBatchResource;
 use App\Filament\Resources\LabelBatchResource\RelationManagers\LabelBatchItemsRelationManager;
+use App\Filament\Support\NavigationBadgeCache;
+use App\Models\LabelBatch;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Bus;
 use Livewire\Attributes\On;
+use LogicException;
 
 class ViewLabelBatch extends ViewRecord
 {
     use NotifiesUser;
+    use RefreshesNavigationBadges;
 
     protected static string $resource = LabelBatchResource::class;
 
@@ -26,6 +32,12 @@ class ViewLabelBatch extends ViewRecord
     public function refreshProgress(): void
     {
         $this->dispatch(LabelBatchItemsRelationManager::REFRESH_EVENT)->to(LabelBatchItemsRelationManager::class);
+
+        // The poll stops once the batch finishes; its last tick recounts the
+        // sidebar, which the batch's purchases changed throughout.
+        if ($this->batch()->isComplete()) {
+            $this->refreshNavigationBadges(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, ...NavigationBadgeCache::AFTER_PURCHASE);
+        }
     }
 
     /**
@@ -53,6 +65,33 @@ class ViewLabelBatch extends ViewRecord
             : 0;
     }
 
+    /**
+     * Amber as soon as anything fails, not only once the batch finishes, so a
+     * run that is going wrong doesn't look like it is going well.
+     */
+    public function getProgressBarColorClass(): string
+    {
+        $batch = $this->batch();
+
+        return match (true) {
+            $batch->status === LabelBatchStatus::Failed => 'bg-danger-500',
+            $batch->failed_shipments > 0 => 'bg-warning-500',
+            $batch->isComplete() => 'bg-success-500',
+            default => 'bg-primary-500',
+        };
+    }
+
+    private function batch(): LabelBatch
+    {
+        $batch = $this->getRecord();
+
+        if (! $batch instanceof LabelBatch) {
+            throw new LogicException('View Label Batch was opened for a record that is not a LabelBatch.');
+        }
+
+        return $batch;
+    }
+
     protected function getHeaderActions(): array
     {
         return [
@@ -72,11 +111,6 @@ class ViewLabelBatch extends ViewRecord
                     .' labels, including ones already printed.')
                 ->visible(fn (): bool => $this->record->isComplete() && $this->record->printedCount() > 0)
                 ->action(fn () => $this->dispatchBatchPrint(unprintedOnly: false)),
-            Action::make('backToShipments')
-                ->label('Back to Shipments')
-                ->icon('heroicon-o-arrow-left')
-                ->color('gray')
-                ->url('/shipments'),
         ];
     }
 

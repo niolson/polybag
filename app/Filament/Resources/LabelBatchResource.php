@@ -7,6 +7,7 @@ use App\Enums\LabelBatchStatus;
 use App\Enums\Role;
 use App\Filament\Resources\LabelBatchResource\Pages;
 use App\Filament\Resources\LabelBatchResource\RelationManagers\LabelBatchItemsRelationManager;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\LabelBatch;
 use App\Models\LabelBatchItem;
 use App\Models\Location;
@@ -83,7 +84,7 @@ class LabelBatchResource extends Resource
      */
     private static function batchesNeedingAttention(): array
     {
-        return Cache::remember('nav:label_batches_attention', 60, function (): array {
+        return Cache::remember(NavigationBadgeCache::LABEL_BATCHES_ATTENTION, NavigationBadgeCache::TTL, function (): array {
             $unprinted = LabelBatchItem::query()
                 ->where('status', LabelBatchItemStatus::Success)
                 ->whereIn('package_id', Package::query()->select('id')->whereNull('label_printed_at')->printable())

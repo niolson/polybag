@@ -8,6 +8,7 @@ use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Filament\Pages\Ship;
 use App\Filament\Support\LabelBoughtMessage;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\BoxSize;
 use App\Models\Carrier;
 use App\Models\CarrierService;
@@ -19,6 +20,7 @@ use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
+use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
 
 it('names the carrier by its logo and the service as the catalog does, in the Label Bought toast', function (): void {
@@ -55,14 +57,23 @@ it('names the carrier by its logo and the service as the catalog does, in the La
     ]);
     $package->packageItems()->create(['shipment_item_id' => $item->id, 'product_id' => $product->id, 'quantity' => 1]);
 
+    // Opened from Manual Ship, which the page remembers until the label is bought.
+    session()->put('ship_return_url', '/manual-ship');
     $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+    expect(Ship::openedFromManualShip($package->id))->toBeTrue();
     $component->set('rateOptions', [
         0 => quotedDirectly($package, (new RateResponse('USPS', 'USPS_GROUND_ADVANTAGE', 'USPS Ground Advantage', 8.40))->withCatalogIdentity($carrier->id, $service->id))->toArray(),
     ]);
     // A real quote records the catalog service on the Offer; the helper does not.
     ShippingOffer::query()->update(['carrier_service_id' => $service->id]);
     $component->set('selectedRateIndex', 0);
+    Cache::put(NavigationBadgeCache::OPEN_SHIPMENTS, 99, 60);
     $component->call('ship');
+
+    // The sidebar on the page it returns to counts the shipped order out.
+    expect(Cache::has(NavigationBadgeCache::OPEN_SHIPMENTS))->toBeFalse()
+        ->and(Ship::openedFromManualShip($package->id))->toBeFalse();
+    $component->assertSet('returnUrl', '/manual-ship');
 
     $toast = sentNotifications()->sole();
 

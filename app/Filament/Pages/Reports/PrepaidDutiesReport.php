@@ -120,6 +120,7 @@ class PrepaidDutiesReport extends Page implements HasTable
                     DatePicker::make('until'),
                 ])
                 ->columns(2)
+                ->columnSpan(2)
                 ->default()
                 ->query(fn (Builder $query, array $data): Builder => $this->withinShipDates($query, $data['from'] ?? null, $data['until'] ?? null)),
             Tables\Filters\SelectFilter::make('label_status')

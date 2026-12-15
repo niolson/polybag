@@ -165,3 +165,15 @@ it('compares this week so far with the same days of last week', function (): voi
         ->test(AnalyticsStatsOverview::class)
         ->assertSee('+100.0% vs same days last week');
 });
+
+it('says up from the earlier cost rather than a percentage against almost nothing', function (): void {
+    $today = now(Location::timezone())->startOfDay();
+
+    DailyShippingStat::create(['date' => $today->copy()->subDays(40)->toDateString(), 'package_count' => 1, 'costed_package_count' => 1, 'total_cost' => 5.00, 'total_weight' => 0]);
+    DailyShippingStat::create(['date' => $today->toDateString(), 'package_count' => 500, 'costed_package_count' => 500, 'total_cost' => 3400.00, 'total_weight' => 0]);
+
+    Livewire::actingAs(User::factory()->manager()->create())
+        ->test(AnalyticsStatsOverview::class)
+        ->assertSee('Up from $5.00 in the previous 30 days')
+        ->assertDontSee('vs previous 30 days');
+});

@@ -146,6 +146,7 @@ class VoidedLabelsReport extends Page implements HasTable
                         DatePicker::make('until'),
                     ])
                     ->columns(2)
+                    ->columnSpan(2)
                     ->default()
                     ->query(fn (Builder $query, array $data): Builder => LocalDateRange::apply($query, 'package_labels.voided_at', $data['from'] ?? null, $data['until'] ?? null)),
                 Tables\Filters\SelectFilter::make('carrier')

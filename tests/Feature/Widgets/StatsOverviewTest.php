@@ -111,3 +111,26 @@ it('gives no percentage when nothing shipped in the period before', function ():
     expect(collect($stats)->first(fn ($stat): bool => $stat->getLabel() === 'Shipped Last 7 Days')->getDescription())
         ->toBe('Nothing shipped in the previous 7 days');
 });
+
+it('says up from the earlier count rather than a percentage against almost nothing', function (): void {
+    $today = now(Location::timezone())->startOfDay();
+
+    // 30 days: 594 against 1, which would read "59,300.0% increase".
+    foreach ([[0, 594], [40, 1]] as [$daysAgo, $count]) {
+        DailyShippingStat::create([
+            'date' => $today->copy()->subDays($daysAgo)->toDateString(),
+            'package_count' => $count,
+            'costed_package_count' => $count,
+            'total_cost' => 0,
+            'total_weight' => 0,
+        ]);
+    }
+
+    Cache::flush();
+
+    $stats = (fn (): array => $this->getStats())->call(new StatsOverview);
+    $stat = collect($stats)->first(fn ($stat): bool => $stat->getLabel() === 'Shipped Last 30 Days');
+
+    expect($stat->getDescription())->toBe('Up from 1 in the previous 30 days')
+        ->and($stat->getDescriptionIcon())->toBeNull();
+});

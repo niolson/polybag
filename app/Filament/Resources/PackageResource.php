@@ -14,6 +14,7 @@ use App\Filament\Resources\PackageResource\RelationManagers\PackageItemsRelation
 use App\Filament\Support\CarrierLogoColumn;
 use App\Filament\Support\FilterSection;
 use App\Filament\Support\LabelVoidNotification;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Channel;
@@ -69,7 +70,7 @@ class PackageResource extends Resource
      */
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember('nav:packages_unresolved_purchase', 60, fn (): int => app(UnresolvedPurchaseResolver::class)->packagesNeedingAPersonCount());
+        $count = Cache::remember(NavigationBadgeCache::PACKAGES_UNRESOLVED_PURCHASE, NavigationBadgeCache::TTL, fn (): int => app(UnresolvedPurchaseResolver::class)->packagesNeedingAPersonCount());
 
         return $count > 0 ? number_format($count) : null;
     }

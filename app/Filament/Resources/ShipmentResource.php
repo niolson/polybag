@@ -24,6 +24,7 @@ use App\Filament\Resources\ShipmentResource\RelationManagers\PackagesRelationMan
 use App\Filament\Resources\ShipmentResource\RelationManagers\ShipmentItemsRelationManager;
 use App\Filament\Support\AddressForm;
 use App\Filament\Support\FilterSection;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\BoxSize;
 use App\Models\Location;
 use App\Models\Product;
@@ -243,7 +244,7 @@ class ShipmentResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        $count = Cache::remember('shipments_open_count', 60, function () {
+        $count = Cache::remember(NavigationBadgeCache::OPEN_SHIPMENTS, NavigationBadgeCache::TTL, function () {
             return Shipment::where('status', ShipmentStatus::Open)->count();
         });
 

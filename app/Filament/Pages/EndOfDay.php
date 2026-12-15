@@ -5,6 +5,8 @@ namespace App\Filament\Pages;
 use App\Enums\PackageStatus;
 use App\Enums\Role;
 use App\Filament\Concerns\NotifiesUser;
+use App\Filament\Concerns\RefreshesNavigationBadges;
+use App\Filament\Support\NavigationBadgeCache;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\CarrierAccountScope;
@@ -31,6 +33,7 @@ use Livewire\WithPagination;
 class EndOfDay extends Page
 {
     use NotifiesUser;
+    use RefreshesNavigationBadges;
     use WithPagination;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-sun';
@@ -66,7 +69,7 @@ class EndOfDay extends Page
             ? auth()->user()?->resolveLocation()?->id
             : null;
 
-        $count = Cache::remember('nav:end_of_day_unmanifested:'.($locationId ?? 'all'), 60, fn (): int => self::unmanifestedCount($locationId));
+        $count = Cache::remember(NavigationBadgeCache::endOfDayUnmanifested($locationId), NavigationBadgeCache::TTL, fn (): int => self::unmanifestedCount($locationId));
 
         return $count > 0 ? number_format($count) : null;
     }
@@ -283,6 +286,7 @@ class EndOfDay extends Page
 
         $nextDate = $shipDateService->getShipDate($carrier, $locationId);
         $this->loadData();
+        $this->refreshNavigationBadges(NavigationBadgeCache::END_OF_DAY);
 
         $unmanifested = collect($this->carrierSummary)->firstWhere('carrier_id', $carrier->id)['unmanifested_count'] ?? 0;
 
@@ -354,6 +358,7 @@ class EndOfDay extends Page
         }
 
         $this->loadData();
+        $this->refreshNavigationBadges(NavigationBadgeCache::END_OF_DAY);
     }
 
     /**

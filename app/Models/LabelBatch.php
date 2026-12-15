@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 
 /**
+ * @property LabelBatchStatus $status
  * @property-read int|null $printable_count Items still holding a printable label; only set when the query withCounts it.
  * @property-read int|null $unprinted_count Printable items whose label has not been printed; only set when the query withCounts it.
  */
