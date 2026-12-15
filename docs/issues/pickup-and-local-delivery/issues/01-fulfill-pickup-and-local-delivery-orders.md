@@ -51,15 +51,36 @@ The import skips `NONE` and `RETAIL` fulfillment orders and records
 ### Amazon (Local Selling)
 
 - **Pickup is marked.** Orders v2026-01-01 marks it with `IN_STORE_PICK_UP` in
-  `Order.programs[]`, which replaced v0's `IsISPU`. v0 named the store in
-  `StoreChainStoreId`; where that went in v2026-01-01 is unconfirmed. Amazon's order
-  status becomes `PickedUp` once the buyer collects the order.
-- **Local delivery marking is undocumented.** The public documentation covers enrolling
-  items and shipping templates in the program, not how such an order is marked. A
-  support case is open with Amazon.
-- **`amazon_programs` is already stored.** The import keeps the order's programs as
-  `metadata.amazon_programs`, so the first real local-delivery order should show its
-  marker there. `AmazonOrderProgram` is where a code gets a meaning.
+  `Order.programs[]`, which replaced v0's `IsISPU`. v0's documentation named the store in
+  `StoreChainStoreId`, which neither published model contains. The v2026-01-01 model's
+  sandbox example of a pickup order puts the store in `recipient.deliveryAddress`
+  ("Test Store #1234", `COMMERCIAL`). That suggests the store replaces the buyer's
+  address, but it is a fixture, not a live order.
+- **Pickup's end state is unconfirmed.** No `PickedUp` status exists in either model:
+  v0's `OrderStatus` and v2026-01-01's `FulfillmentStatus` both stop at `Shipped`/`SHIPPED`.
+  How Amazon learns an order is ready for pickup, and that it was collected, is unknown.
+- **Local delivery has no documented marker.** Amazon support answered the case on
+  2026-12-15. It said no field in `getOrder`/`searchOrders` marks a local-delivery order:
+  - `programs[]` has no such value. The list support gave matches the published model.
+  - `fulfilledBy` is `MERCHANT`, as on any merchant-fulfilled order.
+  - `fulfillmentServiceLevel` can be `SAME_DAY` or `SCHEDULED`, but support says neither
+    is documented as a marker.
+
+  The program cannot work unless something tells the seller which orders to deliver,
+  so a marker may exist outside the documentation: an undocumented field, or one shown
+  only in Seller Central. Finding it needs an enrolled seller (see "Before slicing").
+  If the API turns out to have none, a person or a rule sets the mode for these orders.
+- **Confirming local delivery.** Support says to use `confirmShipment`, or the
+  `POST_ORDER_FULFILLMENT_DATA` feed, with `carrierCode: "Other"` and a `carrierName`.
+  The schema requires `trackingNumber`. Support did not say what to send when no carrier
+  is involved, or whether a self-made reference counts against the seller's Valid
+  Tracking Rate.
+- **There is no delivered write.** No operation or feed reports delivery.
+  `packages[].packageStatus` (with `includedData=PACKAGES`) is read-only, so Amazon local
+  delivery ends at shipment confirmation.
+- **`amazon_programs` and `amazon_fulfillment_service_level` are already stored** in the
+  Shipment's metadata. The raw order response is not, so a probe must save it.
+  `AmazonOrderProgram` is where a code gets a meaning.
 
 ## Proposed model
 
@@ -90,8 +111,9 @@ Add a **fulfillment mode** to the Shipment: `ship`, `pickup`, or `local_delivery
 2. **Shopify:** map `PICK_UP` and `LOCAL` from `methodType`. Read the pickup location and
    any instructions or delivery window Shopify gives. That needs a real-checkout probe
    first.
-3. **Amazon:** map `IN_STORE_PICK_UP`, and the local-delivery marker once Amazon answers.
-   Read the pickup store. Add the codes to `AmazonOrderProgram` or a sibling enum.
+3. **Amazon:** map `IN_STORE_PICK_UP`, and a local-delivery marker if the enrolled-seller
+   probe finds one. Read the pickup store. Add the codes to `AmazonOrderProgram` or a
+   sibling enum.
 4. **Database:** add an optional `fulfillment_mode` field mapping, and update
    `docs/data-sources/database.md`.
 5. **Address validation:** skip it for pickup. For local delivery, decide whether it
@@ -120,7 +142,8 @@ Add a **fulfillment mode** to the Shipment: `ship`, `pickup`, or `local_delivery
       fulfillment with no tracking when collected.
     - Shopify local delivery uses a fulfillment with no tracking, and possibly a
       delivered event.
-    - Amazon local delivery is unknown; it depends on the support case.
+    - Amazon local delivery uses `confirmShipment` with carrier code `Other` and no
+      delivered event. What goes in the required tracking number is open.
     - Amazon pickup has a ready-for-pickup notification and `PickedUp`; how both are
       set needs confirming.
     - `PackageExportService` currently assumes a tracking number.
@@ -165,8 +188,22 @@ Add a **fulfillment mode** to the Shipment: `ship`, `pickup`, or `local_delivery
 - [ ] Probe real Shopify `PICK_UP` and `LOCAL` checkouts on a development store: the
       fulfillment-order fields, and which mutations move each to prepared, fulfilled and
       delivered.
-- [ ] Amazon support case answered: the local-delivery marker, the pickup store field,
-      and how each is confirmed.
+- [x] Amazon support case answered (2026-12-15): no documented local-delivery marker,
+      confirm with carrier code `Other`, no delivered write. It said nothing about pickup.
+- [ ] Probe an Amazon seller enrolled in Local Selling. Blocked until a customer is
+      enrolled. Save full `getOrder`/`searchOrders` responses (with `includedData`
+      including `FULFILLMENT` and `PACKAGES`) for local-delivery, pickup and ordinary
+      orders to `.scratch/fulfillment-modes/`, then check:
+  - `programs[]` for a code not in the published list
+  - whether `fulfillmentServiceLevel` is `SAME_DAY`/`SCHEDULED` on every local-delivery
+    order and never on carrier orders
+  - `deliverByWindow`: a narrow time-of-day window would suggest a scheduled drop-off
+  - any key not in the published v2026-01-01 model, found by comparing against it
+  - for pickup: where the store appears, and what the order and `packages[]` show
+    before and after the buyer collects
+  - after confirmation: what `packages[].packageStatus` shows
+- [ ] Ask Amazon what tracking number a self-delivered `confirmShipment` should carry,
+      and whether it affects Valid Tracking Rate.
 - [ ] Decide the open questions above, then write a PRD and slice it.
 
 ## Comments
