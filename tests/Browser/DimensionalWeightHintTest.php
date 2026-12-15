@@ -18,13 +18,16 @@ beforeEach(function (): void {
 });
 
 /**
- * The hint's text, or null while it is hidden.
+ * The hint's text, or null while it is hidden. Alpine applies x-show and x-text
+ * from its own effect queue, which can run after nextTick resolves, so wait a
+ * macrotask before reading the DOM.
  */
 function dimHintText(mixed $page, string $testId): ?string
 {
     return $page->script(<<<JS
         (async () => {
             await Alpine.nextTick();
+            await new Promise((resolve) => setTimeout(resolve, 50));
             const hint = document.querySelector('[data-testid="{$testId}"]');
             return hint && hint.offsetParent !== null ? hint.innerText.trim() : null;
         })()
