@@ -1,9 +1,14 @@
+@php
+    $isPacker = $this->isPacker();
+    $packerActions = $this->packerActions();
+@endphp
+
 <x-filament-widgets::widget>
     <div
         x-data="{
             printer: null,
             scaleConfigured: false,
-            isPacker: @js(auth()->user()?->role === \App\Enums\Role::Packer),
+            isPacker: @js($isPacker),
 
             init() {
                 this.printer = PrinterSettings.labelPrinterFor(PrinterSettings.labelFormat())
@@ -36,8 +41,8 @@
         x-cloak
         class="fi-wi-stats-overview-stat relative rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-950/5 dark:bg-gray-900 dark:ring-white/10"
     >
-        <div class="flex items-center justify-between gap-4">
-            <div class="flex items-center gap-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex flex-wrap items-center gap-6">
                 {{-- Printer Status --}}
                 <div class="flex items-center gap-2">
                     <div
@@ -63,14 +68,20 @@
                 </div>
             </div>
 
-            <div class="flex items-center gap-4">
-                @if(auth()->user()?->role === \App\Enums\Role::Packer)
-                    <a
-                        href="{{ \App\Filament\Pages\Pack::getUrl() }}"
-                        class="inline-flex items-center rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600"
-                    >
-                        Start packing
-                    </a>
+            <div class="flex flex-wrap items-center gap-3">
+                @if ($packerActions !== [])
+                    <div class="flex flex-wrap items-center gap-2">
+                        @foreach ($packerActions as $action)
+                            <a
+                                href="{{ $action['url'] }}"
+                                class="{{ $action['primary']
+                                    ? 'inline-flex items-center rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-primary-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600'
+                                    : 'inline-flex items-center rounded-lg bg-white px-4 py-2 text-sm font-semibold text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-600 dark:bg-white/5 dark:text-white dark:ring-white/15 dark:hover:bg-white/10' }}"
+                            >
+                                {{ $action['label'] }}
+                            </a>
+                        @endforeach
+                    </div>
                 @endif
 
                 <a
