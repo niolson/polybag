@@ -1,6 +1,6 @@
-# See which packages a manifest holds, before and after it's made
+# See which labels a manifest holds, before and after it's made
 
-Status: needs-triage
+Status: ready-for-agent
 Category: enhancement
 Repo: `polybag`
 
@@ -16,29 +16,56 @@ the manifests made so far. Neither can be opened:
 - **After:** a manifest row shows its number, carrier, date and package count, but not
   its tracking numbers. When a driver or the carrier asks whether a parcel was on
   yesterday's form, the answer means going through the Packages list by date.
-- **Only Print and Reprint.** There's no way to open a form in the browser. A manager
-  without the print bridge running, or one who wants a PDF to email, can't get one.
-  (`ui-review/15` split Generate from Generate & Print, but kept printing as the only
-  way to see the form.)
 - **History grows with no search.** The Manifests table has no search by manifest
-  number and no carrier or date filter.
-- **Ending the day while labels are unmanifested** advances the ship date, so those
-  labels leave the count, and the confirmation doesn't say so.
+  number and no date filter.
+
+Viewing the form itself is `02`; the smaller presentation fixes are `03`.
 
 ## What to build
 
-1. The unmanifested count links to the Packages list, filtered to the labels the
-   manifest would take (same carrier, ship date and location as
-   `EndOfDay::manifestablePackages()`).
-2. A manifest row opens its packages: a slide-over, or the Packages list filtered by
-   `manifest_id`, with tracking numbers.
-3. **View** on a manifest row with an image opens it in a new tab, the way pack slips do
-   (`/shipments/{shipment}/pack-slip`).
-4. Search by manifest number on the Manifests table, plus carrier and date filters.
-5. The End Shipping Day confirmation names the unmanifested count for that carrier when
-   it's above zero ("3 labels aren't on a manifest. They'll stay off one.").
-6. Small presentation fixes from the same walkthrough: show the manifest number in
-   monospace with copy, and give a carrier whose day has already ended a muted "Day
-   ended" note in its blank action cell.
+1. **Make the Manifests table a Filament table.** It is hand-built Blade with Livewire
+   pagination today. A Filament table brings search, filters, row actions and the
+   slide-over. Add search by manifest number and a mailing-date filter. Add no carrier
+   filter: only USPS runs a manifest (`supportsCarrierManifest()` is false for UPS,
+   FedEx and Amazon Shipping), so it would only ever offer one carrier.
+2. **A manifest row opens a slide-over listing its Labels.** Read
+   `package_labels.manifest_id`, not `packages.manifest_id`:
+   - A void clears the Package's pointer but the voided Label keeps it
+     (`project-review/07`). A Packages filter on `manifest_id` would quietly drop a
+     parcel voided after the form was made, and "was it on yesterday's form?" is the
+     question this list is for.
+   - A Package can have Labels on more than one manifest: Label A on Monday's form,
+     voided, then Label B on Tuesday's. Each row shows the **Label's** tracking number,
+     carrier and ship date, not the Package's current ones. Otherwise Monday's form
+     would show Label B's number.
+   - Mark a voided Label as voided, with the date.
+   - `manifests.package_count` is fixed when the form is made. When a Label has since
+     been voided, show both numbers ("12 labels, 1 since voided") so the gap is
+     explained rather than a mismatch.
+   - Link each row to its Package.
+3. **The unmanifested count opens the same slide-over**, listing what Generate Manifest
+   would take. Read `EndOfDay::manifestablePackages()` itself rather than adding a
+   Packages list filter: that would need its own copy of the rule (carrier, today
+   through the ship date, `boughtOnCarrierAccount`, no manifest yet), and the code is
+   careful to keep those queries from drifting apart. These are active Labels, so the
+   Package's tracking number is the right one here.
+
+Access stays as End of Day's: Manager and up.
+
+## Test notes
+
+- A Label voided after its manifest still appears in that manifest's list, marked
+  voided, with its own tracking number.
+- A Package with Labels on two manifests appears in each, with a different tracking
+  number on each.
+- The "before" list matches what Generate Manifest then takes, including today's labels
+  after End Shipping Day and excluding Shopify- or Amazon-bought labels.
+- Search finds a manifest by number; the date filter narrows by mailing date; Location
+  scoping still applies in multi-location mode.
 
 ## Comments
+
+**2026-12-16, triage.** Split from one six-part issue into `01`–`03`. Settled: the list
+reads Labels, not Packages; one slide-over for before and after instead of a Packages
+filter; the Manifests table becomes a Filament table; no carrier filter. Status
+`ready-for-agent`.
