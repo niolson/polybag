@@ -491,7 +491,7 @@ their settings. Reference data sync runs at container startup, not on the schedu
 
 ## Contributing
 
-Keep commits focused, with short imperative subjects (`Skip partly shipped orders in batch ship`). PRs should explain user-visible impact, note schema or config changes, link related issues, and include screenshots for Filament/UI changes. Flag follow-up steps such as migrations, seeders, or workstation hardware setup. See `CONTRIBUTING.md`.
+Keep commits focused, with short imperative subjects (`Skip partly shipped orders in batch ship`). PRs should explain user-visible impact, note schema or config changes, and link related issues. Flag follow-up steps such as migrations, seeders, or workstation hardware setup. See `CONTRIBUTING.md`.
 
 ## Security & Configuration
 
