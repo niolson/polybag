@@ -244,7 +244,7 @@ it('hides Generate & Print when printing is suppressed', function (): void {
         ->assertDontSee('Generate &amp; Print', escape: false);
 });
 
-it('shows Print Manifest for a form with an image and No image for one without', function (): void {
+it('offers Print Manifest only for a form with an image', function (): void {
     Manifest::create([
         'carrier' => Carrier::USPS,
         'manifest_number' => 'MN-WITH-IMAGE',
@@ -254,8 +254,7 @@ it('shows Print Manifest for a form with an image and No image for one without',
     ]);
 
     Livewire::test(EndOfDay::class)
-        ->assertSee('Print Manifest')
-        ->assertDontSee('No image');
+        ->assertSee('Print Manifest');
 
     Manifest::query()->delete();
     Manifest::create([
@@ -266,7 +265,7 @@ it('shows Print Manifest for a form with an image and No image for one without',
     ]);
 
     Livewire::test(EndOfDay::class)
-        ->assertSee('No image')
+        ->assertSee('EXTERNAL-20261017100000')
         ->assertDontSee('Print Manifest');
 });
 

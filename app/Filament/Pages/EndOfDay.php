@@ -14,6 +14,7 @@ use App\Models\DataSource;
 use App\Models\Location;
 use App\Models\Manifest;
 use App\Models\Package;
+use App\Models\PackageLabel;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\ManifestService;
 use App\Services\SettingsService;
@@ -23,17 +24,25 @@ use App\Services\ShipmentImport\Sources\ShopifySource;
 use BackedEnum;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
 use Filament\Pages\Page;
+use Filament\Support\Enums\FontFamily;
+use Filament\Support\Enums\FontWeight;
 use Filament\Support\Enums\Size;
-use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
-use Livewire\WithPagination;
+use Illuminate\Support\Collection;
 
-class EndOfDay extends Page
+class EndOfDay extends Page implements HasTable
 {
+    use InteractsWithTable;
     use NotifiesUser;
     use RefreshesNavigationBadges;
-    use WithPagination;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-sun';
 
@@ -102,6 +111,7 @@ class EndOfDay extends Page
     public function updatedLocationId(): void
     {
         $this->loadData();
+        $this->resetPage($this->getTablePaginationPageName());
     }
 
     /**
@@ -252,15 +262,181 @@ class EndOfDay extends Page
         return collect($this->carrierSummary)->firstWhere('carrier_id', (int) ($arguments['carrier'] ?? 0));
     }
 
-    public function getManifestsProperty(): LengthAwarePaginator
+    /**
+     * The manifests made so far, newest first, for the selected Location when
+     * multi-location is on. No carrier filter: only USPS runs a manifest.
+     */
+    public function table(Table $table): Table
     {
         $multiLocation = (bool) app(SettingsService::class)->get('multi_location_enabled', false);
 
-        return Manifest::query()
-            ->with('location')
-            ->when($multiLocation && $this->locationId, fn ($q) => $q->where('location_id', $this->locationId))
-            ->latest()
-            ->paginate(10);
+        return $table
+            ->query(fn (): Builder => Manifest::query()
+                ->with('location')
+                ->when($multiLocation && $this->locationId, fn (Builder $query): Builder => $query->where('location_id', $this->locationId)))
+            ->heading('Manifests')
+            ->columns([
+                TextColumn::make('carrier')
+                    ->label('Carrier')
+                    ->formatStateUsing(fn (string $state): string => Carrier::labelForName($state))
+                    ->weight(FontWeight::Medium),
+                TextColumn::make('manifest_date')
+                    ->label('Mailing Date')
+                    ->date('M j'),
+                TextColumn::make('manifest_number')
+                    ->label('Manifest Number')
+                    ->searchable()
+                    ->fontFamily(FontFamily::Mono),
+                TextColumn::make('package_count')
+                    ->label('Packages'),
+                TextColumn::make('created_at')
+                    ->label('Generated')
+                    ->formatStateUsing(fn (Manifest $record): string => $record->created_at
+                        ->tz($record->location->timezone ?? Location::timezone())
+                        ->format('M j, g:i A'))
+                    ->color('gray'),
+            ])
+            ->defaultSort('created_at', 'desc')
+            ->filters([
+                Filter::make('manifest_date')
+                    ->columns(2)
+                    ->schema([
+                        DatePicker::make('mailing_date_from')
+                            ->label('Mailing Date From'),
+                        DatePicker::make('mailing_date_until')
+                            ->label('Mailing Date Until'),
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => $query
+                        ->when($data['mailing_date_from'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('manifest_date', '>=', $date))
+                        ->when($data['mailing_date_until'] ?? null, fn (Builder $query, string $date): Builder => $query->whereDate('manifest_date', '<=', $date)))
+                    ->indicateUsing(function (array $data): array {
+                        $indicators = [];
+
+                        if ($data['mailing_date_from'] ?? null) {
+                            $indicators['mailing_date_from'] = 'Mailing date from '.$data['mailing_date_from'];
+                        }
+
+                        if ($data['mailing_date_until'] ?? null) {
+                            $indicators['mailing_date_until'] = 'Mailing date until '.$data['mailing_date_until'];
+                        }
+
+                        return $indicators;
+                    }),
+            ])
+            ->recordAction('viewLabels')
+            ->recordActions([
+                $this->viewLabelsAction(),
+                Action::make('printManifest')
+                    ->label('Print Manifest')
+                    ->icon('heroicon-o-printer')
+                    ->button()
+                    ->size(Size::ExtraSmall)
+                    ->color('gray')
+                    ->visible(fn (Manifest $record): bool => filled($record->image))
+                    ->action(fn (Manifest $record) => $this->printManifest($record->id)),
+            ])
+            ->paginated([10, 25, 50])
+            ->defaultPaginationPageOption(10)
+            ->emptyStateIcon('heroicon-o-clipboard-document')
+            ->emptyStateHeading('No Manifests')
+            ->emptyStateDescription('No manifests have been generated yet.');
+    }
+
+    /**
+     * A manifest's Labels, from `package_labels.manifest_id`: a Label voided
+     * after the form was made is still listed, marked voided, with its own
+     * tracking number rather than the Package's current one.
+     */
+    private function viewLabelsAction(): Action
+    {
+        return Action::make('viewLabels')
+            ->label('Labels')
+            ->icon('heroicon-o-list-bullet')
+            ->button()
+            ->size(Size::ExtraSmall)
+            ->color('gray')
+            ->slideOver()
+            ->modalWidth('3xl')
+            ->modalHeading(fn (Manifest $record): string => "Manifest {$record->manifest_number}")
+            ->modalDescription(fn (Manifest $record): string => self::manifestDescription($record))
+            ->modalContent(fn (Manifest $record): View => view('filament.pages.end-of-day.labels', [
+                'labels' => $record->labels()
+                    ->with(['package.shipment', 'carrierService'])
+                    ->orderBy('tracking_number')
+                    ->get(),
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Close');
+    }
+
+    /**
+     * Carrier, mailing date and Label count. `package_count` was fixed when
+     * the form was made; once a Label on it is voided, the count says so
+     * rather than leaving a mismatch to explain.
+     */
+    private static function manifestDescription(Manifest $manifest): string
+    {
+        $labels = $manifest->labels()->count();
+        $voided = $manifest->labels()->voided()->count();
+
+        $count = trans_choice('{1} 1 label|[0,*] :count labels', $labels, ['count' => $labels]);
+
+        if ($voided > 0) {
+            $count .= ", {$voided} since voided";
+        }
+
+        return Carrier::labelForName($manifest->carrier)
+            .' · Mailing date '.CarbonImmutable::parse($manifest->manifest_date)->format('M j')
+            .' · '.$count;
+    }
+
+    /**
+     * The labels Generate Manifest would take for a carrier, opened from its
+     * "unmanifested" count. Read through {@see manifestablePackages()} itself,
+     * so the list cannot drift from what the manifest then takes.
+     */
+    public function viewUnmanifestedAction(): Action
+    {
+        return Action::make('viewUnmanifested')
+            ->label(fn (array $arguments): string => ($this->summaryFor($arguments)['unmanifested_count'] ?? 0).' unmanifested')
+            ->badge()
+            ->color('warning')
+            ->slideOver()
+            ->modalWidth('3xl')
+            ->modalHeading('Not on a Manifest')
+            ->modalDescription(fn (array $arguments): string => ($this->summaryFor($arguments)['label'] ?? '').' labels the next manifest would take.')
+            ->modalContent(fn (array $arguments): View => view('filament.pages.end-of-day.labels', [
+                'labels' => $this->unmanifestedLabels((int) ($arguments['carrier'] ?? 0)),
+            ]))
+            ->modalSubmitAction(false)
+            ->modalCancelActionLabel('Close');
+    }
+
+    /**
+     * The active Label of each package a manifest would take now.
+     *
+     * @return Collection<int, PackageLabel>
+     */
+    private function unmanifestedLabels(int $carrierId): Collection
+    {
+        $carrier = Carrier::find($carrierId);
+
+        if (! $carrier) {
+            return collect();
+        }
+
+        $multiLocation = (bool) app(SettingsService::class)->get('multi_location_enabled', false);
+        $locationId = $multiLocation ? $this->locationId : null;
+        $shipDate = app(ShipDateService::class)->getShipDate($carrier, $locationId);
+
+        return self::manifestablePackages($carrier, $shipDate, $locationId)
+            ->with(['shipment', 'activeLabel.carrierService'])
+            ->orderBy('ship_date')
+            ->orderBy('tracking_number')
+            ->get()
+            ->map(fn (Package $package): ?PackageLabel => $package->activeLabel?->setRelation('package', $package))
+            ->filter()
+            ->values();
     }
 
     /** @return array<int|string, string> */

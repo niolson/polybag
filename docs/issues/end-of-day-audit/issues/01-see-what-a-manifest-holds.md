@@ -1,6 +1,6 @@
 # See which labels a manifest holds, before and after it's made
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -69,3 +69,11 @@ Access stays as End of Day's: Manager and up.
 reads Labels, not Packages; one slide-over for before and after instead of a Packages
 filter; the Manifests table becomes a Filament table; no carrier filter. Status
 `ready-for-agent`.
+
+**2026-12-16, done.** `Manifest::labels()` reads `package_labels.manifest_id`. End of Day
+is a `HasTable` page: the Manifests table has search by number, a mailing-date filter,
+a row click that opens its Labels in a slide-over, and Print Manifest as a row action
+shown only for a form with an image. The "unmanifested" badge is an action that opens
+the same slide-over view, fed by `manifestablePackages()`. The "No image" text is gone;
+`03` describes `EXTERNAL-` rows. Tests: `EndOfDayManifestLabelsTest`, and a browser
+test in `tests/Browser/EndOfDayTest` that opens both slide-overs.
