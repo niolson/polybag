@@ -71,3 +71,26 @@ it('manifests the day\'s labels, prints the form and ends the shipping day', fun
 
     $page->assertNoJavaScriptErrors();
 });
+
+it('opens the labels a manifest would take, and the labels a manifest holds', function (): void {
+    [$first, $second] = $this->packages->all();
+
+    $page = visit('/end-of-day');
+    $page->click('button:has-text("2 unmanifested")');
+    $page->wait(1);
+    $page->assertSee('Not on a Manifest')
+        ->assertSee($first->tracking_number)
+        ->assertSee($second->tracking_number);
+
+    $page->click('button:has-text("Close")');
+    $page->click('button:has-text("Generate Manifest")');
+    $page->wait(2);
+
+    $manifest = Manifest::sole();
+    $page->click("td:has-text(\"{$manifest->manifest_number}\")");
+    $page->wait(1);
+    $page->assertSee("Manifest {$manifest->manifest_number}")
+        ->assertSee('2 labels')
+        ->assertSee($first->tracking_number)
+        ->assertSee($second->tracking_number);
+});

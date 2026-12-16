@@ -44,9 +44,7 @@
                                     <td class="px-4 py-3">
                                         <span @class(['font-medium' => $summary['package_count'] > 0, 'text-gray-400 dark:text-gray-500' => $summary['package_count'] === 0])>{{ $summary['package_count'] }}</span>
                                         @if($summary['supports_manifest'] && $summary['unmanifested_count'] > 0)
-                                            <span class="inline-flex items-center rounded-full bg-warning-50 dark:bg-warning-950 px-2 py-0.5 text-xs font-medium text-warning-700 dark:text-warning-300 ml-2">
-                                                {{ $summary['unmanifested_count'] }} unmanifested
-                                            </span>
+                                            <span class="ml-2 inline-block align-middle">{{ ($this->viewUnmanifestedAction)(['carrier' => $summary['carrier_id']]) }}</span>
                                         @endif
                                     </td>
                                     <td class="px-4 py-3 text-right space-x-2">
@@ -82,66 +80,7 @@
         </x-filament::section>
 
         {{-- Manifests --}}
-        <x-filament::section>
-            <x-slot name="heading">Manifests</x-slot>
-
-            @if($this->manifests->isEmpty())
-                <div class="text-center py-8">
-                    <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800">
-                        <x-filament::icon
-                            icon="heroicon-o-clipboard-document"
-                            class="w-7 h-7 text-gray-400"
-                        />
-                    </div>
-                    <h4 class="text-sm font-semibold text-gray-900 dark:text-white">No Manifests</h4>
-                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">No manifests have been generated yet.</p>
-                </div>
-            @else
-                <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
-                    <table class="w-full text-sm text-left">
-                        <thead class="text-xs text-gray-500 uppercase tracking-wider bg-gray-50 dark:bg-white/5 dark:text-gray-400">
-                            <tr>
-                                <th class="px-4 py-3">Carrier</th>
-                                <th class="px-4 py-3">Mailing Date</th>
-                                <th class="px-4 py-3">Manifest Number</th>
-                                <th class="px-4 py-3">Packages</th>
-                                <th class="px-4 py-3">Generated</th>
-                                <th class="px-4 py-3"></th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                            @foreach($this->manifests as $manifest)
-                                <tr class="hover:bg-gray-50 dark:hover:bg-white/5 transition-colors">
-                                    <td class="px-4 py-3 font-medium">{{ \App\Models\Carrier::labelForName($manifest->carrier) }}</td>
-                                    <td class="px-4 py-3">{{ \Carbon\Carbon::parse($manifest->manifest_date)->format('M j') }}</td>
-                                    <td class="px-4 py-3 font-mono text-xs">{{ $manifest->manifest_number }}</td>
-                                    <td class="px-4 py-3">{{ $manifest->package_count }}</td>
-                                    <td class="px-4 py-3 text-gray-500 dark:text-gray-400">{{ $manifest->created_at->tz($manifest->location?->timezone ?? \App\Models\Location::timezone())->format('M j, g:i A') }}</td>
-                                    <td class="px-4 py-3 text-right">
-                                        @if(!empty($manifest->image))
-                                            <x-filament::button
-                                                wire:click="printManifest({{ $manifest->id }})"
-                                                icon="heroicon-o-printer"
-                                                size="xs"
-                                                color="gray"
-                                            >
-                                                Print Manifest
-                                            </x-filament::button>
-                                        @else
-                                            <span class="text-xs text-gray-400 dark:text-gray-500">No image</span>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="mt-4">
-                    {{ $this->manifests->links() }}
-                </div>
-            @endif
-        </x-filament::section>
+        {{ $this->table }}
     </div>
 
     <x-filament-actions::modals />
