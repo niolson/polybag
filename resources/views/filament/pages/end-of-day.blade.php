@@ -69,6 +69,9 @@
                                         @endif
                                         @if($summary['can_end_day'])
                                             {{ ($this->endShippingDayAction)(['carrier' => $summary['carrier_id']]) }}
+                                        @else
+                                            {{-- Past the cutoff, on a non-pickup day, or once the day is ended: labels are already dated for the next pickup. --}}
+                                            <span class="text-xs text-gray-500 dark:text-gray-400">Next pickup {{ $summary['next_ship_date'] }}</span>
                                         @endif
                                     </td>
                                 </tr>

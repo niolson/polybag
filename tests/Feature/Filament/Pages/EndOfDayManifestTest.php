@@ -265,7 +265,7 @@ it('offers Print Manifest only for a form with an image', function (): void {
     ]);
 
     Livewire::test(EndOfDay::class)
-        ->assertSee('EXTERNAL-20261017100000')
+        ->assertSee('Already on a USPS form')
         ->assertDontSee('Print Manifest');
 });
 
