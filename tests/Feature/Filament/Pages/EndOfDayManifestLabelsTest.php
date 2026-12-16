@@ -65,6 +65,18 @@ it('lists a Label voided after its manifest on that manifest, marked voided, wit
         ->assertMountedActionModalDontSee('9400100000000000000003');
 });
 
+it('heads a placeholder for parcels already on a USPS form by what it is, not by its number', function (): void {
+    Carrier::factory()->create(['name' => Carrier::USPS, 'active' => true]);
+    $external = Manifest::factory()->create(['carrier' => Carrier::USPS, 'manifest_number' => Manifest::EXTERNAL_PREFIX.'20270310093000']);
+    manifestedUspsPackage($external, '9400100000000000000001');
+
+    Livewire::test(EndOfDay::class)
+        ->mountAction(TestAction::make('viewLabels')->table($external))
+        ->assertMountedActionModalSee('Already on a USPS form')
+        ->assertMountedActionModalSee('9400100000000000000001')
+        ->assertMountedActionModalDontSee('EXTERNAL-20270310093000');
+});
+
 it('lists a Package re-shipped after a void on both manifests, with a different tracking number on each', function (): void {
     Carrier::factory()->create(['name' => Carrier::USPS, 'active' => true]);
     $monday = Manifest::factory()->create(['carrier' => Carrier::USPS, 'manifest_number' => 'MN-MONDAY']);

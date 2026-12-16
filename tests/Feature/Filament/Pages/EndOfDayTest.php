@@ -10,6 +10,7 @@ use App\Models\Manifest;
 use App\Models\Package;
 use App\Models\User;
 use Carbon\CarbonImmutable;
+use Filament\Tables\Columns\TextColumn;
 use Livewire\Livewire;
 
 beforeEach(function (): void {
@@ -294,4 +295,92 @@ it('leaves labels from an earlier day off the manifest', function (): void {
 
     Livewire::test(EndOfDay::class)
         ->assertSet('carrierSummary.0.unmanifested_count', 0);
+});
+
+it('names the unmanifested labels in the End Shipping Day confirmation', function (): void {
+    $usps = Carrier::factory()->usps()->create(['active' => true]);
+    $today = now('America/New_York')->toDateString();
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'ship_date' => $today]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400222', 'ship_date' => $today]);
+
+    Livewire::test(EndOfDay::class)
+        ->mountAction('endShippingDay', ['carrier' => $usps->id])
+        ->assertMountedActionModalSee('2 labels are not on a manifest yet. Generate the manifest before midnight.');
+});
+
+it('says nothing about manifests in the End Shipping Day confirmation when every label is on one', function (): void {
+    $usps = Carrier::factory()->usps()->create(['active' => true]);
+    CarrierAccount::factory()->create(['carrier_id' => $usps->id]);
+
+    Livewire::test(EndOfDay::class)
+        ->mountAction('endShippingDay', ['carrier' => $usps->id])
+        ->assertMountedActionModalSee('New USPS labels will be dated')
+        ->assertMountedActionModalDontSee('not on a manifest');
+});
+
+it('counts the unmanifested labels when the confirmation opens, not when the page loaded', function (): void {
+    $usps = Carrier::factory()->usps()->create(['active' => true]);
+    CarrierAccount::factory()->create(['carrier_id' => $usps->id]);
+
+    $component = Livewire::test(EndOfDay::class)
+        ->assertSet('carrierSummary.0.unmanifested_count', 0);
+
+    // A packer buys a label while the page sits open.
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'ship_date' => now('America/New_York')->toDateString()]);
+
+    $component->mountAction('endShippingDay', ['carrier' => $usps->id])
+        ->assertMountedActionModalSee('1 label is not on a manifest yet. Generate the manifest before midnight.');
+});
+
+it('shows the next pickup in place of End Shipping Day once labels are dated for it', function (): void {
+    $usps = Carrier::factory()->usps()->create(['active' => true]);
+    $fedex = Carrier::factory()->create(['name' => 'FedEx', 'active' => true]);
+    CarrierAccount::factory()->create(['carrier_id' => $usps->id]);
+    CarrierAccount::factory()->create(['carrier_id' => $fedex->id]);
+    $summaryFor = fn ($component, string $carrier): array => collect($component->get('carrierSummary'))->firstWhere('carrier', $carrier);
+
+    // Wednesday morning: the button, no note.
+    Livewire::test(EndOfDay::class)
+        ->assertSee('End Shipping Day')
+        ->assertDontSee('Next pickup');
+
+    // After End Shipping Day, beside the Generate buttons for labels still dated today.
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'ship_date' => now('America/New_York')->toDateString()]);
+    $ended = Livewire::test(EndOfDay::class)->call('endShippingDay', $usps->id);
+    $endedUsps = $summaryFor($ended, 'USPS');
+    expect($endedUsps['can_end_day'])->toBeFalse()
+        ->and($endedUsps['next_ship_date'])->toBe($endedUsps['ship_date']);
+    $ended->assertSee('Generate Manifest')->assertSee("Next pickup {$endedUsps['next_ship_date']}");
+
+    // After the cutoff.
+    $this->travelTo(now('America/New_York')->next('Thursday')->setTime(20, 30));
+    $afterCutoff = Livewire::test(EndOfDay::class);
+    $lateUsps = $summaryFor($afterCutoff, 'USPS');
+    expect($lateUsps['can_end_day'])->toBeFalse()
+        ->and($lateUsps['next_ship_date'])->toBe($lateUsps['ship_date']);
+    $afterCutoff->assertSee("Next pickup {$lateUsps['next_ship_date']}");
+
+    // On a non-pickup day.
+    $this->travelTo(now()->next('Saturday')->setTime(10, 0));
+    $saturday = Livewire::test(EndOfDay::class);
+    $weekendFedex = $summaryFor($saturday, 'FedEx');
+    expect($weekendFedex['can_end_day'])->toBeFalse()
+        ->and($weekendFedex['next_ship_date'])->toBe($weekendFedex['ship_date']);
+    $saturday->assertSee("Next pickup {$weekendFedex['next_ship_date']}");
+});
+
+it('offers a manifest number to copy, but describes a placeholder for parcels already on a USPS form', function (): void {
+    $real = Manifest::factory()->create(['carrier' => 'USPS', 'manifest_number' => '9475711201080305412345']);
+    $external = Manifest::factory()->create(['carrier' => 'USPS', 'manifest_number' => Manifest::EXTERNAL_PREFIX.'20270310093000']);
+
+    expect($real->isExternal())->toBeFalse()
+        ->and($external->isExternal())->toBeTrue();
+
+    Livewire::test(EndOfDay::class)
+        ->assertTableColumnFormattedStateSet('manifest_number', '9475711201080305412345', $real)
+        ->assertTableColumnExists('manifest_number', fn (TextColumn $column): bool => $column->isCopyable($real->manifest_number), $real)
+        ->assertTableColumnFormattedStateSet('manifest_number', 'Already on a USPS form', $external)
+        ->assertTableColumnExists('manifest_number', fn (TextColumn $column): bool => ! $column->isCopyable($external->manifest_number), $external)
+        ->assertSee('Already on a USPS form')
+        ->assertDontSee('EXTERNAL-20270310093000');
 });

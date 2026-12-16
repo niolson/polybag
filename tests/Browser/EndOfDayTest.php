@@ -87,7 +87,8 @@ it('opens the labels a manifest would take, and the labels a manifest holds', fu
     $page->wait(2);
 
     $manifest = Manifest::sole();
-    $page->click("td:has-text(\"{$manifest->manifest_number}\")");
+    // The number itself copies, so open the slide-over from the row's button.
+    $page->click("tr:has-text(\"{$manifest->manifest_number}\") button:has-text(\"Labels\")");
     $page->wait(1);
     $page->assertSee("Manifest {$manifest->manifest_number}")
         ->assertSee('2 labels')

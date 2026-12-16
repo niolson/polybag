@@ -28,7 +28,9 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Pages\Page;
 use Filament\Support\Enums\FontFamily;
 use Filament\Support\Enums\FontWeight;
+use Filament\Support\Enums\IconPosition;
 use Filament\Support\Enums\Size;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Concerns\InteractsWithTable;
 use Filament\Tables\Contracts\HasTable;
@@ -245,9 +247,23 @@ class EndOfDay extends Page implements HasTable
             ->modalDescription(function (array $arguments): string {
                 $summary = $this->summaryFor($arguments);
 
-                return $summary
-                    ? "New {$summary['label']} labels will be dated {$summary['next_ship_date']} instead of {$summary['ship_date']}."
-                    : '';
+                if (! $summary) {
+                    return '';
+                }
+
+                $description = "New {$summary['label']} labels will be dated {$summary['next_ship_date']} instead of {$summary['ship_date']}.";
+
+                // Counted now rather than read from the summary, which is as old
+                // as the page. Ending the day leaves today's labels manifestable,
+                // but only until midnight, when their mailing date passes.
+                $carrier = Carrier::find($summary['carrier_id']);
+                $unmanifested = $carrier && $summary['supports_manifest']
+                    ? $this->manifestableNow($carrier)->count()
+                    : 0;
+
+                return $unmanifested > 0
+                    ? $description.' '.self::unmanifestedWarning($unmanifested)
+                    : $description;
             })
             ->modalSubmitActionLabel('End Shipping Day')
             ->action(fn (array $arguments) => $this->endShippingDay((int) ($arguments['carrier'] ?? 0)));
@@ -286,7 +302,13 @@ class EndOfDay extends Page implements HasTable
                 TextColumn::make('manifest_number')
                     ->label('Manifest Number')
                     ->searchable()
-                    ->fontFamily(FontFamily::Mono),
+                    ->formatStateUsing(fn (Manifest $record): string => self::manifestTitle($record, numberOnly: true))
+                    ->fontFamily(fn (Manifest $record): ?FontFamily => $record->isExternal() ? null : FontFamily::Mono)
+                    ->color(fn (Manifest $record): ?string => $record->isExternal() ? 'gray' : null)
+                    ->copyable(fn (Manifest $record): bool => ! $record->isExternal())
+                    ->copyMessage('Manifest number copied')
+                    ->icon(fn (Manifest $record): ?Heroicon => $record->isExternal() ? null : Heroicon::OutlinedClipboardDocument)
+                    ->iconPosition(IconPosition::After),
                 TextColumn::make('package_count')
                     ->label('Packages'),
                 TextColumn::make('created_at')
@@ -366,7 +388,7 @@ class EndOfDay extends Page implements HasTable
             ->color('gray')
             ->slideOver()
             ->modalWidth('3xl')
-            ->modalHeading(fn (Manifest $record): string => "Manifest {$record->manifest_number}")
+            ->modalHeading(fn (Manifest $record): string => self::manifestTitle($record))
             ->modalDescription(fn (Manifest $record): string => self::manifestDescription($record))
             ->modalContent(fn (Manifest $record): View => view('filament.pages.end-of-day.labels', [
                 'labels' => $record->labels()
@@ -376,6 +398,21 @@ class EndOfDay extends Page implements HasTable
             ]))
             ->modalSubmitAction(false)
             ->modalCancelActionLabel('Close');
+    }
+
+    /**
+     * How a manifest is named on the page. A placeholder for parcels already
+     * on a form made elsewhere has no number anyone should copy or hand to a
+     * driver, so it is described instead. With `$numberOnly`, a real one is
+     * its bare number, as in the Manifests table's number column.
+     */
+    private static function manifestTitle(Manifest $manifest, bool $numberOnly = false): string
+    {
+        if ($manifest->isExternal()) {
+            return 'Already on a '.Carrier::labelForName($manifest->carrier).' form';
+        }
+
+        return $numberOnly ? (string) $manifest->manifest_number : "Manifest {$manifest->manifest_number}";
     }
 
     /**
@@ -434,11 +471,7 @@ class EndOfDay extends Page implements HasTable
             return collect();
         }
 
-        $multiLocation = (bool) app(SettingsService::class)->get('multi_location_enabled', false);
-        $locationId = $multiLocation ? $this->locationId : null;
-        $shipDate = app(ShipDateService::class)->getShipDate($carrier, $locationId);
-
-        return self::manifestablePackages($carrier, $shipDate, $locationId)
+        return $this->manifestableNow($carrier)
             ->with(['shipment', 'activeLabel.carrierService'])
             ->orderBy('ship_date')
             ->orderBy('tracking_number')
@@ -446,6 +479,21 @@ class EndOfDay extends Page implements HasTable
             ->map(fn (Package $package): ?PackageLabel => $package->activeLabel?->setRelation('package', $package))
             ->filter()
             ->values();
+    }
+
+    /**
+     * The packages a manifest for this carrier would take now, at the selected
+     * Location when multi-location is on.
+     *
+     * @return Builder<Package>
+     */
+    private function manifestableNow(Carrier $carrier): Builder
+    {
+        $multiLocation = (bool) app(SettingsService::class)->get('multi_location_enabled', false);
+        $locationId = $multiLocation ? $this->locationId : null;
+        $shipDate = app(ShipDateService::class)->getShipDate($carrier, $locationId);
+
+        return self::manifestablePackages($carrier, $shipDate, $locationId);
     }
 
     /** @return array<int|string, string> */
@@ -477,15 +525,23 @@ class EndOfDay extends Page implements HasTable
         if ($unmanifested > 0) {
             $this->notifyWarning(
                 'Shipping Day Ended',
-                "{$carrier->label()} ship date advanced to {$nextDate->format('M j')}. "
-                    .trans_choice('{1} 1 label is|[2,*] :count labels are', $unmanifested, ['count' => $unmanifested])
-                    .' not on a manifest yet. Generate the manifest before midnight.',
+                "{$carrier->label()} ship date advanced to {$nextDate->format('M j')}. ".self::unmanifestedWarning($unmanifested),
             );
 
             return;
         }
 
         $this->notifySuccess('Shipping Day Ended', "{$carrier->label()} ship date advanced to {$nextDate->format('M j')}.");
+    }
+
+    /**
+     * The warning End Shipping Day gives before and after: today's labels can
+     * still reach a form after the day ends, until midnight at the Location.
+     */
+    private static function unmanifestedWarning(int $count): string
+    {
+        return trans_choice('{1} 1 label is|[2,*] :count labels are', $count, ['count' => $count])
+            .' not on a manifest yet. Generate the manifest before midnight.';
     }
 
     /**

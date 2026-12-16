@@ -32,6 +32,14 @@ it('refuses a packer', function (): void {
         ->assertForbidden();
 });
 
+it('refuses a manager who has been deactivated', function (): void {
+    $manifest = Manifest::factory()->withImage()->create();
+
+    $this->actingAs(User::factory()->manager()->create(['active' => false]))
+        ->get(route('manifests.pdf', $manifest))
+        ->assertForbidden();
+});
+
 it('sends a guest to log in', function (): void {
     $manifest = Manifest::factory()->withImage()->create();
 

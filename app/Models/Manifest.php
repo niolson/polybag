@@ -13,6 +13,12 @@ class Manifest extends Model
     /** @use HasFactory<ManifestFactory> */
     use HasFactory;
 
+    /**
+     * The number prefix of a placeholder `ManifestService` makes for parcels
+     * USPS said were already on a form: it has no image and no real number.
+     */
+    public const string EXTERNAL_PREFIX = 'EXTERNAL-';
+
     protected $fillable = [
         'carrier',
         'location_id',
@@ -28,6 +34,15 @@ class Manifest extends Model
             'manifest_date' => 'date',
             'package_count' => 'integer',
         ];
+    }
+
+    /**
+     * Whether this is a placeholder for parcels already on a form made
+     * elsewhere, rather than a form of our own whose number a driver can use.
+     */
+    public function isExternal(): bool
+    {
+        return str_starts_with((string) $this->manifest_number, self::EXTERNAL_PREFIX);
     }
 
     /**

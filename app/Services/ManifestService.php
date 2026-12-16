@@ -253,7 +253,7 @@ class ManifestService
                 $externalManifest = Manifest::create([
                     'carrier' => Carrier::USPS,
                     'location_id' => $locationId,
-                    'manifest_number' => 'EXTERNAL-'.now()->format('YmdHis'),
+                    'manifest_number' => Manifest::EXTERNAL_PREFIX.now()->format('YmdHis'),
                     'manifest_date' => $shipDate->toDateString(),
                     'package_count' => count($alreadyManifested),
                 ]);
