@@ -54,7 +54,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Session;
-use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use UnitEnum;
@@ -203,6 +202,17 @@ class ManualShip extends Page implements HasForms
                                 Section::make('Package')
                                     ->description('Choose a saved box and confirm the measured package dimensions.')
                                     ->schema([
+                                        Forms\Components\TextInput::make('weight')
+                                            ->label('Weight')
+                                            ->suffix('lbs')
+                                            ->required()
+                                            ->numeric()
+                                            // A steady 0.00 from the scale ships at the minimum weight.
+                                            ->minValue(fn (): float => $this->scaleReadsTooLight ? 0 : 0.01)
+                                            ->step(0.01)
+                                            ->extraInputAttributes([
+                                                'x-bind:style' => "scaleConnected && scaleUnderZero ? 'color: var(--danger-600)' : (scaleConnected && !scaleStable ? 'color: var(--warning-500)' : '')",
+                                            ]),
                                         Forms\Components\Select::make('box_size_id')
                                             ->label('Box Size')
                                             ->options(fn (): array => $this->getBoxSizeOptions())
@@ -225,18 +235,8 @@ class ManualShip extends Page implements HasForms
                                                 $set('width', (string) $box->width);
                                                 $set('length', (string) $box->length);
                                             }),
-                                        Forms\Components\TextInput::make('weight')
-                                            ->label('Weight')
-                                            ->suffix('lbs')
-                                            ->helperText(new HtmlString(view('components.scale-status')->render()))
-                                            ->required()
-                                            ->numeric()
-                                            // A steady 0.00 from the scale ships at the minimum weight.
-                                            ->minValue(fn (): float => $this->scaleReadsTooLight ? 0 : 0.01)
-                                            ->step(0.01)
-                                            ->extraInputAttributes([
-                                                'x-bind:style' => "scaleConnected && scaleUnderZero ? 'color: var(--danger-600)' : (scaleConnected && !scaleStable ? 'color: var(--warning-500)' : '')",
-                                            ]),
+                                        View::make('filament.components.manual-ship-scale-status')
+                                            ->columnSpanFull(),
                                         Grid::make(3)
                                             ->schema([
                                                 Forms\Components\TextInput::make('height')

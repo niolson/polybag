@@ -457,6 +457,18 @@ it('shows the scale status under Weight as Pack does', function (): void {
         ->assertSee('Too light for the scale to read.');
 });
 
+it('puts Weight before Box Size, with the scale status on a full-width row under both', function (): void {
+    // A status in Weight's own helper text wrapped in its half-width column and
+    // changed the section's height as the scale moved.
+    Livewire::test(ManualShip::class)
+        ->assertSeeHtmlInOrder([
+            'form.weight',
+            'form.box_size_id',
+            'data-testid="scale-status"',
+            'form.height',
+        ]);
+});
+
 /**
  * @return array<string, mixed>
  */
