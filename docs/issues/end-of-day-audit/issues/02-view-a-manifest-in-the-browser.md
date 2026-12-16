@@ -1,6 +1,6 @@
 # View a manifest in the browser
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -23,13 +23,24 @@ base64 PDF, so the route decodes it and serves it inline as `application/pdf`.
   Day already lets a manager switch Location.
 - A manifest with no image shows no View.
 
-Builds on `01`'s Filament table if that lands first. It does not depend on it.
+It goes beside Print Manifest on the manifests table `01` built, with the same
+visibility check (`filled($record->image)`). Serve it with
+`Content-Disposition: inline; filename="manifest-{number}.pdf"` so a saved copy is
+named sensibly.
 
 ## Test notes
 
 - A Manager gets the PDF inline; a Packer gets a 403.
 - A manifest with no image returns 404, and its row has no View.
+- Open it once by hand in Chrome and in Firefox. The CSP middleware sends
+  `object-src 'none'` on every response, and Chrome's PDF viewer has refused to render
+  a PDF whose own response carries a CSP. If it won't render, drop the CSP header on
+  this response only. The status-code tests above can't catch this.
 
 ## Comments
 
 **2026-12-16, triage.** Split from `01`. Status `ready-for-agent`.
+
+**2026-12-16, built.** `GET /manifests/{manifest}/pdf` behind a `ManifestPolicy::view`
+(Manager and up), and a View row action beside Print Manifest. Opened by hand in the
+browser; the CSP header did not stop it rendering. Status `done`.

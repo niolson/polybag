@@ -326,6 +326,15 @@ class EndOfDay extends Page implements HasTable
             ->recordAction('viewLabels')
             ->recordActions([
                 $this->viewLabelsAction(),
+                Action::make('viewManifest')
+                    ->label('View')
+                    ->icon('heroicon-o-document-text')
+                    ->button()
+                    ->size(Size::ExtraSmall)
+                    ->color('gray')
+                    ->visible(fn (Manifest $record): bool => filled($record->image))
+                    ->url(fn (Manifest $record): string => route('manifests.pdf', $record))
+                    ->openUrlInNewTab(),
                 Action::make('printManifest')
                     ->label('Print Manifest')
                     ->icon('heroicon-o-printer')

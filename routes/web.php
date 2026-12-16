@@ -7,6 +7,7 @@ use App\Http\Controllers\Auth\GoogleController;
 use App\Http\Controllers\Auth\SsoCallbackController;
 use App\Http\Controllers\CspReportController;
 use App\Http\Controllers\LabelPrintController;
+use App\Http\Controllers\ManifestController;
 use App\Http\Controllers\OAuthCallbackController;
 use App\Http\Controllers\PackSlipController;
 use App\Http\Controllers\PackSlipPrintController;
@@ -69,6 +70,11 @@ Route::post('/labels/{package}/printed', [LabelPrintController::class, 'store'])
 
 Route::get('/shipments/{shipment}/pack-slip', [PackSlipController::class, 'shipment'])
     ->name('shipments.pack-slip')
+    ->middleware('auth');
+
+// A SCAN form, inline, from End of Day's manifest list.
+Route::get('/manifests/{manifest}/pdf', [ManifestController::class, 'show'])
+    ->name('manifests.pdf')
     ->middleware('auth');
 
 Route::get('/pack-slips/view/{key}', [PackSlipController::class, 'run'])
