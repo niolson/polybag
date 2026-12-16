@@ -24,11 +24,15 @@ use App\Models\ShippingMethod;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Livewire;
 use Saloon\Laravel\Facades\Saloon;
 
 beforeEach(function (): void {
+    // Freeze time to a Wednesday at 10 AM: End of Day reads the Location's calendar day,
+    // which differs from the factories' UTC day each evening in America/New_York
+    $this->travelTo(CarbonImmutable::parse('2027-03-10 10:00'));
     $this->actingAs(User::factory()->admin()->create());
 });
 
