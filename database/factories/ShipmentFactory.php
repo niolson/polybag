@@ -96,6 +96,24 @@ class ShipmentFactory extends Factory
         ]);
     }
 
+    public function held(string $reason = 'Customer asked us to wait'): static
+    {
+        return $this->state(fn (): array => [
+            'on_hold' => true,
+            'hold_reason' => $reason,
+        ]);
+    }
+
+    /**
+     * Address validation has not answered for the current address yet.
+     */
+    public function awaitingValidation(): static
+    {
+        return $this->state(fn (): array => [
+            'awaiting_validation' => true,
+        ]);
+    }
+
     public function shipped(): static
     {
         return $this->state(fn (): array => [

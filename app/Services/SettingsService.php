@@ -64,6 +64,16 @@ class SettingsService
     }
 
     /**
+     * Whether a Shipment awaiting address validation is kept off picking, pack
+     * slips, packing and Batch Ship until validation answers (`shipment-holds`).
+     * Off unless saved on; its toggle arrives with `shipment-holds/04`.
+     */
+    public function addressValidationGateEnabled(): bool
+    {
+        return (bool) $this->get('address_validation_gate_enabled', false);
+    }
+
+    /**
      * Whether Manual Ship takes the parcel's items, which become the Draft
      * Shipment's items. Off unless saved on, so Manual Ship takes only an
      * address and a parcel.

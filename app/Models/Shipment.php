@@ -204,6 +204,9 @@ class Shipment extends Model
         'external_carrier',
         'external_tracking_number',
         'picking_status',
+        'on_hold',
+        'hold_reason',
+        'awaiting_validation',
         'deliver_by',
         'ship_by',
         'ordered_at',
@@ -229,6 +232,8 @@ class Shipment extends Model
         'status_origin' => ShipmentStatusOrigin::class,
         'status_changed_at' => 'datetime',
         'picking_status' => PickingStatus::class,
+        'on_hold' => 'boolean',
+        'awaiting_validation' => 'boolean',
         'deliver_by' => 'date',
         'ship_by' => 'date',
         'ordered_at' => 'datetime',
@@ -543,6 +548,102 @@ class Shipment extends Model
     public function scopeOpenWithoutChannel(Builder $query): Builder
     {
         return $query->where('status', ShipmentStatus::Open)->whereNull('channel_id');
+    }
+
+    /**
+     * Whether this Shipment is on hold. The hold survives closing, so a caller
+     * deciding whether the hold is in force checks the status too.
+     */
+    public function isOnHold(): bool
+    {
+        return (bool) $this->on_hold;
+    }
+
+    /**
+     * Whether this Shipment is kept off the floor until address validation
+     * answers: only while the validation gate is on.
+     */
+    public function waitsForValidation(): bool
+    {
+        return (bool) $this->awaiting_validation
+            && app(SettingsService::class)->addressValidationGateEnabled();
+    }
+
+    /**
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeHeld(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('on_hold'), true);
+    }
+
+    /**
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeNotHeld(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('on_hold'), false);
+    }
+
+    /**
+     * Open Shipments on hold: the holds in force. A closed Shipment keeps its
+     * hold fields only so reopening restores the hold.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeOpenHeld(Builder $query): Builder
+    {
+        return $query->where($query->qualifyColumn('status'), ShipmentStatus::Open)->held();
+    }
+
+    /**
+     * Open held Shipments whose address validation now confirms: most often an
+     * address fixed at the source and re-imported. Validation never releases a
+     * hold, so these wait for a person.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeOpenHeldWithConfirmedAddress(Builder $query): Builder
+    {
+        return $query->openHeld()->whereIn($query->qualifyColumn('deliverability'), Deliverability::confirmed());
+    }
+
+    /**
+     * Whether this Shipment's hold is in force: held and open.
+     */
+    public function hasActiveHold(): bool
+    {
+        return $this->status === ShipmentStatus::Open && $this->isOnHold();
+    }
+
+    /**
+     * Whether this open Shipment waits behind the address validation gate.
+     */
+    public function hasActiveValidationGate(): bool
+    {
+        return $this->status === ShipmentStatus::Open && $this->waitsForValidation();
+    }
+
+    /**
+     * Shipments that may go to the floor: not held, and not waiting on address
+     * validation while the validation gate is on.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeReadyForFloor(Builder $query): Builder
+    {
+        $query->where($query->qualifyColumn('on_hold'), false);
+
+        if (app(SettingsService::class)->addressValidationGateEnabled()) {
+            $query->where($query->qualifyColumn('awaiting_validation'), false);
+        }
+
+        return $query;
     }
 
     /**

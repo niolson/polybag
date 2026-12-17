@@ -51,4 +51,13 @@ class InvalidateDashboardCache implements ShouldQueue
             Cache::forget($key);
         }
     }
+
+    /**
+     * Clear only the Exceptions widget's counts: for a change, such as a
+     * Shipment hold, that no other widget counts.
+     */
+    public static function invalidateExceptions(): void
+    {
+        Cache::forget(ExceptionsWidget::CACHE_KEY);
+    }
 }

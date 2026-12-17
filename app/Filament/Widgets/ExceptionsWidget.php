@@ -44,13 +44,13 @@ class ExceptionsWidget extends Widget
      * before it would lack the key or hold the old count. A count removed needs
      * no bump, since older entries hold every key still read.
      */
-    public const CACHE_KEY = 'widget:exceptions:v6';
+    public const CACHE_KEY = 'widget:exceptions:v7';
 
     /**
      * The checks a Packer sees: the open Shipments that have to ship or are stuck.
      * The rest are post-shipping Package exceptions and Manager work.
      */
-    private const PACKER_CHECKS = ['past_ship_by', 'undeliverable', 'needs_shipping_method'];
+    private const PACKER_CHECKS = ['past_ship_by', 'undeliverable', 'needs_shipping_method', 'on_hold'];
 
     public bool $showClear = false;
 
@@ -112,6 +112,24 @@ class ExceptionsWidget extends Widget
                 'severity' => 'danger',
                 'icon' => 'heroicon-m-exclamation-triangle',
                 'url' => LabelBatchResource::getUrl('index').'?status_tab='.LabelBatchStatus::CompletedWithErrors->value,
+            ],
+            // Held orders still count in Past Ship-By and Open Shipments; this
+            // card says how many are waiting on a person. Validation never
+            // releases a hold, so a held order whose address now confirms
+            // (most often fixed at the source) is pointed out here.
+            'on_hold' => [
+                'key' => 'on_hold',
+                'label' => 'On Hold',
+                'description' => 'Open shipments held for a person',
+                'value' => number_format($counts['on_hold']),
+                'active' => $counts['on_hold'] > 0,
+                'severity' => 'warning',
+                'icon' => 'heroicon-m-pause-circle',
+                'url' => ShipmentResource::openShipmentsUrl(onHold: true),
+                'secondary' => $counts['on_hold_address_confirmed'] > 0 ? [
+                    'text' => number_format($counts['on_hold_address_confirmed']).' now '.($counts['on_hold_address_confirmed'] === 1 ? 'has' : 'have').' a confirmed address',
+                    'url' => ShipmentResource::openShipmentsUrl(onHold: true, addressConfirmed: true),
+                ] : null,
             ],
             'needs_shipping_method' => [
                 'key' => 'needs_shipping_method',
@@ -211,6 +229,8 @@ class ExceptionsWidget extends Widget
                 ->count(),
             'unmapped_references' => UnmappedShippingReferences::unmappedCount(),
             'needs_shipping_method' => Shipment::query()->needingShippingMethod()->count(),
+            'on_hold' => Shipment::query()->openHeld()->count(),
+            'on_hold_address_confirmed' => Shipment::query()->openHeldWithConfirmedAddress()->count(),
             'unresolved_purchases' => app(UnresolvedPurchaseResolver::class)->packagesNeedingAPersonCount(),
             'tracking_exceptions' => Package::query()
                 ->where('status', PackageStatus::Shipped)

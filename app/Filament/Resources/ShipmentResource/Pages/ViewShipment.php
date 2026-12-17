@@ -12,9 +12,12 @@ use App\Filament\Resources\ShipmentResource;
 use App\Models\Shipment;
 use App\Services\GotenbergService;
 use App\Services\PackSlips\PackSlipRenderer;
+use App\Services\ShipmentHoldService;
 use Filament\Actions;
+use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
+use Filament\Schemas\Components\Callout;
 use Livewire\Attributes\On;
 use LogicException;
 use Throwable;
@@ -90,11 +93,20 @@ class ViewShipment extends ViewRecord
                     default => false,
                 })
                 ->url(fn (): string => '/pack/'.$this->record->id),
+            $this->holdAction(),
+            $this->releaseHoldAction(),
             Actions\Action::make('printPackSlip')
                 ->label(fn (): string => $this->shipment()->hasPrintedPackSlip() ? 'Reprint Pack Slip' : 'Print Pack Slip')
                 ->icon('heroicon-o-printer')
                 ->color('gray')
                 ->visible(fn (): bool => $this->shipment()->status === ShipmentStatus::Open)
+                // A slip is floor paperwork; View Pack Slip stays for a look.
+                ->disabled(fn (): bool => $this->keptOffFloor())
+                ->tooltip(fn (): ?string => match (true) {
+                    $this->shipment()->isOnHold() => 'On hold: release the hold to print its pack slip.',
+                    $this->shipment()->waitsForValidation() => 'Awaiting address validation: print once validation answers or the gate is released.',
+                    default => null,
+                })
                 ->authorize(fn (): bool => auth()->user()->can('printPackSlip', $this->shipment()))
                 // A custom heading or description opens a modal on its own, so the
                 // modal itself must be gated, not only the confirmation.
@@ -133,6 +145,104 @@ class ViewShipment extends ViewRecord
                 ->openUrlInNewTab(),
             Actions\EditAction::make()->color('gray'),
         ];
+    }
+
+    private function holdAction(): Actions\Action
+    {
+        return Actions\Action::make('hold')
+            ->label(fn (): string => $this->shipment()->isOnHold() ? 'Update Hold' : 'Put on Hold')
+            ->icon('heroicon-o-pause-circle')
+            ->color('warning')
+            ->visible(fn (): bool => $this->shipment()->status === ShipmentStatus::Open)
+            ->authorize(fn (): bool => auth()->user()->can('hold', $this->shipment()))
+            // What the person opened, so a hold placed meanwhile by someone
+            // else is not overwritten by their Put on Hold.
+            ->fillForm(fn (): array => [
+                'updating' => $this->shipment()->isOnHold(),
+                'hold_reason' => $this->shipment()->hold_reason,
+            ])
+            ->schema([
+                Forms\Components\Hidden::make('updating'),
+                Forms\Components\TextInput::make('hold_reason')
+                    ->label('Reason')
+                    ->required()
+                    ->maxLength(ShipmentHoldService::MAX_REASON_LENGTH),
+            ])
+            ->modalHeading(fn (): string => $this->shipment()->isOnHold() ? 'Update Hold' : 'Put on Hold')
+            ->modalDescription(fn (): ?string => $this->shipment()->isOnHold()
+                ? null
+                : 'Keep this shipment off picking, pack slips, packing and Batch Ship until a manager releases it.')
+            ->modalSubmitActionLabel(fn (): string => $this->shipment()->isOnHold() ? 'Update Hold' : 'Put on Hold')
+            ->action(function (array $data): void {
+                $updating = (bool) ($data['updating'] ?? false);
+                $service = app(ShipmentHoldService::class);
+                $changed = $updating
+                    ? $service->updateHoldReason($this->shipment(), $data['hold_reason'], auth()->user())
+                    : $service->placeHold($this->shipment(), $data['hold_reason'], auth()->user());
+                $this->record->refresh();
+
+                Notification::make()
+                    ->title(match (true) {
+                        ! $changed => 'Nothing changed',
+                        $updating => 'Hold updated',
+                        default => 'Shipment put on hold',
+                    })
+                    ->body($changed ? null : 'The hold was unchanged, or someone else changed it first. Check it and try again.')
+                    ->status($changed ? 'success' : 'warning')
+                    ->send();
+            });
+    }
+
+    private function releaseHoldAction(): Actions\Action
+    {
+        return Actions\Action::make('releaseHold')
+            ->label(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Validation Gate')
+            ->icon('heroicon-o-play-circle')
+            ->color('gray')
+            ->visible(fn (): bool => $this->shipment()->status === ShipmentStatus::Open && $this->keptOffFloor())
+            ->authorize(fn (): bool => auth()->user()->can('hold', $this->shipment()))
+            ->modalHeading(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Validation Gate')
+            ->modalDescription(fn (): string => $this->shipment()->isOnHold()
+                ? 'On hold: '.($this->shipment()->hold_reason ?: 'no reason given').'. Releasing lets the floor pick, pack and ship it.'
+                : 'Address validation has not answered for this address yet. Releasing the gate accepts the address as it is: a later validation answer will not hold it.')
+            // What the person opened: releasing a hold someone else already
+            // released must not also let the Shipment past the gate.
+            ->fillForm(fn (): array => ['releasing_gate' => ! $this->shipment()->isOnHold()])
+            ->schema([
+                Forms\Components\Hidden::make('releasing_gate'),
+                Callout::make('This address needs review')
+                    ->warning()
+                    ->visible(fn (): bool => in_array($this->shipment()->deliverability, Deliverability::needsReview(), true))
+                    ->description(fn (): string => $this->shipment()->deliverability->getLabel()
+                        .($this->shipment()->validation_message ? ': '.$this->shipment()->validation_message : '.')),
+                Forms\Components\Textarea::make('note')
+                    ->label('Note')
+                    ->rows(2)
+                    ->maxLength(1000),
+            ])
+            ->modalSubmitActionLabel(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Gate')
+            ->action(function (array $data): void {
+                $service = app(ShipmentHoldService::class);
+                $changed = ($data['releasing_gate'] ?? false)
+                    ? $service->releaseValidationGate($this->shipment(), auth()->user(), $data['note'] ?? null)
+                    : $service->releaseHold($this->shipment(), auth()->user(), $data['note'] ?? null);
+                $this->record->refresh();
+
+                Notification::make()
+                    ->title($changed ? 'Released' : 'Nothing to release')
+                    ->body($changed ? null : 'Someone else changed this first. Check it and try again.')
+                    ->status($changed ? 'success' : 'warning')
+                    ->send();
+            });
+    }
+
+    /**
+     * Whether this Shipment is kept off the floor: on hold, or waiting behind
+     * the address validation gate.
+     */
+    private function keptOffFloor(): bool
+    {
+        return $this->shipment()->isOnHold() || $this->shipment()->waitsForValidation();
     }
 
     /**
