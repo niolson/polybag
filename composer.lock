@@ -6091,16 +6091,16 @@
         },
         {
             "name": "resend/resend-php",
-            "version": "v1.19.0",
+            "version": "v1.20.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/resend/resend-php.git",
-                "reference": "dcdb98f3dca2f2adb084924d3e9515edf7bff106"
+                "reference": "87ac95cfed938e16049109e40acadf224c8f2cb8"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/resend/resend-php/zipball/dcdb98f3dca2f2adb084924d3e9515edf7bff106",
-                "reference": "dcdb98f3dca2f2adb084924d3e9515edf7bff106",
+                "url": "https://api.github.com/repos/resend/resend-php/zipball/87ac95cfed938e16049109e40acadf224c8f2cb8",
+                "reference": "87ac95cfed938e16049109e40acadf224c8f2cb8",
                 "shasum": ""
             },
             "require": {
@@ -6144,9 +6144,9 @@
             ],
             "support": {
                 "issues": "https://github.com/resend/resend-php/issues",
-                "source": "https://github.com/resend/resend-php/tree/v1.19.0"
+                "source": "https://github.com/resend/resend-php/tree/v1.20.0"
             },
-            "time": "2026-11-20T01:37:05+00:00"
+            "time": "2026-12-04T21:59:57+00:00"
         },
         {
             "name": "ryangjchandler/blade-capture-directive",
