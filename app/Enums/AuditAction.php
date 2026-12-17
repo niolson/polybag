@@ -19,6 +19,8 @@ enum AuditAction: string implements HasLabel
     case ManifestCreated = 'manifest_created';
     case AddressValidationFailed = 'address_validation_failed';
     case PurchaseResolvedByHand = 'purchase_resolved_by_hand';
+    case ShipmentHeld = 'shipment_held';
+    case ShipmentHoldReleased = 'shipment_hold_released';
 
     // Observer-driven (CRUD on config models)
     case ModelCreated = 'model_created';
@@ -50,6 +52,8 @@ enum AuditAction: string implements HasLabel
             self::ManifestCreated => 'Manifest Created',
             self::AddressValidationFailed => 'Address Validation Failed',
             self::PurchaseResolvedByHand => 'Purchase Resolved by Hand',
+            self::ShipmentHeld => 'Shipment Held',
+            self::ShipmentHoldReleased => 'Shipment Hold Released',
             self::ModelCreated => 'Created',
             self::ModelUpdated => 'Updated',
             self::ModelDeleted => 'Deleted',

@@ -44,6 +44,23 @@ class ShipmentPolicy
     }
 
     /**
+     * Placing, updating and releasing a hold is a manager's call: it decides
+     * what the floor may work on (`shipment-holds/01`).
+     */
+    public function hold(User $user, Shipment $shipment): bool
+    {
+        return $this->holdAny($user);
+    }
+
+    /**
+     * The Shipments list's bulk Put on Hold and Release Hold.
+     */
+    public function holdAny(User $user): bool
+    {
+        return $user->role->isAtLeast(Role::Manager);
+    }
+
+    /**
      * Pack slips are floor paperwork: every role that packs may print them, unless
      * PolyBag does not print pack slips at all.
      */

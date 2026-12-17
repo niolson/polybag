@@ -34,6 +34,7 @@ use App\Services\BatchLabelService;
 use App\Services\PickBatchService;
 use App\Services\SettingsService;
 use App\Services\ShipmentContentsSummary;
+use App\Services\ShipmentHoldService;
 use App\Support\ExportItn;
 use BackedEnum;
 use Closure;
@@ -45,6 +46,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\RelationManagers\RelationGroup;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components;
+use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -74,6 +76,16 @@ class ShipmentResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'shipment_reference';
 
+    public const HOLD_STATUS_HELD = 'held';
+
+    public const HOLD_STATUS_NOT_HELD = 'not_held';
+
+    public const HOLD_STATUS_AWAITING_VALIDATION = 'awaiting_validation';
+
+    private const ON_HOLD_BADGE = 'On Hold';
+
+    private const AWAITING_VALIDATION_BADGE = 'Awaiting validation';
+
     /**
      * The URL of the Shipments list on its Open tab, narrowed by any of its
      * filters given. Every link to open Shipments is built here, so none can
@@ -87,6 +99,8 @@ class ShipmentResource extends Resource
         ?Deliverability $deliverability = null,
         bool $withoutChannel = false,
         bool $withoutShippingMethod = false,
+        ?bool $onHold = null,
+        bool $addressConfirmed = false,
     ): string {
         $parameters = ['status_tab' => ShipmentStatus::Open->value];
 
@@ -98,6 +112,8 @@ class ShipmentResource extends Resource
             'deliverability' => $deliverability === null ? null : ['value' => $deliverability->value],
             'no_channel' => $withoutChannel ? ['isActive' => true] : null,
             'needs_shipping_method' => $withoutShippingMethod ? ['isActive' => true] : null,
+            'hold_status' => $onHold === null ? null : ['value' => $onHold ? self::HOLD_STATUS_HELD : self::HOLD_STATUS_NOT_HELD],
+            'held_address_confirmed' => $addressConfirmed ? ['isActive' => true] : null,
         ], fn (?array $filter): bool => $filter !== null);
 
         if ($filters !== []) {
@@ -164,6 +180,186 @@ class ShipmentResource extends Resource
     private static function flagsMissingMethod(Shipment $record): bool
     {
         return $record->status === ShipmentStatus::Open && $record->needsShippingMethod();
+    }
+
+    /**
+     * The Status column's badges: the status, then a hold or the validation
+     * gate when either is in force on an open Shipment.
+     *
+     * @return list<ShipmentStatus|string>
+     */
+    private static function statusBadges(Shipment $record): array
+    {
+        return array_values(array_filter([
+            $record->status,
+            $record->hasActiveHold() ? self::ON_HOLD_BADGE : null,
+            $record->hasActiveValidationGate() ? self::AWAITING_VALIDATION_BADGE : null,
+        ]));
+    }
+
+    /**
+     * Awaiting validation is offered only while the validation gate is on: with
+     * it off nothing waits, and the Deliverability filter's *Not checked*
+     * answers "not validated yet".
+     *
+     * @return array<string, string>
+     */
+    private static function holdStatusOptions(): array
+    {
+        $options = [
+            self::HOLD_STATUS_HELD => 'On hold',
+            self::HOLD_STATUS_NOT_HELD => 'Not on hold',
+        ];
+
+        if (app(SettingsService::class)->addressValidationGateEnabled()) {
+            $options[self::HOLD_STATUS_AWAITING_VALIDATION] = 'Awaiting validation';
+        }
+
+        return $options;
+    }
+
+    /**
+     * A hold counts only on an open Shipment, as the badges show it.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    private static function applyHoldStatus(Builder $query, ?string $value): Builder
+    {
+        return match ($value) {
+            self::HOLD_STATUS_HELD => $query->scopes('openHeld'),
+            self::HOLD_STATUS_NOT_HELD => $query->where(fn (Builder $query): Builder => $query
+                ->where('shipments.status', '!=', ShipmentStatus::Open)
+                ->orWhere('shipments.on_hold', false)),
+            self::HOLD_STATUS_AWAITING_VALIDATION => app(SettingsService::class)->addressValidationGateEnabled()
+                ? $query->where('shipments.status', ShipmentStatus::Open)->where('shipments.awaiting_validation', true)
+                : $query,
+            default => $query,
+        };
+    }
+
+    private static function putOnHoldBulkAction(): Actions\BulkAction
+    {
+        return Actions\BulkAction::make('put-on-hold')
+            ->label('Put on Hold')
+            ->icon('heroicon-o-pause-circle')
+            ->authorize(fn (): bool => auth()->user()->can('holdAny', Shipment::class))
+            ->schema([
+                Forms\Components\TextInput::make('hold_reason')
+                    ->label('Reason')
+                    ->required()
+                    ->maxLength(ShipmentHoldService::MAX_REASON_LENGTH),
+            ])
+            ->modalHeading('Put on Hold')
+            ->modalDescription('Keep the selected open shipments off the floor until a manager releases them. Shipments already on hold keep their reason.')
+            ->modalSubmitActionLabel('Put on Hold')
+            ->action(function (Collection $records, array $data): void {
+                $service = app(ShipmentHoldService::class);
+                $user = auth()->user();
+                $held = 0;
+                $notOpen = 0;
+                $alreadyHeld = 0;
+                $changedMeanwhile = 0;
+
+                foreach (Shipment::query()->whereKey($records->modelKeys())->get() as $shipment) {
+                    if ($shipment->status !== ShipmentStatus::Open) {
+                        $notOpen++;
+                    } elseif ($shipment->isOnHold()) {
+                        $alreadyHeld++;
+                    } elseif ($service->placeHold($shipment, $data['hold_reason'], $user)) {
+                        $held++;
+                    } else {
+                        // Held or closed by someone else since it was read.
+                        $changedMeanwhile++;
+                    }
+                }
+
+                self::sendHoldResult(
+                    "{$held} ".str('shipment')->plural($held).' put on hold',
+                    $held,
+                    array_filter([
+                        $alreadyHeld > 0 ? "{$alreadyHeld} already on hold" : null,
+                        $notOpen > 0 ? "{$notOpen} not open" : null,
+                        $changedMeanwhile > 0 ? "{$changedMeanwhile} changed by someone else" : null,
+                    ]),
+                );
+            })
+            ->deselectRecordsAfterCompletion();
+    }
+
+    private static function releaseHoldBulkAction(): Actions\BulkAction
+    {
+        return Actions\BulkAction::make('release-hold')
+            ->label('Release Hold')
+            ->icon('heroicon-o-play-circle')
+            ->authorize(fn (): bool => auth()->user()->can('holdAny', Shipment::class))
+            ->requiresConfirmation()
+            ->modalHeading('Release Hold')
+            ->modalDescription(function (Collection $records): string {
+                $description = 'Release the holds on the selected open shipments so the floor can work on them.';
+                $needsReview = $records
+                    ->filter(fn (Model $shipment): bool => $shipment instanceof Shipment
+                        && $shipment->hasActiveHold()
+                        && in_array($shipment->deliverability, Deliverability::needsReview(), true))
+                    ->count();
+
+                if ($needsReview > 0) {
+                    $description .= " {$needsReview} of them ".($needsReview === 1 ? 'has an address that needs' : 'have addresses that need').' review before shipping.';
+                }
+
+                return $description;
+            })
+            ->modalIconColor('warning')
+            ->modalSubmitActionLabel('Release Hold')
+            ->action(function (Collection $records): void {
+                $service = app(ShipmentHoldService::class);
+                $user = auth()->user();
+                $released = 0;
+                $notOpen = 0;
+                $notHeld = 0;
+                $changedMeanwhile = 0;
+
+                foreach (Shipment::query()->whereKey($records->modelKeys())->get() as $shipment) {
+                    if ($shipment->status !== ShipmentStatus::Open) {
+                        $notOpen++;
+                    } elseif (! $shipment->isOnHold()) {
+                        // Never a gate bypass: that is decided one Shipment
+                        // at a time, on its own page.
+                        $notHeld++;
+                    } elseif ($service->releaseHold($shipment, $user)) {
+                        $released++;
+                    } else {
+                        // Released, updated or closed by someone else since
+                        // it was read.
+                        $changedMeanwhile++;
+                    }
+                }
+
+                self::sendHoldResult(
+                    "{$released} ".str('hold')->plural($released).' released',
+                    $released,
+                    array_filter([
+                        $notHeld > 0 ? "{$notHeld} not on hold" : null,
+                        $notOpen > 0 ? "{$notOpen} not open" : null,
+                        $changedMeanwhile > 0 ? "{$changedMeanwhile} changed by someone else" : null,
+                    ]),
+                );
+            })
+            ->deselectRecordsAfterCompletion();
+    }
+
+    /**
+     * @param  list<string>  $skipped
+     */
+    private static function sendHoldResult(string $title, int $changed, array $skipped): void
+    {
+        $notification = Notification::make()->title($title);
+
+        if ($skipped !== []) {
+            $notification->body('Skipped: '.implode(', ', $skipped).'.');
+        }
+
+        ($changed > 0 && $skipped === [] ? $notification->success() : $notification->warning())->send();
     }
 
     /**
@@ -559,8 +755,17 @@ class ShipmentResource extends Resource
                     ->sortable()
                     ->placeholder('—')
                     ->toggleable(),
+                // A hold shows beside the status only while it is in force:
+                // a closed Shipment keeps its hold fields for reopening.
                 Tables\Columns\TextColumn::make('status')
                     ->badge()
+                    ->state(fn (Shipment $record): array => self::statusBadges($record))
+                    ->color(fn (mixed $state): string|array|null => match (true) {
+                        $state instanceof ShipmentStatus => $state->getColor(),
+                        $state === self::ON_HOLD_BADGE => 'danger',
+                        default => 'info',
+                    })
+                    ->tooltip(fn (Shipment $record): ?string => $record->hasActiveHold() ? $record->hold_reason : null)
                     ->description(fn (Shipment $record): ?string => match ($record->status_origin) {
                         ShipmentStatusOrigin::Source => 'By '.($record->dataSource->name ?? 'the connection'),
                         ShipmentStatusOrigin::Manager => 'By a manager',
@@ -618,6 +823,14 @@ class ShipmentResource extends Resource
                 Tables\Filters\SelectFilter::make('deliverability')
                     ->options(Deliverability::class)
                     ->label('Deliverability'),
+                Tables\Filters\SelectFilter::make('hold_status')
+                    ->label('Hold Status')
+                    ->options(fn (): array => self::holdStatusOptions())
+                    ->query(fn (Builder $query, array $data): Builder => self::applyHoldStatus($query, $data['value'] ?? null)),
+                Tables\Filters\Filter::make('held_address_confirmed')
+                    ->label('Held, Address Confirmed')
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query->scopes('openHeldWithConfirmedAddress')),
                 Tables\Filters\SelectFilter::make('client')
                     ->relationship('client', 'name')
                     ->label('Client')
@@ -775,7 +988,7 @@ class ShipmentResource extends Resource
             // Deliverability tabs. Hidden filters drop out of their group.
             ->filtersFormSchema(fn (array $filters): array => array_values(array_filter([
                 FilterSection::make('Contents', $filters, ['product', 'units', 'line_items']),
-                FilterSection::make('Fulfillment', $filters, ['ship_by_due', 'needs_shipping_method', 'picking_status', 'pack_slip', 'deliverability']),
+                FilterSection::make('Fulfillment', $filters, ['ship_by_due', 'needs_shipping_method', 'picking_status', 'pack_slip', 'deliverability', 'hold_status', 'held_address_confirmed']),
                 FilterSection::make('Order', $filters, ['client', 'location', 'channel', 'no_channel', 'shipping_method', 'created_at']),
             ])))
             ->defaultSort('created_at', 'desc')
@@ -860,6 +1073,8 @@ class ShipmentResource extends Resource
                         redirect(LabelBatchResource::getUrl('view', ['record' => $created->batch]));
                     })
                     ->deselectRecordsAfterCompletion(),
+                self::putOnHoldBulkAction(),
+                self::releaseHoldBulkAction(),
                 Actions\BulkAction::make('create-picking-batch')
                     ->label('Create Pick Batch')
                     ->icon('heroicon-o-inbox-stack')
@@ -906,6 +1121,21 @@ class ShipmentResource extends Resource
         return $infolist
             ->columns(2)
             ->schema([
+                // Full history of holds and releases lives in the audit log.
+                Callout::make('On Hold')
+                    ->key('hold_callout')
+                    ->warning()
+                    ->icon('heroicon-o-pause-circle')
+                    ->columnSpanFull()
+                    ->visible(fn (Shipment $record): bool => $record->hasActiveHold())
+                    ->description(fn (Shipment $record): string => ($record->hold_reason ?: 'No reason given.')
+                        .' It stays off picking, pack slips, packing and Batch Ship until a manager releases it.'),
+                Callout::make('Awaiting address validation')
+                    ->key('validation_gate_callout')
+                    ->info()
+                    ->columnSpanFull()
+                    ->visible(fn (Shipment $record): bool => ! $record->hasActiveHold() && $record->hasActiveValidationGate())
+                    ->description('Address validation has not answered for this address yet, so it stays off the floor until it does or a manager releases the validation gate.'),
                 // Left column — Shipment Details
                 Section::make('Shipment Details')
                     ->inlineLabel()

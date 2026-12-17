@@ -68,39 +68,55 @@
                     @php
                         $isDanger = $item['severity'] === 'danger';
                     @endphp
-                    <a
-                        href="{{ $item['url'] }}"
-                        class="group flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition {{ $isDanger
+                    {{-- A div, not a link, so a card's secondary line can link elsewhere. --}}
+                    <div
+                        class="flex flex-col rounded-lg border transition {{ $isDanger
                             ? 'border-rose-200/80 bg-rose-50/50 hover:border-rose-300 hover:bg-rose-50 dark:border-rose-500/20 dark:bg-rose-500/5 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10'
                             : 'border-amber-200/80 bg-amber-50/50 hover:border-amber-300 hover:bg-amber-50 dark:border-amber-500/20 dark:bg-amber-500/5 dark:hover:border-amber-500/40 dark:hover:bg-amber-500/10' }}"
                     >
-                        <div class="flex min-w-0 items-center gap-2.5">
-                            <x-filament::icon
-                                :icon="$item['icon']"
-                                class="h-4 w-4 shrink-0 {{ $isDanger ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400' }}"
-                            />
-                            <div class="min-w-0">
-                                <div class="truncate text-sm font-medium text-gray-900 dark:text-white">
-                                    {{ $item['label'] }}
-                                </div>
-                                <div class="truncate text-xs text-gray-500 dark:text-gray-400">
-                                    {{ $item['description'] }}
+                        <a
+                            href="{{ $item['url'] }}"
+                            class="group flex flex-1 items-center justify-between gap-3 px-3.5 py-2.5"
+                        >
+                            <div class="flex min-w-0 items-center gap-2.5">
+                                <x-filament::icon
+                                    :icon="$item['icon']"
+                                    class="h-4 w-4 shrink-0 {{ $isDanger ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400' }}"
+                                />
+                                <div class="min-w-0">
+                                    <div class="truncate text-sm font-medium text-gray-900 dark:text-white">
+                                        {{ $item['label'] }}
+                                    </div>
+                                    <div class="truncate text-xs text-gray-500 dark:text-gray-400">
+                                        {{ $item['description'] }}
+                                    </div>
                                 </div>
                             </div>
-                        </div>
 
-                        <div class="flex shrink-0 items-center gap-1.5">
-                            <span class="rounded-md px-2 py-0.5 text-sm font-semibold tabular-nums {{ $isDanger
-                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' }}">
-                                {{ $item['value'] }}
-                            </span>
-                            <x-filament::icon
-                                icon="heroicon-m-chevron-right"
-                                class="h-4 w-4 text-gray-400 transition group-hover:translate-x-0.5 group-hover:text-gray-600 dark:text-gray-500 dark:group-hover:text-gray-300"
-                            />
-                        </div>
-                    </a>
+                            <div class="flex shrink-0 items-center gap-1.5">
+                                <span class="rounded-md px-2 py-0.5 text-sm font-semibold tabular-nums {{ $isDanger
+                                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300' }}">
+                                    {{ $item['value'] }}
+                                </span>
+                                <x-filament::icon
+                                    icon="heroicon-m-chevron-right"
+                                    class="h-4 w-4 text-gray-400 transition group-hover:translate-x-0.5 group-hover:text-gray-600 dark:text-gray-500 dark:group-hover:text-gray-300"
+                                />
+                            </div>
+                        </a>
+
+                        @if (filled($item['secondary'] ?? null))
+                            <a
+                                href="{{ $item['secondary']['url'] }}"
+                                class="border-t px-3.5 py-1.5 text-xs font-medium transition {{ $isDanger
+                                    ? 'border-rose-200/80 text-rose-700 hover:text-rose-900 dark:border-rose-500/20 dark:text-rose-300 dark:hover:text-rose-100'
+                                    : 'border-amber-200/80 text-amber-800 hover:text-amber-950 dark:border-amber-500/20 dark:text-amber-300 dark:hover:text-amber-100' }}"
+                            >
+                                {{ $item['secondary']['text'] }} &rarr;
+                            </a>
+                        @endif
+                    </div>
                 @endforeach
             </div>
         @endif

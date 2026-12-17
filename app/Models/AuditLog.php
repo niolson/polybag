@@ -54,6 +54,8 @@ class AuditLog extends Model
      * Record an audit log entry, resolving user and IP from context.
      *
      * @param  int|null  $userId  Override the authenticated user (e.g. for queue jobs)
+     * @param  bool  $system  Record no user at all, even inside an authenticated
+     *                        request: PolyBag itself did this, not the person signed in
      */
     public static function record(
         AuditAction $action,
@@ -62,6 +64,7 @@ class AuditLog extends Model
         array $newValues = [],
         array $metadata = [],
         ?int $userId = null,
+        bool $system = false,
     ): static {
         $ipAddress = null;
         try {
@@ -71,7 +74,7 @@ class AuditLog extends Model
         }
 
         return static::create([
-            'user_id' => $userId ?? auth()->id(),
+            'user_id' => $system ? null : ($userId ?? auth()->id()),
             'action' => $action,
             'auditable_type' => $auditable ? $auditable->getMorphClass() : null,
             'auditable_id' => $auditable?->getKey(),

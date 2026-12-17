@@ -71,7 +71,7 @@ it('shows only active exceptions by default and hides zero-count checks until ex
         ->assertSee('Undeliverable Shipments')
         ->assertSee('2')
         ->assertDontSee('Failed Batch Items')
-        ->assertSee('7 other checks clear')
+        ->assertSee('8 other checks clear')
         ->call('toggleClear')
         ->assertSee('Failed Batch Items');
 
@@ -172,7 +172,7 @@ it('counts unmapped references the way the Map Shipping Refs page lists them', f
 });
 
 it('shows Packers only the open-shipment checks, and Managers every check', function (Role $role): void {
-    $cards = ['Past Ship-By', 'Undeliverable Shipments', 'Needs Shipping Method'];
+    $cards = ['Past Ship-By', 'Undeliverable Shipments', 'Needs Shipping Method', 'On Hold'];
     $managerCards = ['Failed Batch Items', 'Tracking Exceptions', 'Stuck Pre-Transit', 'Unfinished Label Purchases', 'Unmapped Shipping References'];
 
     $component = Livewire::actingAs(User::factory()->create(['role' => $role]))
@@ -294,4 +294,40 @@ it('clears every cache entry the Dashboard writes when shipping data changes', f
     foreach ($dashboard as $key) {
         expect(Cache::has($key))->toBeFalse("{$key} survived invalidation");
     }
+});
+
+it('counts open held Shipments on a warning card linking to the held list, and keeps them in Past Ship-By', function (): void {
+    Shipment::factory()->count(2)->held()->create(['ship_by' => now()->subDays(3)]);
+    // Closed Shipments keep their hold fields, but the hold is not in force.
+    Shipment::factory()->held()->shipped()->create();
+    Shipment::factory()->held()->cancelled()->create();
+
+    $component = Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
+        ->test(ExceptionsWidget::class);
+
+    $component->assertSeeInOrder(['On Hold', '2'])
+        ->assertSee(ShipmentResource::openShipmentsUrl(onHold: true))
+        ->assertDontSee('confirmed address');
+
+    $widget = invade($component->instance());
+    $counts = $widget->queryCounts();
+
+    expect($counts['on_hold'])->toBe(2)
+        ->and($counts['past_ship_by'])->toBe(2);
+
+    $onHold = collect($widget->getItems()['active'])->firstWhere('key', 'on_hold');
+
+    expect($onHold['severity'])->toBe('warning');
+});
+
+it('says how many held Shipments now have a confirmed address, linking to them', function (): void {
+    Shipment::factory()->count(2)->held()->validated()->create();
+    Shipment::factory()->held()->create(['deliverability' => Deliverability::Verified]);
+    Shipment::factory()->held()->undeliverable()->create();
+    Shipment::factory()->validated()->create();
+
+    Livewire::actingAs(User::factory()->manager()->create())
+        ->test(ExceptionsWidget::class)
+        ->assertSee('3 now have a confirmed address')
+        ->assertSee(ShipmentResource::openShipmentsUrl(onHold: true, addressConfirmed: true));
 });
