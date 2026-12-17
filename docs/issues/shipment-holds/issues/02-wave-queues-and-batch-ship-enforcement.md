@@ -22,8 +22,8 @@ grouped Deliverability filter to `WaveFilters` (`PrintPackSlips` and `GeneratePi
      excludes held orders via `PackSlipQueue::notPrinted()`.
 2. **Left-off held orders notice:**
    - Add a `leftOffForHolds(WaveFilters, ...)` helper on `PackSlipQueue` and on
-     `PickBatchService::preview()` returning counts of `on_hold` and `awaiting_validation`
-     Shipments matching the current wave.
+     `PickBatchService::preview()` returning counts of held (`hold_kind IS NOT NULL`) and
+     `awaiting_validation` Shipments matching the current wave.
    - Display a compact notice on `PrintPackSlips` and `GeneratePickBatch` preview when
      either count is non-zero, linking to `ShipmentResource::openShipmentsUrl(onHold: true)`.
 3. **Grouped Deliverability filter in `WaveFilters`:**
@@ -34,14 +34,14 @@ grouped Deliverability filter to `WaveFilters` (`PrintPackSlips` and `GeneratePi
    - Expose the Deliverability select filter on `PrintPackSlips` and `GeneratePickBatch`.
 4. **Batch Ship exclusion (`BatchLabelService`):**
    - In `BatchLabelService::getIneligibilityReason()`, skip Shipments before rating/drafting:
-     - `$shipment->on_hold` → `'On hold: ' . $reason` (or `'Shipment is on hold'` if no reason)
+     - `$shipment->isOnHold()` → `'On hold: ' . $shipment->hold_reason` (or `'Shipment is on hold'` if blank)
      - `$shipment->awaiting_validation` → `'Awaiting address validation'`
 
 ## Acceptance Criteria
 
-- [ ] `PickBatchService::autoGenerate()`, `createFromShipments()`, and `preview()` exclude `on_hold` and `awaiting_validation` Shipments.
-- [ ] `PackSlipQueue::notPrinted()`, `next()`, and the Print Pack Slips nav badge exclude `on_hold` and `awaiting_validation` Shipments.
+- [ ] `PickBatchService::autoGenerate()`, `createFromShipments()`, and `preview()` exclude held and `awaiting_validation` Shipments.
+- [ ] `PackSlipQueue::notPrinted()`, `next()`, and the Print Pack Slips nav badge exclude held and `awaiting_validation` Shipments.
 - [ ] `PrintPackSlips` and `GeneratePickBatch` display a notice naming how many matching orders were left off on hold / awaiting validation, with a link to view them.
 - [ ] Operators can filter both `PrintPackSlips` and `GeneratePickBatch` by Deliverability group (`Confirmed`, `Needs review`, `Not checked`).
-- [ ] `BatchLabelService::validateShipmentsForBatch()` marks `on_hold` and `awaiting_validation` Shipments ineligible with clear reasons and never creates Packages or jobs for them.
+- [ ] `BatchLabelService::validateShipmentsForBatch()` marks held and `awaiting_validation` Shipments ineligible with clear reasons and never creates Packages or jobs for them.
 - [ ] Feature tests cover Pick Batches, Pack Slips queue, `WaveFilters` deliverability, and Batch Ship.
