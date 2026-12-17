@@ -142,7 +142,7 @@ it('links each count to a list filtered to what it counts', function (): void {
 
     Livewire::actingAs(User::factory()->manager()->create())
         ->test(ExceptionsWidget::class)
-        ->assertSee(ShipmentResource::getUrl('index').'?status_tab='.ShipmentStatus::Open->value.'&deliverability_tab='.Deliverability::No->value)
+        ->assertSee(ShipmentResource::openShipmentsUrl(deliverability: Deliverability::No))
         ->assertSee(PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::Exception->value)
         ->assertSee(PackageResource::getUrl('index').'?status_tab='.PackageStatus::Shipped->value.'&tracking_tab='.TrackingStatus::PreTransit->value);
 });

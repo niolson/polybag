@@ -74,6 +74,7 @@ it('lets a status filter in the URL win over the status tab', function (): void 
 
     Livewire::withQueryParams(['filters' => ['status' => ['value' => ShipmentStatus::Shipped->value]]])
         ->test(ListShipments::class)
+        ->assertSet('activeStatusTab', 'all')
         ->assertCanSeeTableRecords([$shipped])
         ->assertCanNotSeeTableRecords([$open]);
 });
@@ -109,7 +110,7 @@ it('filters shipments by status and deliverability tab groups together', functio
 
     Livewire::test(ListShipments::class)
         ->set('activeStatusTab', ShipmentStatus::Open->value)
-        ->set('activeDeliverabilityTab', Deliverability::Yes->value)
+        ->set('activeDeliverabilityTab', ListShipments::DELIVERABILITY_TAB_CONFIRMED)
         ->assertCanSeeTableRecords([$matchingShipment])
         ->assertCanNotSeeTableRecords([$wrongStatusShipment, $wrongDeliverabilityShipment]);
 });
@@ -217,18 +218,75 @@ it('offers no bulk address validation, since every check is a billed API request
         ->assertTableBulkActionDoesNotExist('validate-addresses');
 });
 
-it('offers a deliverability tab for every value, labelled as the enum labels it', function (Deliverability $deliverability): void {
+it('shows the four grouped deliverability tabs in order', function (): void {
+    Livewire::test(ListShipments::class)
+        ->assertSeeInOrder(['All', 'Confirmed', 'Needs review', 'Not checked']);
+});
+
+it('groups deliverability into Confirmed, Needs review, and Not checked tabs', function (string $tab, array $expected): void {
+    $shipments = collect(Deliverability::cases())->mapWithKeys(
+        fn (Deliverability $deliverability): array => [
+            $deliverability->value => Shipment::factory()->create(['deliverability' => $deliverability]),
+        ],
+    );
+
+    $matching = collect($expected)->map(fn (Deliverability $d) => $shipments[$d->value])->all();
+    $excluded = collect(Deliverability::cases())
+        ->reject(fn (Deliverability $d): bool => in_array($d, $expected, true))
+        ->map(fn (Deliverability $d) => $shipments[$d->value])
+        ->all();
+
+    Livewire::test(ListShipments::class)
+        ->set('activeDeliverabilityTab', $tab)
+        ->assertCanSeeTableRecords($matching)
+        ->assertCanNotSeeTableRecords($excluded);
+})->with([
+    'confirmed' => [ListShipments::DELIVERABILITY_TAB_CONFIRMED, [Deliverability::Yes, Deliverability::Verified]],
+    'needs review' => [ListShipments::DELIVERABILITY_TAB_NEEDS_REVIEW, [Deliverability::Partial, Deliverability::Unverified, Deliverability::No]],
+    'not checked' => [ListShipments::DELIVERABILITY_TAB_NOT_CHECKED, [Deliverability::NotChecked]],
+]);
+
+it('filters by exact deliverability in the filter popover and keeps the deliverability tab in step', function (Deliverability $deliverability): void {
     $matching = Shipment::factory()->create(['deliverability' => $deliverability]);
     $other = Shipment::factory()->create([
         'deliverability' => $deliverability === Deliverability::No ? Deliverability::Yes : Deliverability::No,
     ]);
 
     Livewire::test(ListShipments::class)
-        ->assertSee($deliverability->getLabel())
-        ->set('activeDeliverabilityTab', $deliverability->value)
+        ->set('activeDeliverabilityTab', ListShipments::DELIVERABILITY_TAB_CONFIRMED)
+        ->filterTable('deliverability', $deliverability->value)
+        ->assertSet('activeDeliverabilityTab', 'all')
         ->assertCanSeeTableRecords([$matching])
         ->assertCanNotSeeTableRecords([$other]);
 })->with(Deliverability::cases());
+
+it('clears the exact deliverability filter when switching to a deliverability tab', function (): void {
+    $confirmed = Shipment::factory()->create(['deliverability' => Deliverability::Yes]);
+    $undeliverable = Shipment::factory()->create(['deliverability' => Deliverability::No]);
+
+    Livewire::test(ListShipments::class)
+        ->filterTable('deliverability', Deliverability::No->value)
+        ->assertCanSeeTableRecords([$undeliverable])
+        ->assertCanNotSeeTableRecords([$confirmed])
+        ->set('activeDeliverabilityTab', ListShipments::DELIVERABILITY_TAB_CONFIRMED)
+        ->assertSet('tableFilters.deliverability.value', null)
+        ->assertCanSeeTableRecords([$confirmed])
+        ->assertCanNotSeeTableRecords([$undeliverable]);
+});
+
+it('lets a deliverability filter in the URL win over the deliverability tab', function (): void {
+    $confirmed = Shipment::factory()->create(['deliverability' => Deliverability::Yes]);
+    $undeliverable = Shipment::factory()->create(['deliverability' => Deliverability::No]);
+
+    Livewire::withQueryParams([
+        'deliverability_tab' => ListShipments::DELIVERABILITY_TAB_CONFIRMED,
+        'filters' => ['deliverability' => ['value' => Deliverability::No->value]],
+    ])
+        ->test(ListShipments::class)
+        ->assertSet('activeDeliverabilityTab', 'all')
+        ->assertCanSeeTableRecords([$undeliverable])
+        ->assertCanNotSeeTableRecords([$confirmed]);
+});
 
 it('links an unmapped shipping reference to the page that maps it', function (): void {
     $shipment = Shipment::factory()->withoutShippingMethod()->create(['shipping_method_reference' => 'Standard Shipping']);

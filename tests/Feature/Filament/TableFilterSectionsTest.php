@@ -48,7 +48,7 @@ it('groups the Shipments filters, with Ship By and Location in reach', function 
 
     expect(filterSections(ListShipments::class))->toBe([
         'Contents' => ['product', 'units', 'line_items'],
-        'Fulfillment' => ['ship_by_due', 'needs_shipping_method', 'pack_slip'],
+        'Fulfillment' => ['ship_by_due', 'needs_shipping_method', 'pack_slip', 'deliverability'],
         'Order' => ['location', 'channel', 'no_channel', 'shipping_method', 'created_at'],
     ]);
 });
