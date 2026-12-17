@@ -27,6 +27,14 @@ it('treats a delivery point and a reference-data match as confirmed', function (
     expect(Deliverability::confirmed())->toBe([Deliverability::Yes, Deliverability::Verified]);
 });
 
+it('treats partial, unverified and undeliverable results as needing review', function (): void {
+    expect(Deliverability::needsReview())->toBe([
+        Deliverability::Partial,
+        Deliverability::Unverified,
+        Deliverability::No,
+    ]);
+});
+
 it('returns the correct labels', function (Deliverability $case, string $label): void {
     expect($case->getLabel())->toBe($label);
 })->with([
