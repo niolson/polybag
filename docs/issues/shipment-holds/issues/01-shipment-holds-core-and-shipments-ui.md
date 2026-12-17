@@ -1,89 +1,135 @@
 # Shipment holds core, service, Shipments UI, and Dashboard card
 
-Status: needs-triage
+Status: ready-for-agent
 
 > *Implements [PRD](../PRD.md) decisions 1 and 2. Depends on nothing; `02`–`04` build on
 > this.*
 
 ## Goal
 
-Add the four hold/validation-gate columns to `shipments`, introduce `ShipmentHoldService`
+Add the three hold/validation-gate columns to `shipments`, introduce `ShipmentHoldService`
 with `AuditLog` tracking, and expose manual Manager/Admin hold and release controls on the
 Shipments list, Shipment view, and Dashboard `ExceptionsWidget`.
 
 ## Plan
 
-1. **Migration & Schema (4 columns on `shipments`):**
-   - `hold_kind` (`string(32)`, nullable) — `null` when not held; otherwise a
-     `ShipmentHoldKind` value (`address`, `manual`).
-   - `hold_reason` (`string`, nullable) — human-readable reason for the active hold (max 255
-     characters).
-   - `awaiting_validation` (`boolean`, default `false`) — transient post-import validation
-     gate used by Slice `04`.
-   - `address_hold_overridden_at` (`timestamp`, nullable) — sticky override marker set when a
-     Manager releases an unconfirmed `Address` hold or manually bypasses the validation gate.
-   - Add one composite index `['status', 'hold_kind', 'awaiting_validation']` (no standalone
-     indexes on `hold_kind` or `awaiting_validation`).
-2. **Enums & Model (`Shipment`):**
-   - Add `App\Enums\ShipmentHoldKind` (`Address = 'address'`, `Manual = 'manual'`) with
-     labels, colors, and icons.
+1. **Migration & Schema (3 columns on `shipments`):**
+   - `on_hold` (`boolean`, default `false`) — the hold.
+   - `hold_reason` (`string`, nullable) — human-readable reason for the hold (max 255
+     characters); `null` when not held.
+   - `awaiting_validation` (`boolean`, default `false`) — validation has not answered for
+     the current address yet. Nothing sets it until Slice `04`.
+   - Add one composite index `['status', 'on_hold', 'awaiting_validation']` (no standalone
+     indexes on either flag).
+2. **Settings, Audit & Model (`Shipment`):**
+   - Add `SettingsService::addressValidationGateEnabled(): bool` reading
+     `address_validation_gate_enabled` (default `false`). Slice `04` adds its Settings
+     toggle; until then it is always off.
    - Add `AuditAction::ShipmentHeld` and `AuditAction::ShipmentHoldReleased`.
-   - Cast `hold_kind` to `ShipmentHoldKind::class` on `Shipment`.
-   - Add `isOnHold(): bool` (`$this->hold_kind !== null`), `scopeHeld()`
-     (`whereNotNull('hold_kind')`), `scopeNotHeld()` (`whereNull('hold_kind')`), and
-     `scopeReadyForFloor()` (`whereNull('hold_kind')->where('awaiting_validation', false)`).
-   - Clear `address_hold_overridden_at = null` whenever `Shipment::addressChanged()` detects
-     an address edit (on `EditShipment` and `ShipmentBatchWriter`).
+   - Cast `on_hold` and `awaiting_validation` to `'boolean'` on `Shipment`.
+   - Add `isOnHold(): bool` (`$this->on_hold`), `waitsForValidation(): bool`
+     (`$this->awaiting_validation && addressValidationGateEnabled()`), `scopeHeld()`
+     (`where('on_hold', true)`), `scopeNotHeld()`, and `scopeReadyForFloor()`
+     (`where('on_hold', false)`, plus `where('awaiting_validation', false)` only while the
+     gate is enabled).
+   - Preserve `on_hold`, `hold_reason`, and `awaiting_validation` if a Shipment moves to
+     `Shipped` or `Cancelled` (so reopening it later restores the prior hold), while
+     treating holds as active in UI indicators, actions, and exception counts only on
+     `ShipmentStatus::Open` Shipments.
 3. **`ShipmentHoldService`:**
-   - `hold(Shipment, ShipmentHoldKind, ?string $reason, ?User $by = null): void` — truncates
-     `$reason` to 255 characters (`Str::limit(..., 255)`), sets `hold_kind` and `hold_reason`
-     on the Shipment, and records `AuditAction::ShipmentHeld` (capturing `hold_kind`,
-     `hold_reason`, and actor). Single place for the automated-hold guard: when
-     `$kind === ShipmentHoldKind::Address && $by === null`, do not overwrite an existing
-     non-`Address` hold (e.g., `Manual`); if the Shipment already has an `Address` hold,
-     refresh `hold_reason` if changed and skip writing a duplicate audit entry if unchanged.
-   - `release(Shipment, ?User $by = null, ?string $note = null): void` —
-     - When held (`hold_kind !== null`): clears `hold_kind = null` and `hold_reason = null`
-       (leaves `awaiting_validation` untouched); if `$by !== null`, previous kind was
-       `Address`, and `! in_array($shipment->deliverability, Deliverability::confirmed(), true)`,
-       stamps `address_hold_overridden_at = now()`; records `AuditAction::ShipmentHoldReleased`
-       (capturing `previous_hold_kind`, `previous_hold_reason`, `note`, `override`, and actor).
-     - When not held, only `awaiting_validation === true` (manual validation-gate bypass):
-       clears `awaiting_validation = false`; when `$by !== null`, stamps
-       `address_hold_overridden_at = now()` so a delayed validation job cannot re-hold the
-       order mid-pack; records `AuditAction::ShipmentHoldReleased` (`previous_hold_kind: null`,
-       `cleared_validation_gate: true`, `note`, `override`, and actor).
-   - `releaseIfKind(Shipment, ShipmentHoldKind, ?string $note = null): void` — clears the hold
-     only when `$shipment->hold_kind === $kind` (used by Slice `04` to auto-release an
-     `Address` hold when validation confirms the address, leaving any `Manual` hold untouched).
+   - `hold(Shipment, string $reason, ?User $by = null): bool` — `$reason` must be non-empty
+     and is truncated to 255 characters (`Str::limit(..., 255)`). Returns whether anything
+     changed.
+     - Only an `Open` Shipment can be held: on any other status, no-op. The check lives here,
+       not in callers, so no path can hold a closed Shipment.
+     - Not held: sets `on_hold = true` and `hold_reason` with one conditional update
+       (`whereKey(...)->where('status', Open)->where('on_hold', false)->update(...)`), so a
+       hold racing another hold or a release cannot double-apply; records
+       `AuditAction::ShipmentHeld` (reason and actor) only if the update changed a row.
+     - Already held and `$by === null` (automatic): no-op. An automatic hold never
+       overwrites an existing hold or its reason.
+     - Already held and `$by !== null` (**Update Hold**): replaces `hold_reason` and records
+       `ShipmentHeld` with the previous reason; no-op with no audit entry if unchanged.
+   - `release(Shipment, ?User $by = null, ?string $note = null): bool` —
+     - Held: clears `on_hold = false` and `hold_reason = null` (leaves
+       `awaiting_validation` untouched); records `AuditAction::ShipmentHoldReleased`
+       (previous reason, `note`, the Shipment's `deliverability` at release, and actor).
+     - Not held but `waitsForValidation()` (manual gate bypass): clears
+       `awaiting_validation = false` — which also means a later validation answer places no
+       automatic hold (Slice `04`) — and records `ShipmentHoldReleased` with
+       `cleared_validation_gate: true`, `note`, `deliverability`, and actor.
+     - Otherwise: no-op, no audit entry.
+   - There is no release-by-kind and no override stamp: only a person releases a hold.
+   - **System actor auditing:** When `$by === null`, record `user_id = null` (**System**) in
+     `AuditLog` even if invoked during an authenticated web request (do not fall back to
+     `auth()->id()` in `AuditLog::record()` for automated holds).
 4. **Shipments UI & Dashboard:**
    - `ListShipments` / `ShipmentResource`:
-     - Show an **On Hold** badge (and **Awaiting validation** badge when gated) in the table.
-     - Add a **Hold Status** filter (`held`, `awaiting_validation`, `not_held`) in the
-       Fulfillment filter section.
-     - Add Manager+ bulk actions **Put on Hold** (with reason) and **Release Hold**.
-     - Extend `ShipmentResource::openShipmentsUrl()` with `?bool $onHold = null`.
+     - Show an **On Hold** badge (with `hold_reason` tooltip) and an **Awaiting validation**
+       badge when `waitsForValidation()`, inline with the `Status` column on `Open`
+       Shipments (hidden on `Shipped`/`Cancelled` rows so preserved holds don't appear
+       active).
+     - Add a **Hold Status** filter (`held`, `not_held`, and `awaiting_validation` — offered
+       only while `SettingsService::addressValidationGateEnabled()`, the way the
+       `picking_status` and `pack_slip` filters are gated) in the Fulfillment filter section.
+       Its `awaiting_validation` option matches what `waitsForValidation()` shows; with the
+       gate off, the Deliverability filter's *Not checked* answers "not validated yet".
+     - Add a **Held, address confirmed** filter option (held open Shipments whose
+       `deliverability` is in `Deliverability::confirmed()`), so holds whose address was
+       fixed upstream (Shopify, Amazon, a Database source) and re-imported can be found.
+     - Add Manager+ bulk actions:
+       - **Put on Hold** — modal with **required** `hold_reason`; skips non-open and
+         already-held Shipments and reports skipped counts in a notification.
+       - **Release Hold** — plain confirmation modal (no note field); releases holds on
+         `Open` Shipments only (skips non-open, unheld, and validation-gate-only
+         Shipments); warns in the confirmation modal with a count if any selected held
+         Shipments have `deliverability` in `Deliverability::needsReview()`.
+     - Extend `ShipmentResource::openShipmentsUrl()` with `?bool $onHold = null` and
+       `bool $addressConfirmed = false` (the **Held, address confirmed** option).
    - `ViewShipment`:
-     - Add Manager+ header actions **Put on Hold** (modal with reason) and **Release Hold**
-       (available when held or `awaiting_validation`; modal with optional note showing the
-       active hold kind/reason or awaiting-validation state, plus an amber deliverability
-       warning with `validation_message` when `deliverability` is in
-       `Deliverability::needsReview()`).
-     - Show an active-hold callout when `$shipment->isOnHold()` (full hold/release history
-       lives in `AuditLog`).
+     - Only show hold actions and callouts on `ShipmentStatus::Open` Shipments.
+     - Add Manager+ header actions:
+       - **Put on Hold** (when unheld) / **Update Hold** (when held): modal with **required**
+         `hold_reason` (pre-filled when updating).
+       - **Release Hold** (labeled **Release Validation Gate** when only
+         `waitsForValidation()`; visible when held or gated): modal with optional note
+         showing the hold reason or awaiting-validation state, plus an amber deliverability
+         warning with `validation_message` when `deliverability` is in
+         `Deliverability::needsReview()`.
+     - Disable **Print Pack Slip** while `$shipment->isOnHold() || $shipment->waitsForValidation()`
+       (with an explanatory tooltip); keep **View Pack Slip** (read-only PDF preview) available.
+     - Show a hold callout on `Open` Shipments when `$shipment->isOnHold()`, and a soft info
+       callout when not held and `$shipment->waitsForValidation()` (full hold/release
+       history lives in `AuditLog`).
    - `ExceptionsWidget`:
-     - Add an **On Hold** card counting open Shipments matching `scopeHeld()`, linking to
-       `ShipmentResource::openShipmentsUrl(onHold: true)`.
-     - *(Confirm PRD Open Question 3 for whether held orders stay in `Past Ship-By` /
-       `Open Shipments` counts.)*
+     - Add an **On Hold** card (`severity: 'warning'`, included in `PACKER_CHECKS` so Packers,
+       Managers, and Admins all see it; bump `CACHE_KEY`) counting open Shipments matching
+       `scopeHeld()`, linking to `ShipmentResource::openShipmentsUrl(onHold: true)`.
+     - When any of those have `deliverability` in `Deliverability::confirmed()`, the card adds
+       a line (*"3 now have a confirmed address"*) linking to
+       `openShipmentsUrl(onHold: true, addressConfirmed: true)`. Validation never releases a
+       hold (PRD decision 3), so this is how an address fixed at the source gets noticed. One
+       query on existing columns; no new state.
+     - Held open Shipments remain included in `Past Ship-By`, `Open Shipments`,
+       `OpenShipmentsBreakdownWidget`, and nav badge counts (PRD Open Question 3 resolved).
 
 ## Acceptance Criteria
 
-- [ ] A Shipment is held iff `hold_kind !== null`; `ShipmentHoldService::releaseIfKind(..., Address)` never clears a `Manual` hold, and an automated `Address` hold (`$by === null`) never overwrites an active `Manual` hold (while still refreshing `hold_reason` on an existing `Address` hold and truncating reasons to 255 characters).
-- [ ] Releasing an unconfirmed `Address` hold or bypassing a gate-only `awaiting_validation` state as a user stamps `address_hold_overridden_at`; releasing a `Manual` hold leaves `awaiting_validation` untouched, and editing the Shipment's address clears `address_hold_overridden_at`.
-- [ ] The **Release Hold** modal warns the user when `deliverability` is in `Deliverability::needsReview()`.
-- [ ] `Shipment::scopeReadyForFloor()` excludes both held (`hold_kind IS NOT NULL`) and `awaiting_validation` Shipments.
-- [ ] Only Managers and Admins can place or release holds; Packers cannot.
-- [ ] Hold and release actions (including kind/gate state, reason, release note, and override flag) are recorded in `AuditLog`.
-- [ ] `ExceptionsWidget` shows the **On Hold** count and links to the filtered Shipments list.
-- [ ] Unit and Feature tests cover `ShipmentHoldService`, permissions, UI actions, and `ExceptionsWidget`.
+- [ ] A Shipment is held iff `on_hold`; an automatic hold (`$by === null`) on an already-held Shipment changes nothing, a manual **Update Hold** replaces the reason, and reasons are required and truncated to 255 characters.
+- [ ] `ShipmentHoldService::hold()` does nothing on a `Shipped` or `Cancelled` Shipment, and places a hold with one conditional update, auditing only when a row changed.
+- [ ] Releasing a hold leaves `awaiting_validation` untouched; releasing a validation-gate-only Shipment clears `awaiting_validation`. Neither stamps any other column.
+- [ ] `Shipment::scopeReadyForFloor()` excludes held Shipments always, and `awaiting_validation` Shipments only while `address_validation_gate_enabled` is on; `waitsForValidation()` follows the same rule.
+- [ ] Closing a held Shipment (`Shipped` or `Cancelled`) preserves its hold fields so reopening restores the hold, while UI badges, callouts, hold actions, and `ExceptionsWidget` treat holds as active only on `Open` Shipments.
+- [ ] Manual **Put on Hold** / **Update Hold** requires a reason; bulk **Put on Hold** skips non-open and already-held Shipments; bulk **Release Hold** uses a confirmation modal (warning if any selected held Shipments are in `Deliverability::needsReview()`) and releases only holds on open Shipments without bypassing validation-gate-only Shipments.
+- [ ] On `ViewShipment`, **Release Hold** (or **Release Validation Gate** when gate-only) warns the user when `deliverability` is in `Deliverability::needsReview()`, **Print Pack Slip** is disabled while held or `waitsForValidation()` (while **View Pack Slip** remains available), and both held and gate-only open Shipments render their respective callouts.
+- [ ] Only Managers and Admins can place, update, or release holds; Packers cannot.
+- [ ] Hold and release actions (reason, previous reason, gate bypass, release note, deliverability at release) are recorded in `AuditLog`, with `$by === null` recording `user_id = null` (System) even inside an authenticated web request.
+- [ ] `ExceptionsWidget` shows the **On Hold** warning card to Packers, Managers, and Admins and links to the filtered Shipments list, while held open Shipments remain counted in `Past Ship-By` and `Open Shipments`; when some held open Shipments now have a confirmed address, the card says how many and links to the **Held, address confirmed** filter.
+- [ ] The **Hold Status** filter offers `awaiting_validation` only while the validation gate is enabled.
+- [ ] Unit and Feature tests cover `ShipmentHoldService`, permissions, UI actions (single and bulk), `Print Pack Slip` gating, and `ExceptionsWidget`.
+
+## Comments
+
+- 2026-12-17 — Triaged to `ready-for-agent`. Confirmed PRD Open Question 3 (held open Shipments stay in `Past Ship-By` / `Open Shipments` counts; `On Hold` card is `warning` and visible to Packers), `Open`-only hold actions with preserved fields on close, required manual hold reason, **Update Hold** on already-held Shipments, bulk Release Hold confirmation without bypassing `awaiting_validation`, inline status badge, `awaiting_validation` info callout, disabled `Print Pack Slip` while held/gated, and `user_id = null` for automated audit entries.
+- 2026-12-17 — Simplified to three columns (PRD decisions 2 and 5): `hold_kind` and `address_hold_overridden_at` dropped, `on_hold` boolean added. One hold with one reason; an automatic hold never overwrites an existing one and only a person releases. `releaseIfKind()` removed. The gate setting accessor moved here so `scopeReadyForFloor()` and `waitsForValidation()` are gate-aware from the start; its Settings toggle stays in `04`. Remains `ready-for-agent`.
+- 2026-12-17 — From review of the simplified design: `hold()` refuses non-`Open` Shipments and places the hold with one conditional update; the Hold Status filter's `awaiting_validation` option shows only while the gate is on; a **Held, address confirmed** filter and a line on the **On Hold** card surface holds whose address was fixed at the source, since validation never releases a hold.
