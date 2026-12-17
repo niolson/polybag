@@ -535,7 +535,7 @@ when dependencies change.
 - rector/rector (RECTOR) - v2.8.5
 - saloonphp/laravel-plugin (SALOON_LARAVEL) - v5.0.1
 - saloonphp/saloon (SALOON) - v4.5.2
-- guzzlehttp/guzzle (GUZZLE) - v8.6.0
+- guzzlehttp/guzzle (GUZZLE) - v8.8.1
 - tailwindcss (TAILWINDCSS) - v4.3.5
 
 ## Conventions
