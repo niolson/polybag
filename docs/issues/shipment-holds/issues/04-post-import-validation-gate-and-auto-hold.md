@@ -40,10 +40,12 @@ auto-hold policy.
      - On `Settled` or `Inconclusive`:
        - Set `awaiting_validation = false`.
        - If `deliverability` is in `Deliverability::confirmed()`: call
-         `ShipmentHoldService::releaseByKind($shipment, ShipmentHoldKind::Address, null, 'Address verified')`.
+         `ShipmentHoldService::releaseIfKind($shipment, ShipmentHoldKind::Address, 'Address verified')`.
        - Else if `deliverability` matches `address_validation_auto_hold` and
          `$shipment->address_hold_overridden_at === null`: call
-         `ShipmentHoldService::hold($shipment, ShipmentHoldKind::Address, $shipment->validation_message)`.
+         `ShipmentHoldService::hold($shipment, ShipmentHoldKind::Address, $shipment->validation_message)`
+         (`ShipmentHoldService::hold()` enforces the non-overwrite rule for `Manual` holds
+         and refreshes `hold_reason` if an `Address` hold is already active).
      - On `Unavailable` or `Incomplete`: leave `awaiting_validation` unchanged so the 5-minute
        `shipments:validate` cron retries once the validator recovers.
 4. **`EditShipment` & Cron safety net:**
@@ -58,8 +60,8 @@ auto-hold policy.
 
 - [ ] With `address_validation_gate_enabled` on, newly imported validatable Shipments get `awaiting_validation = true` and `ValidateImportedShipmentsJob` is dispatched in chunks on import completion.
 - [ ] Unvalidatable Shipments (no validator in `AddressValidationPlan`, or Demo withheld addresses) never get `awaiting_validation = true`.
-- [ ] Confirmed validation (`Yes` or `Verified`) clears `awaiting_validation` and auto-releases any active `Address` hold without touching an unrelated `Manual` hold.
-- [ ] Validation matching `address_validation_auto_hold` creates an active `Address` hold unless `address_hold_overridden_at` is set for the current address.
+- [ ] Confirmed validation (`Yes` or `Verified`) clears `awaiting_validation` and auto-releases an `Address` hold without touching a `Manual` hold.
+- [ ] Validation matching `address_validation_auto_hold` sets an `Address` hold (or refreshes `hold_reason` on an existing `Address` hold) unless `address_hold_overridden_at` is set for the current address or the Shipment has an active `Manual` hold.
 - [ ] A validator outage (`Unavailable` or `Incomplete`) leaves `awaiting_validation = true` until the cron retry settles it or a Manager releases it manually.
 - [ ] Editing the Shipment's address clears `address_hold_overridden_at` and re-evaluates the hold once re-validated.
 - [ ] Feature tests cover gate on/off, unvalidatable passthrough, outage retry, auto-hold policies (`Off`, `NotDeliverable`, `NeedsReview`), auto-release, and sticky manual override.

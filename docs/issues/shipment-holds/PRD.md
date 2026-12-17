@@ -23,8 +23,8 @@ Order preparation and label purchasing operate on different subjects and have di
 semantics:
 
 - **Order intake / preparation (Shipment-level):** Runs before picking, without box
-  dimensions or actual scale weight. Mutates the Shipment (`on_hold`, and in Phase 2
-  `shipping_method_id`, `location_id`, `duties_terms`) and must respect manual human
+  dimensions or actual scale weight. Mutates the Shipment (`hold_kind` / `hold_reason`, and in
+  Phase 2 `shipping_method_id`, `location_id`, `duties_terms`) and must respect manual human
   overrides on re-import or re-validation.
 - **Shipping rules (Package-level):** Runs at rating/label purchase with actual box, scale
   weight, dim weight, and live carrier quotes. Produces a read-only `ShippingRulePlan` with
@@ -44,26 +44,29 @@ Held orders remain `ShipmentStatus::Open`. Source reconciliation
 `DatabaseClosedRecordCloser`) continues to treat them as open and can still close or cancel
 them if the buyer cancels while the order is on hold.
 
-### 2. Multiple independent holds with projected flags on `shipments`
+### 2. Binary hold state on `shipments` (4 columns) + `AuditLog` history
 
-- **`shipment_holds` table** records real holds (`kind`, `reason`, `created_by_user_id`,
-  `released_at`, `released_by_user_id`, `release_note`, `release_override`). Multiple holds
-  can coexist on one Shipment (for example, a `Manual` hold alongside an `Address` hold) so
-  fixing and auto-releasing an address hold never silently drops a separate CS hold.
-- **`shipments` projected columns** (maintained atomically by `ShipmentHoldService` for fast
-  indexed filtering across waves, lists, and widgets):
-  - `on_hold` (`boolean`, default `false`, indexed) — `true` iff at least one active
-    `shipment_holds` row exists (`released_at IS NULL`).
-  - `awaiting_validation` (`boolean`, default `false`, indexed) — `true` while an imported
-    or address-edited Shipment is waiting for queued validation under the gate. Kept off
-    `shipment_holds` so routine imports do not churn thousands of transient hold rows or
-    look like CS exceptions.
-  - `address_hold_overridden_at` (`timestamp`, nullable) — stamped when a Manager releases
-    an `Address` hold while the address is still unconfirmed, preventing immediate re-hold
-    until `Shipment::addressChanged()` detects an address edit.
-- **`ShipmentHoldKind` enum:** Phase 1 defines `Address` (`address`) and `Manual`
-  (`manual`). Phase 2 and [`pre-order-holds`](../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
-  extend the same enum with `OrderRule` and `PreOrder`.
+A Shipment is either on hold or not—no separate `shipment_holds` table. All hold state lives
+directly on `shipments`, and hold/release history (who, when, release notes, overrides) is
+recorded in `AuditLog`:
+
+- `hold_kind` (`string(32)`, nullable) — `null` when not held; otherwise a
+  `ShipmentHoldKind` (`address`, `manual`, extensible later to `order_rule`, etc.). Acts as
+  both the binary hold check (`$shipment->isOnHold()`) and the kind discriminator so different
+  holds can have different release rules (e.g., validation auto-releases only `address` holds
+  and never clobbers a `manual` hold; future holds can apply kind-specific permissions).
+- `hold_reason` (`string`, nullable) — human-readable reason (truncated to 255 characters in
+  `ShipmentHoldService`) shown on `ViewShipment`, `Pack`, `Ship`, and Batch Ship ineligibility
+  messages.
+- `awaiting_validation` (`boolean`, default `false`) — `true` while an imported or
+  address-edited Shipment is waiting for queued validation under the gate. Kept separate from
+  `hold_kind` so routine imports do not show up as CS exceptions.
+- `address_hold_overridden_at` (`timestamp`, nullable) — stamped when a Manager releases an
+  `Address` hold while the address is still unconfirmed, or manually bypasses the validation
+  gate, preventing immediate re-hold until `Shipment::addressChanged()` detects an address
+  edit.
+- One composite index on `['status', 'hold_kind', 'awaiting_validation']` serves
+  `scopeReadyForFloor()`, wave queries, and open-shipment hold counts.
 
 ### 3. Transient validation gate with immediate queued validation
 
@@ -83,19 +86,22 @@ them if the buyer cancels while the order is on hold.
   `AddressValidationPlan::validatorsFor($shipment)` is empty (e.g., non-US with Google off).
 - **Outage behavior:** When validation ends `Unavailable` or `Incomplete`,
   `awaiting_validation` stays `true` so the 5-minute `shipments:validate` cron retries once
-  the validator recovers; Managers can still release it manually if urgent.
+  the validator recovers; Managers can still release the gate manually if urgent (which
+  stamps `address_hold_overridden_at` so a delayed retry does not re-hold the order mid-pack).
 - **Auto-release & sticky override:** When validation returns `Deliverability::confirmed()`,
   any active `Address` hold is auto-released. When a Manager manually releases an `Address`
-  hold without fixing the address, `address_hold_overridden_at` is stamped so subsequent
-  imports or scheduled checks do not re-hold it until the address changes.
+  hold while unconfirmed (or bypasses the validation gate), `address_hold_overridden_at` is
+  stamped so subsequent imports or scheduled checks do not re-hold it until the address
+  changes. When releasing a `Manual` hold on a `Deliverability::needsReview()` address, the
+  release dialog warns CS with the deliverability status instead of silently re-holding.
 
 ### 4. Floor enforcement & workstation UX
 
 - **Wave queues (`PickBatchService`, `PackSlipQueue`) & Batch Ship (`BatchLabelService`):**
-  Exclude `on_hold` and `awaiting_validation` via `Shipment::scopeReadyForFloor()`. Surface
-  a left-off count notice with a link to held orders on `PrintPackSlips` and
-  `GeneratePickBatch` (matching `leftOffForPickBatches()`), and add the grouped
-  `Deliverability` filter to `WaveFilters`.
+  Exclude held (`hold_kind IS NOT NULL`) and `awaiting_validation` Shipments via
+  `Shipment::scopeReadyForFloor()`. Surface a left-off count notice with a link to held orders
+  on `PrintPackSlips` and `GeneratePickBatch` (matching `leftOffForPickBatches()`), and add
+  the grouped `Deliverability` filter to `WaveFilters`.
 - **Scan & Pack (`Pack`) and Ship (`Ship`):**
   - **Held / awaiting validation:** Hard-blocked for Packers (cannot save a Package Draft,
     auto-ship, or buy a label). Managers and Admins see the hold banner plus inline
@@ -114,8 +120,8 @@ them if the buyer cancels while the order is on hold.
   `AssignShippingMethod`, `AssignLocation`, `ApplyHold` (`ShipmentHoldKind::OrderRule`), and
   `SetDutiesTerms`, respecting manual overrides.
 - **Pre-Order Holds:** [`pre-order-holds/01`](../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
-  can add `ShipmentHoldKind::PreOrder` (or `release_at` on `shipment_holds`) and inherit all
-  queue, batch-ship, and Pack/Ship enforcement for free.
+  can add its `ship_not_before` calendar date on `shipments` into `Shipment::scopeReadyForFloor()`
+  and inherit all queue, batch-ship, and Pack/Ship enforcement.
 
 ## Open Questions (Confirm before moving issues to `ready-for-agent`)
 
