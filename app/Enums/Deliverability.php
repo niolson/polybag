@@ -36,6 +36,16 @@ enum Deliverability: string implements HasColor, HasIcon, HasLabel
         return [self::Yes, self::Verified];
     }
 
+    /**
+     * Checked results that need an address check or fix before shipping.
+     *
+     * @return list<self>
+     */
+    public static function needsReview(): array
+    {
+        return [self::Partial, self::Unverified, self::No];
+    }
+
     public function getLabel(): string|Htmlable|null
     {
         return match ($this) {

@@ -26,7 +26,15 @@ use Livewire\Attributes\Url;
 
 class ListShipments extends ListRecords
 {
-    use KeepsStatusTabInStepWithStatusFilter;
+    use KeepsStatusTabInStepWithStatusFilter {
+        handleTableFilterUpdates as private handleStatusFilterUpdates;
+    }
+
+    public const DELIVERABILITY_TAB_CONFIRMED = 'confirmed';
+
+    public const DELIVERABILITY_TAB_NEEDS_REVIEW = 'needs_review';
+
+    public const DELIVERABILITY_TAB_NOT_CHECKED = 'not_checked';
 
     protected static string $resource = ShipmentResource::class;
 
@@ -48,6 +56,19 @@ class ListShipments extends ListRecords
      */
     #[Session]
     public bool $contentsSummaryOpen = false;
+
+    public function mount(): void
+    {
+        parent::mount();
+
+        if ($this->hasStatusFilter()) {
+            $this->activeStatusTab = 'all';
+        }
+
+        if ($this->hasDeliverabilityFilter()) {
+            $this->activeDeliverabilityTab = 'all';
+        }
+    }
 
     protected function getHeaderActions(): array
     {
@@ -228,7 +249,30 @@ class ListShipments extends ListRecords
 
     public function updatedActiveDeliverabilityTab(): void
     {
+        $this->clearDeliverabilityFilterForTab();
         $this->resetPage();
+    }
+
+    protected function handleTableFilterUpdates(): void
+    {
+        $this->handleStatusFilterUpdates();
+
+        if ($this->hasDeliverabilityFilter()) {
+            $this->activeDeliverabilityTab = 'all';
+        }
+    }
+
+    protected function hasDeliverabilityFilter(): bool
+    {
+        return filled($this->tableFilters['deliverability']['value'] ?? null);
+    }
+
+    protected function clearDeliverabilityFilterForTab(): void
+    {
+        if ($this->activeDeliverabilityTab !== 'all' && $this->hasDeliverabilityFilter()) {
+            $this->tableFilters['deliverability']['value'] = null;
+            $this->handleTableFilterUpdates();
+        }
     }
 
     /**
@@ -254,9 +298,9 @@ class ListShipments extends ListRecords
                 'property' => 'activeDeliverabilityTab',
                 'tabs' => [
                     'all' => 'All',
-                    ...collect(Deliverability::cases())
-                        ->mapWithKeys(fn (Deliverability $deliverability): array => [$deliverability->value => $deliverability->getLabel()])
-                        ->all(),
+                    self::DELIVERABILITY_TAB_CONFIRMED => 'Confirmed',
+                    self::DELIVERABILITY_TAB_NEEDS_REVIEW => 'Needs review',
+                    self::DELIVERABILITY_TAB_NOT_CHECKED => 'Not checked',
                 ],
             ],
         ];
@@ -278,10 +322,15 @@ class ListShipments extends ListRecords
 
     protected function modifyQueryWithDeliverabilityTab(Builder $query): Builder
     {
-        $deliverability = Deliverability::tryFrom((string) $this->activeDeliverabilityTab);
+        if ($this->hasDeliverabilityFilter()) {
+            return $query;
+        }
 
-        return $deliverability === null
-            ? $query
-            : $query->where('deliverability', $deliverability);
+        return match ($this->activeDeliverabilityTab) {
+            self::DELIVERABILITY_TAB_CONFIRMED => $query->whereIn('deliverability', Deliverability::confirmed()),
+            self::DELIVERABILITY_TAB_NEEDS_REVIEW => $query->whereIn('deliverability', Deliverability::needsReview()),
+            self::DELIVERABILITY_TAB_NOT_CHECKED => $query->where('deliverability', Deliverability::NotChecked),
+            default => $query,
+        };
     }
 }
