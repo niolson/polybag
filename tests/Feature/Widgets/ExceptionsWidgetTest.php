@@ -303,17 +303,19 @@ it('counts open held Shipments on a warning card linking to the held list, and k
     Shipment::factory()->held()->cancelled()->create();
 
     $component = Livewire::actingAs(User::factory()->create(['role' => Role::Packer]))
-        ->test(ExceptionsWidget::class)
-        ->assertSeeInOrder(['On Hold', '2'])
+        ->test(ExceptionsWidget::class);
+
+    $component->assertSeeInOrder(['On Hold', '2'])
         ->assertSee(ShipmentResource::openShipmentsUrl(onHold: true))
         ->assertDontSee('confirmed address');
 
-    $counts = invade($component->instance())->queryCounts();
+    $widget = invade($component->instance());
+    $counts = $widget->queryCounts();
 
     expect($counts['on_hold'])->toBe(2)
         ->and($counts['past_ship_by'])->toBe(2);
 
-    $onHold = collect($component->instance()->getItems()['active'])->firstWhere('key', 'on_hold');
+    $onHold = collect($widget->getItems()['active'])->firstWhere('key', 'on_hold');
 
     expect($onHold['severity'])->toBe('warning');
 });

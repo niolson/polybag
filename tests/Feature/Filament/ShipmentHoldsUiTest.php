@@ -9,12 +9,15 @@ use App\Models\AuditLog;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Services\SettingsService;
+use Illuminate\Support\Facades\Auth;
 use Livewire\Livewire;
+
+use function Livewire\invade;
 
 function actingAsRole(Role $role): User
 {
     $user = User::factory()->create(['role' => $role]);
-    test()->actingAs($user);
+    Auth::login($user);
 
     return $user;
 }
@@ -69,7 +72,7 @@ describe('Shipments list', function (): void {
     it('offers Awaiting validation as a hold status only while the gate is on', function (): void {
         actingAsRole(Role::Manager);
 
-        $options = fn (): array => Livewire::test(ListShipments::class)->instance()
+        $options = fn (): array => invade(Livewire::test(ListShipments::class)->instance())
             ->getTable()->getFilter('hold_status')->getOptions();
 
         expect($options())->not->toHaveKey(ShipmentResource::HOLD_STATUS_AWAITING_VALIDATION);
