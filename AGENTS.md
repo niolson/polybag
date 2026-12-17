@@ -459,7 +459,9 @@ Pest 4 on PHPUnit 12. Test files use a `*Test.php` suffix.
 runs neither `tests/External` nor `tests/Browser`. Both must be named explicitly.
 
 `composer run test` runs the suite through Paratest, capped at 16 processes, with opcache
-enabled in the workers. Each worker gets
+enabled in the workers and its JIT turned off. setup-php switches the tracing JIT on for
+every PHP 8 install, and in CI it segfaulted a random worker in about one run in twenty;
+production and local PHP do not run it either. Each worker gets
 its own in-memory SQLite database and runs its own migrations, so tests must not depend on
 running in the same process as another test file. `composer run test:serial` is the
 one-process fallback when a failure looks order-dependent.

@@ -66,9 +66,12 @@ it('leaves SVG and undecodable bytes unchanged', function (): void {
 });
 
 it('leaves an image too large to decode in the memory left unchanged', function (): void {
-    $bytes = logoBytes(2400, 400);
+    // Decoding needs about 24 MB, more than the 16 MB left. Keep the headroom well above
+    // 2 MB: PHP takes memory in 2 MB chunks, and a limit with no room for one more chunk
+    // kills the test with a fatal error whenever its next allocation needs one.
+    $bytes = logoBytes(3000, 2000);
     $limit = ini_get('memory_limit');
-    ini_set('memory_limit', (string) (memory_get_usage(true) + 1048576));
+    ini_set('memory_limit', (string) (memory_get_usage(true) + 16 * 1048576));
 
     try {
         $result = (new LogoDownscaler)->fit($bytes, 'image/png', 600, 200);
