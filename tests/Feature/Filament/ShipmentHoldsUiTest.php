@@ -100,7 +100,7 @@ describe('Shipments list', function (): void {
         $unconfirmed = Shipment::factory()->held()->create();
 
         $query = [];
-        parse_str((string) parse_url(ShipmentResource::openShipmentsUrl(onHold: true, addressConfirmed: true), PHP_URL_QUERY), $query);
+        parse_str((string) parse_url(ShipmentResource::openShipmentsUrl(holdStatus: ShipmentResource::HOLD_STATUS_HELD, addressConfirmed: true), PHP_URL_QUERY), $query);
 
         expect($query['filters'])->toBe([
             'hold_status' => ['value' => ShipmentResource::HOLD_STATUS_HELD],

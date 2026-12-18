@@ -32,6 +32,7 @@ use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\PurchaseLock;
+use App\Services\SettingsService;
 use Mockery\MockInterface;
 use Saloon\Exceptions\Request\Statuses\RequestTimeOutException;
 use Saloon\Http\Response;
@@ -451,4 +452,42 @@ it('buys nothing for an order shipped after the batch chose it', function (): vo
     expect($ctx['item']->fresh()->status)->toBe(LabelBatchItemStatus::Failed)
         ->and($ctx['item']->fresh()->error_message)->toBe('This shipment was marked shipped after the batch began, so no label was bought for it.')
         ->and($ctx['batch']->fresh()->failed_shipments)->toBe(1);
+});
+
+it('buys nothing for an order held after the batch chose it, and fails the item with the hold reason', function (): void {
+    $ctx = createBatchContext();
+
+    $adapter = batchQuotingAdapter();
+    $adapter->shouldNotReceive('getRates');
+    $adapter->shouldNotReceive('createShipment');
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    // A manager holds it, or address validation does, while the job waits.
+    Shipment::whereKey($ctx['shipment']->id)->update(['on_hold' => true, 'hold_reason' => 'Address issue.']);
+
+    (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->handle();
+
+    expect($ctx['item']->fresh()->status)->toBe(LabelBatchItemStatus::Failed)
+        ->and($ctx['item']->fresh()->error_message)->toBe('On hold: Address issue. No label was bought; a manager can release it.')
+        // The batch's own draft goes, as on any failure, so a released order
+        // can go into a later batch.
+        ->and($ctx['package']->fresh())->toBeNull()
+        ->and($ctx['batch']->fresh()->failed_shipments)->toBe(1);
+});
+
+it('buys nothing for an order that went behind the validation gate after the batch chose it', function (): void {
+    $ctx = createBatchContext();
+    app(SettingsService::class)->set('address_validation_gate_enabled', true, 'boolean');
+
+    $adapter = batchQuotingAdapter();
+    $adapter->shouldNotReceive('createShipment');
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    Shipment::whereKey($ctx['shipment']->id)->update(['awaiting_validation' => true]);
+
+    (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->handle();
+
+    expect($ctx['item']->fresh()->error_message)->toBe('Awaiting address validation. No label was bought; a manager can release it.');
+
+    app(SettingsService::class)->clearCache();
 });

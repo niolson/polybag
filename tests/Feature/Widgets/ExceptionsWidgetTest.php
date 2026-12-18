@@ -306,7 +306,7 @@ it('counts open held Shipments on a warning card linking to the held list, and k
         ->test(ExceptionsWidget::class);
 
     $component->assertSeeInOrder(['On Hold', '2'])
-        ->assertSee(ShipmentResource::openShipmentsUrl(onHold: true))
+        ->assertSee(ShipmentResource::openShipmentsUrl(holdStatus: ShipmentResource::HOLD_STATUS_HELD))
         ->assertDontSee('confirmed address');
 
     $widget = invade($component->instance());
@@ -329,5 +329,5 @@ it('says how many held Shipments now have a confirmed address, linking to them',
     Livewire::actingAs(User::factory()->manager()->create())
         ->test(ExceptionsWidget::class)
         ->assertSee('3 now have a confirmed address')
-        ->assertSee(ShipmentResource::openShipmentsUrl(onHold: true, addressConfirmed: true));
+        ->assertSee(ShipmentResource::openShipmentsUrl(holdStatus: ShipmentResource::HOLD_STATUS_HELD, addressConfirmed: true));
 });

@@ -131,9 +131,12 @@ released is never put back for the same address (see decision 3).
 ### 4. Floor enforcement & workstation UX
 
 - **Wave queues (`PickBatchService`, `PackSlipQueue`) & Batch Ship (`BatchLabelService`):**
-  Exclude held and validation-gated Shipments via `Shipment::scopeReadyForFloor()`. Surface
-  a left-off count notice with a link to held orders on `PrintPackSlips` and
-  `GeneratePickBatch` (matching `leftOffForPickBatches()`), and add the grouped
+  Exclude held and validation-gated Shipments via `Shipment::scopeReadyForFloor()`, and
+  refuse them again when a Batch Ship's draft is created and right before any Label is
+  bought, attended or not, so a hold placed after the batch started still stops the
+  purchase. Surface a left-off count
+  notice on `PrintPackSlips` and `GeneratePickBatch` (matching `leftOffForPickBatches()`)
+  linking to all held or validation-gated open orders, and add the grouped
   `Deliverability` filter to `WaveFilters`.
 - **Scan & Pack (`Pack`) and Ship (`Ship`):**
   - **Held / waiting for validation:** Hard-blocked for Packers (cannot save a Package

@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\DataTransferObjects\PickBatchPreview;
 use App\DataTransferObjects\WaveFilters;
+use App\Enums\DeliverabilityGroup;
 use App\Enums\OrderShape;
 use App\Enums\ShipByDue;
 use App\Filament\Resources\PickBatches\PickBatchResource;
@@ -96,6 +97,7 @@ class GeneratePickBatch extends Page implements HasForms
             'shipping_method_ids' => WaveFilters::ids($query['shipping_method_ids'] ?? null),
             'ship_by_due' => null,
             'order_shape' => null,
+            'deliverability' => null,
         ]);
     }
 
@@ -147,6 +149,11 @@ class GeneratePickBatch extends Page implements HasForms
                         Select::make('order_shape')
                             ->label('Order Shape')
                             ->options(OrderShape::class)
+                            ->placeholder('Any')
+                            ->live(),
+                        Select::make('deliverability')
+                            ->label('Deliverability')
+                            ->options(DeliverabilityGroup::class)
                             ->placeholder('Any')
                             ->live(),
                         View::make('filament.pages.generate-pick-batch-preview')
@@ -230,6 +237,7 @@ class GeneratePickBatch extends Page implements HasForms
             shippingMethodIds: WaveFilters::ids($state['shipping_method_ids'] ?? null),
             shipByDue: ShipByDue::fromState($state['ship_by_due'] ?? null),
             orderShape: OrderShape::fromState($state['order_shape'] ?? null),
+            deliverability: DeliverabilityGroup::fromState($state['deliverability'] ?? null),
         );
     }
 

@@ -16,8 +16,12 @@ badge held rows on in-progress Pick Batches.
 
 1. **Held / validation-gated block on `Pack` and `Ship`:**
    - **Packers:** Hard-block saving a Package Draft, auto-shipping, or buying a label
-     (enforced both in the UI and server-side in `Pack` / `Ship` actions and
-     `EloquentPackageShippingWorkflow` if needed). Render a prominent danger callout showing
+     (enforced both in the UI and server-side in `Pack` / `Ship` actions). Slice
+     [`02`](02-wave-queues-and-batch-ship-enforcement.md) already refuses the purchase
+     itself, attended and unattended, in `EloquentPackageShippingWorkflow::buyPostage()`;
+     today the Ship page shows that refusal only as a failed-purchase notification, so
+     this slice adds the UI around it and the Package Draft save block. Render a
+     prominent danger callout showing
      the `hold_reason` (or *Awaiting address validation*), deliverability badge, and guidance to ask a Manager
      to review and release the order.
    - **Managers & Admins:** Render the same callout plus inline actions:

@@ -46,6 +46,7 @@ use App\Services\SettingsService;
 use App\Services\ShippingRateService;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Mockery\MockInterface;
@@ -1390,4 +1391,76 @@ it('redeems a quoted Offer an Exclude rule for another source does not match', f
     );
 
     expect($result->success)->toBeTrue();
+});
+
+describe('a held order', function (): void {
+    it('is refused on the Ship page with its hold reason, keeping the package', function (): void {
+        $this->actingAs($user = User::factory()->create());
+        $package = createWorkflowPackage();
+        $rate = quotedDirectly($package, new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days'));
+        Shipment::whereKey($package->shipment_id)->update(['on_hold' => true, 'hold_reason' => 'Fraud review']);
+
+        $adapter = Mockery::mock(CarrierAdapterInterface::class);
+        $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+        $adapter->shouldNotReceive('createShipment');
+        app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+        $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(selectedRate: $rate, userId: $user->id));
+
+        expect($result->success)->toBeFalse()
+            ->and($result->title)->toBe('Shipment Held')
+            ->and($result->message)->toBe('On hold: Fraud review. No label was bought; a manager can release it.')
+            ->and($result->leavePackageIntact)->toBeTrue()
+            ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+    });
+
+    it('buys nothing when held while automation was getting rates', function (): void {
+        $this->actingAs($user = User::factory()->create());
+        $package = createWorkflowPackage();
+
+        $adapter = Mockery::mock(DirectCarrierAdapter::class);
+        $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+        $adapter->shouldReceive('isConfigured')->andReturnTrue();
+        $adapter->shouldReceive('prepareRateRequest')->andReturnNull();
+        $adapter->shouldReceive('getRates')->andReturnUsing(function () use ($package): Collection {
+            // A manager holds the order between the first check and the buy.
+            Shipment::whereKey($package->shipment_id)->update(['on_hold' => true, 'hold_reason' => 'Customer called']);
+
+            return collect([
+                new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days', carrierServiceId: CarrierService::where('service_code', 'GROUND')->value('id')),
+            ]);
+        });
+        $adapter->shouldNotReceive('createShipment');
+        app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+        $result = app(PackageShippingWorkflow::class)->autoShip(
+            $package,
+            new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
+        );
+
+        expect($result->title)->toBe('Shipment Held')
+            ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+    });
+
+    it('reports a package that already has its label as shipped, not as nothing bought', function (): void {
+        $this->actingAs($user = User::factory()->create());
+        $package = createWorkflowPackage();
+        // A retried job: the label was bought, then the order was held.
+        $package->update(['status' => PackageStatus::Shipped, 'tracking_number' => 'BOUGHT1']);
+        Shipment::whereKey($package->shipment_id)->update(['on_hold' => true, 'hold_reason' => 'Fraud review']);
+
+        $adapter = Mockery::mock(DirectCarrierAdapter::class);
+        $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+        quotingWorkflowGround($adapter);
+        $adapter->shouldNotReceive('createShipment');
+        app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+        $result = app(PackageShippingWorkflow::class)->autoShip(
+            $package,
+            new PackageAutoShippingRequest(userId: $user->id, cleanupOnFailure: false),
+        );
+
+        expect($result->title)->toBe('Already Shipped')
+            ->and($result->message)->toContain('BOUGHT1');
+    });
 });

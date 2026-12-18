@@ -4,6 +4,8 @@ namespace App\Filament\Pages;
 
 use App\DataTransferObjects\PackSlips\PackSlipRun;
 use App\DataTransferObjects\WaveFilters;
+use App\DataTransferObjects\WaveHoldCounts;
+use App\Enums\DeliverabilityGroup;
 use App\Enums\OrderShape;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\PackSlipState;
@@ -167,6 +169,15 @@ class PrintPackSlips extends Page implements HasTable
         return app(PackSlipQueue::class)->leftOffForPickBatches($this->queueFilters(), $this->activeTab());
     }
 
+    /**
+     * The Shipments the tab leaves off because they are on hold or awaiting
+     * address validation.
+     */
+    public function leftOffForHolds(): WaveHoldCounts
+    {
+        return app(PackSlipQueue::class)->leftOffForHolds($this->queueFilters(), $this->activeTab());
+    }
+
     public function pickBatchUrl(PickBatch $batch): ?string
     {
         if (! PickBatchResource::canAccess()) {
@@ -248,6 +259,10 @@ class PrintPackSlips extends Page implements HasTable
                     ->label('Order Shape')
                     ->options(OrderShape::class)
                     ->query(fn (Builder $query): Builder => $query),
+                Tables\Filters\SelectFilter::make('deliverability')
+                    ->label('Deliverability')
+                    ->options(DeliverabilityGroup::class)
+                    ->query(fn (Builder $query): Builder => $query),
             ])
             ->deferFilters(false)
             ->toolbarActions([
@@ -272,10 +287,17 @@ class PrintPackSlips extends Page implements HasTable
                     ->icon('heroicon-o-eye')
                     ->color('gray')
                     ->action(function (EloquentCollection $records): void {
-                        $url = route('pack-slips.view', app(PackSlipViews::class)->put(
-                            app(PackSlipQueue::class)->run($records->modelKeys()),
-                            $this->user(),
-                        ));
+                        // Read again: an order held or closed since the page
+                        // loaded leaves the run, and an empty one opens nothing.
+                        $run = app(PackSlipQueue::class)->run($records->modelKeys());
+
+                        if ($run->count() === 0) {
+                            Notification::make()->warning()->title('No Pack Slips To Print')->send();
+
+                            return;
+                        }
+
+                        $url = route('pack-slips.view', app(PackSlipViews::class)->put($run, $this->user()));
 
                         $this->js('window.open('.json_encode($url, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG).', "_blank")');
 
@@ -379,6 +401,7 @@ class PrintPackSlips extends Page implements HasTable
             shippingMethodIds: WaveFilters::ids($state('shipping_method', 'values')),
             shipByDue: ShipByDue::fromState($state('ship_by_due', 'value')),
             orderShape: OrderShape::fromState($state('order_shape', 'value')),
+            deliverability: DeliverabilityGroup::fromState($state('deliverability', 'value')),
         );
     }
 

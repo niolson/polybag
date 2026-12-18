@@ -29,4 +29,10 @@
             </p>
         @endif
     @endif
+
+    @if ($preview !== null && ! $preview->leftOff->isEmpty())
+        <div class="mt-2">
+            @include('filament.pages.partials.wave-hold-notice', ['counts' => $preview->leftOff])
+        </div>
+    @endif
 </div>
