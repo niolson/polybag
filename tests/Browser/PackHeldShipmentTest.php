@@ -78,6 +78,7 @@ it('lets a Manager release the hold inline and pack straight away', function ():
 
     $page->click('Release Hold')
         ->click('.fi-modal-footer-actions button[type="submit"]')
+        ->assertDontSee('Fraud review')
         ->assertSee('Released');
 
     expect(heldPackState($page, 'blocked'))->toBeFalse();
