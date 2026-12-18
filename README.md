@@ -226,7 +226,7 @@ composer run format               # Rector, PHPStan, and Pint
 ```
 
 The default suite runs Unit and Feature tests in parallel, capped at 16 processes,
-with a separate in-memory SQLite database per worker. Browser tests use Pest 4 and
+with a separate in-memory SQLite database per worker. Browser tests use Pest 5 and
 Playwright and must be run explicitly:
 
 ```bash

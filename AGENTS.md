@@ -12,7 +12,7 @@ contributor agreement, and `SECURITY.md` for reporting a vulnerability.
 PolyBag — barcode-driven shipping workstation for picking, packing, buying postage,
 printing labels, and tracking fulfillment work. Built with Laravel 13 + Filament.
 
-**Tech Stack:** PHP 8.4, Laravel 13.x, Filament 5.x, Livewire 4.x, Vite 8.x, Tailwind CSS 4.x, Pest 4.x
+**Tech Stack:** PHP 8.4, Laravel 13.x, Filament 5.x, Livewire 4.x, Vite 8.x, Tailwind CSS 4.x, Pest 5.x
 
 **Runtime:** MySQL 8.4, Redis, and Gotenberg for PDF rendering. Node.js 22.12+ for assets.
 Exact dependency versions live in `composer.lock` and `package-lock.json`.
@@ -448,12 +448,12 @@ factory and seeder too — the test suite leans on factories heavily.
 
 ## Testing
 
-Pest 4 on PHPUnit 12. Test files use a `*Test.php` suffix.
+Pest 5 on PHPUnit 13. Test files use a `*Test.php` suffix.
 
 - `tests/Unit` — isolated services, enums, factories, integrations, DTOs
 - `tests/Feature` — Filament pages, jobs, events, middleware, HTTP flows, import/export, package draft/label/shipping workflows, carrier account routing, client scoping
 - `tests/External` — explicit external carrier and reference coverage only; run via `composer run test:external`
-- `tests/Browser` — Pest 4 / Playwright shipping, workstation-printer, and print-flow tests
+- `tests/Browser` — Pest 5 / Playwright shipping, workstation-printer, and print-flow tests
 
 `phpunit.xml` defines only the `Unit` and `Feature` suites, so a bare `php artisan test`
 runs neither `tests/External` nor `tests/Browser`. Both must be named explicitly.
@@ -518,23 +518,23 @@ The package versions below reflect the lockfiles. Check `composer.lock` and
 when dependencies change.
 
 - php - 8.4
-- filament/filament (FILAMENT) - v5.12.3
-- laravel/framework (LARAVEL) - v13.44.1
-- laravel/prompts (PROMPTS) - v0.3.28
+- filament/filament (FILAMENT) - v5.12.6
+- laravel/framework (LARAVEL) - v13.48.0
+- laravel/prompts (PROMPTS) - v0.3.29
 - laravel/scout (SCOUT) - v11.11.0
 - laravel/socialite (SOCIALITE) - v5.33.0
-- livewire/livewire (LIVEWIRE) - v4.4.10
-- larastan/larastan (LARASTAN) - v3.15.0
-- laravel/boost (BOOST) - v2.10.4
-- laravel/mcp (MCP) - v1.2.1
+- livewire/livewire (LIVEWIRE) - v4.4.13
+- larastan/larastan (LARASTAN) - v3.16.0
+- laravel/boost (BOOST) - v2.11.1
+- laravel/mcp (MCP) - v1.3.0
 - laravel/pail (PAIL) - v1.3.0
 - laravel/pint (PINT) - v1.32.3
-- laravel/sail (SAIL) - v1.71.0
-- pestphp/pest (PEST) - v4.7.5
-- phpunit/phpunit (PHPUNIT) - v12.5.30
-- rector/rector (RECTOR) - v2.8.5
-- saloonphp/laravel-plugin (SALOON_LARAVEL) - v5.0.1
-- saloonphp/saloon (SALOON) - v4.5.2
+- laravel/sail (SAIL) - v1.72.0
+- pestphp/pest (PEST) - v5.4.0
+- phpunit/phpunit (PHPUNIT) - v13.4.7
+- rector/rector (RECTOR) - v2.9.5
+- saloonphp/laravel-plugin (SALOON_LARAVEL) - v5.0.2
+- saloonphp/saloon (SALOON) - v4.5.3
 - guzzlehttp/guzzle (GUZZLE) - v8.8.1
 - tailwindcss (TAILWINDCSS) - v4.3.5
 
