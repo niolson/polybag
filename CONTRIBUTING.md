@@ -97,7 +97,7 @@ CI gates all three. `composer run format` runs `rector process` in place, so on 
 that has drifted it rewrites files you never touched — run it, then check `git diff`
 before committing rather than after review asks you to.
 
-Browser tests — Pest 4 browser testing, which drives Playwright under the hood. They are
+Browser tests — Pest 5 browser testing, which drives Playwright under the hood. They are
 **not** picked up by `php artisan test`: `phpunit.xml` defines only the `Unit` and
 `Feature` suites, so `tests/Browser/` and `tests/External/` both need naming explicitly.
 
