@@ -9,6 +9,10 @@
         </div>
     @endif
 
+    @if($shipment)
+        @include('filament.components.shipment-floor-banner', ['shipment' => $shipment])
+    @endif
+
     <div
         x-data="{
             scaleConnected: false,
@@ -37,6 +41,11 @@
             lastScaleWeight: null,
             input: '',
             hasShipment: {{ $shipment ? 'true' : 'false' }},
+            // On hold or behind the validation gate: nothing is packed, saved
+            // or shipped until it is released (`shipment-holds/03`).
+            blocked: @js($this->floorBlockReason() !== null),
+            blockedTitle: @js($this->floorBlockTitle()),
+            blockedMessage: @js($this->floorBlockReason() !== null ? $this->floorBlockMessage() : null),
             scanCodePrefix: @js(\App\Services\Scanning\ScanCode::PREFIX),
             commandCodes: @js($this->scanCommandCodes()),
             pendingTransparencyKey: null,
@@ -142,7 +151,7 @@
                     if (command) {
                         this.executeCommand(command);
                     } else if (boxSizeId !== undefined) {
-                        this.scanBox(boxSizeId);
+                        if (!this.refuseWhileBlocked()) this.scanBox(boxSizeId);
                     } else {
                         $wire.openScanCode(trimmed);
                     }
@@ -157,6 +166,11 @@
                     return;
                 }
 
+                if (this.refuseWhileBlocked()) {
+                    this.input = '';
+                    return;
+                }
+
                 if (this.scanToAddMode) {
                     $wire.addItemByScan(trimmed);
                 } else {
@@ -164,6 +178,21 @@
                 }
 
                 this.input = '';
+            },
+
+            // A blocked Shipment takes no items, box or Ship: say why. Returns
+            // whether it refused.
+            refuseWhileBlocked() {
+                if (!this.hasShipment || !this.blocked) return false;
+
+                new FilamentNotification()
+                    .title(this.blockedTitle)
+                    .body(this.blockedMessage)
+                    .danger()
+                    .send();
+                this.playErrorTone();
+
+                return true;
             },
 
             // The ID of the active box a Box Size code names, read as a number so
@@ -274,6 +303,8 @@
                         .send();
                     return;
                 }
+
+                if (this.refuseWhileBlocked()) return;
 
                 const idx = this.packingItems.findIndex(item => item.packed < item.quantity);
                 if (idx === -1) {
@@ -470,7 +501,7 @@
             // or removing the last item would come back on the next visit.
             queueSave() {
                 clearTimeout(this.saveTimer);
-                if (!this.hasShipment || this.isShipping) return;
+                if (!this.hasShipment || this.isShipping || this.blocked) return;
                 if (!this.hasDraft && !this.hasPackingProgress()) return;
 
                 this.saveTimer = setTimeout(async () => {
@@ -511,7 +542,7 @@
             },
 
             isReadyToShip() {
-                if (!this.hasShipment || this.misScan) return false;
+                if (!this.hasShipment || this.misScan || this.blocked) return false;
 
                 const w = parseFloat(this.effectiveWeight());
                 const h = parseFloat(this.height);
@@ -537,7 +568,7 @@
                     document.activeElement.blur();
                 }
 
-                if (this.isShipping || !this.isReadyToShip()) return;
+                if (this.isShipping || this.refuseWhileBlocked() || !this.isReadyToShip()) return;
 
                 // Auto Ship buys and prints in one go. A label printer the OS
                 // already reports offline would leave a bought label unprinted.
@@ -620,6 +651,7 @@
         @scan-to-add-not-found.window="stopPacking('Unknown product', `No product matches ${$event.detail.barcode}.`, 'Take it out of the box and check its barcode.')"
         @shipping-error.window="isShipping = false"
         @pack-unpack-all.window="unpackAll()"
+        @pack-floor-block-updated.window="blocked = $event.detail.blocked; blockedTitle = $event.detail.title; blockedMessage = $event.detail.message; if (!blocked) $nextTick(() => $refs.scanInput?.focus())"
     >
         {{-- Header buttons --}}
         <div class="flex items-center justify-between gap-3 mb-4">
@@ -662,7 +694,7 @@
                 </div>
             </div>
 
-            <x-filament::fieldset class="pb-3">
+            <x-filament::fieldset class="pb-3" x-bind:inert="blocked">
                 <x-slot name="label">
                     Package Measurements
                 </x-slot>
@@ -786,7 +818,7 @@
     @endif
 
     @if($shipment)
-    <x-filament::section class="mt-6 col-span-full" :has-content-el="false">
+    <x-filament::section class="mt-6 col-span-full" :has-content-el="false" x-bind:inert="blocked">
         <x-slot name="heading">
             Shipment: {{ $shipment->shipment_reference }}
         </x-slot>

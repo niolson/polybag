@@ -13,7 +13,6 @@ use App\DataTransferObjects\PackageDrafts\PackageDraftSnapshot;
 use App\DataTransferObjects\PackageDrafts\ReadyPackageDraft;
 use App\Enums\PackageDraftState;
 use App\Enums\PackageStatus;
-use App\Enums\ShipmentStatus;
 use App\Events\PackageCreated;
 use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
@@ -47,6 +46,11 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
 
         return DB::transaction(function () use ($shipment, $input, $options): PackageDraftSnapshot {
             $lockedShipment = $this->lockShipment($shipment);
+
+            // Whoever is packing, a Manager included: a hold is released
+            // first, not packed around (`shipment-holds/03`).
+            $this->refuseKeptOffFloor($lockedShipment);
+
             $package = $this->activeDraftFor($lockedShipment, lock: true) ?? $this->createDraft($lockedShipment);
 
             $package->update([
@@ -122,10 +126,7 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
             // Batch Ship validated before the lock: a person or address
             // validation may have held the order since. Open only: a closed
             // order keeps its hold fields, and is refused for being closed.
-            if ($lockedShipment->status === ShipmentStatus::Open
-                && ($reason = $lockedShipment->keptOffFloorReason())) {
-                throw new PackageDraftInvalidException($reason);
-            }
+            $this->refuseKeptOffFloor($lockedShipment);
 
             $existingDraft = $this->activeDraftFor($lockedShipment, lock: true);
 
@@ -228,6 +229,18 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
             ->whereKey($shipment->id)
             ->lockForUpdate()
             ->firstOrFail();
+    }
+
+    /**
+     * Refuse an open Shipment on hold or behind the address validation gate.
+     *
+     * @throws PackageDraftInvalidException
+     */
+    private function refuseKeptOffFloor(Shipment $lockedShipment): void
+    {
+        if ($reason = $lockedShipment->activeFloorBlockReason()) {
+            throw new PackageDraftInvalidException($reason);
+        }
     }
 
     private function createDraft(Shipment $shipment): Package

@@ -17,12 +17,14 @@ use App\Enums\ShipmentStatus;
 use App\Exceptions\PackageDraftIncompleteException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
+use App\Filament\Concerns\ReleasesShipmentHold;
 use App\Filament\Resources\ShipmentResource;
 use App\Filament\Resources\ShippingRules\ShippingRuleResource;
 use App\Filament\Support\ResolveUnaccountedPurchaseAction;
 use App\Models\Client;
 use App\Models\ClientTaxRegistration;
 use App\Models\Package;
+use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
 use App\Services\Carriers\ShopifyAdapter;
@@ -51,6 +53,7 @@ class Ship extends Page
 {
     use NotifiesUser;
     use PrintsLabels;
+    use ReleasesShipmentHold;
 
     private const RATE_CACHE_SECONDS = 60;
 
@@ -435,8 +438,10 @@ class Ship extends Page
         }
 
         // Nothing is rated for a shipment with no method. The page shows the
-        // problem, and a method picker to whoever may edit the shipment.
-        if ($this->needsShippingMethod()) {
+        // problem, and a method picker to whoever may edit the shipment. Nor
+        // for one on hold or behind the validation gate: the purchase refuses
+        // it, so carriers are not asked until a Manager releases it.
+        if ($this->needsShippingMethod() || $this->floorBlockReason() !== null) {
             return;
         }
 
@@ -448,6 +453,7 @@ class Ship extends Page
      */
     private function rate(): void
     {
+        $this->purchaseError = null;
         $this->previewCustomsReadiness();
 
         try {
@@ -514,7 +520,7 @@ class Ship extends Page
                 ->icon('heroicon-o-arrow-path')
                 ->color('gray')
                 ->action(fn () => $this->refreshRates())
-                ->hidden(fn (): bool => $this->isShipped() || $this->needsShippingMethod()),
+                ->hidden(fn (): bool => $this->isShipped() || $this->needsShippingMethod() || $this->floorBlockReason() !== null),
             // Once the label is bought this page has nothing left to sell. It
             // stays open only when the label could not be printed, and the
             // one thing to offer then is another attempt at printing it.
@@ -526,7 +532,7 @@ class Ship extends Page
                 // The SHIP scan clicks this button, as F12 does, so a scan shows the same progress.
                 ->extraAttributes(['data-scan-command' => 'ship'])
                 ->hidden(fn (): bool => $this->isShipped())
-                ->disabled(fn (): bool => $this->selectedRateIndex === null && $this->selectedBlindOfferId === null),
+                ->disabled(fn (): bool => $this->floorBlockReason() !== null || ($this->selectedRateIndex === null && $this->selectedBlindOfferId === null)),
             // Settles an earlier purchase without a rate: none may come back
             // while one is unaccounted for, and Buy needs a selection.
             Action::make('checkEarlierPurchase')
@@ -547,6 +553,66 @@ class Ship extends Page
     public function isShipped(): bool
     {
         return $this->package?->status === PackageStatus::Shipped;
+    }
+
+    /**
+     * Why the open Shipment may not be shipped now: on hold, or waiting on
+     * address validation behind the gate (`shipment-holds/03`). Null when it may.
+     */
+    public function floorBlockReason(): ?string
+    {
+        return $this->package?->shipment?->activeFloorBlockReason();
+    }
+
+    private function floorBlockTitle(): string
+    {
+        return $this->package?->shipment?->isOnHold() ? 'Shipment On Hold' : 'Awaiting Address Validation';
+    }
+
+    protected function shipmentToRelease(): ?Shipment
+    {
+        return $this->package?->shipment;
+    }
+
+    /**
+     * Quote the package once nothing blocks it, as mount would have.
+     * Releasing the hold of one still waiting on validation leaves it blocked.
+     */
+    protected function afterShipmentReleased(Shipment $shipment): void
+    {
+        if ($this->isShipped()
+            || $shipment->status !== ShipmentStatus::Open
+            || $shipment->activeFloorBlockReason() !== null
+            || $this->needsShippingMethod()) {
+            return;
+        }
+
+        $this->rate();
+    }
+
+    /**
+     * Forget the rates and offers shown, and any choice among them.
+     */
+    private function clearRates(): void
+    {
+        $this->rateOptions = [];
+        $this->formRateOptionDescriptions = [];
+        $this->deliverByDate = null;
+        $this->allRatesLate = false;
+        $this->droppedRates = [];
+        $this->customsFindings = [];
+        $this->unratedSources = [];
+        $this->automationDecline = null;
+        $this->ruleTrace = [];
+        $this->hiddenOffers = null;
+        $this->specialServices = [];
+        $this->showNonMatchingRules = false;
+        $this->allRatesDroppedForCustomsTerms = false;
+        $this->blindPurchaseOffers = [];
+        $this->selectedRateIndex = null;
+        $this->selectedBlindOfferId = null;
+        $this->confirmedBlindPurchase = false;
+        $this->purchaseError = null;
     }
 
     public function needsShippingMethod(): bool
@@ -596,6 +662,12 @@ class Ship extends Page
         $shipment->update(['shipping_method_id' => $this->shippingMethodId]);
         $shipment->load('shippingMethod');
 
+        if ($this->floorBlockReason() !== null) {
+            $this->notifySuccess('Shipping Method Set', "{$shipment->shippingMethod->name} is set. Rates appear once the shipment is released.");
+
+            return;
+        }
+
         $this->notifySuccess('Shipping Method Set', "Rating with {$shipment->shippingMethod->name}.");
 
         $this->rate();
@@ -625,6 +697,15 @@ class Ship extends Page
     public function refreshRates(): void
     {
         if (! $this->package || $this->needsShippingMethod()) {
+            return;
+        }
+
+        // Held, or behind the gate, since the page was opened: drop the rates
+        // it showed rather than quote again for a purchase that is refused.
+        if ($this->floorBlockReason() !== null) {
+            $this->clearRates();
+            $this->notifyError($this->floorBlockTitle(), rtrim((string) $this->floorBlockReason(), '.').'. No rates are fetched until it is released.');
+
             return;
         }
 
@@ -830,6 +911,15 @@ class Ship extends Page
             return;
         }
 
+        // Held, or behind the gate, since rates were fetched: drop the rates and
+        // refuse before the blind-purchase confirmation or carrier call.
+        if ($this->floorBlockReason() !== null) {
+            $this->clearRates();
+            $this->notifyError($this->floorBlockTitle(), rtrim((string) $this->floorBlockReason(), '.').'. No label was bought; release it before buying a label.');
+
+            return;
+        }
+
         $blindOffer = $this->selectedBlindOfferId === null ? null : $this->selectedBlindOffer();
 
         if ($this->selectedBlindOfferId !== null && ! $blindOffer) {
@@ -892,6 +982,13 @@ class Ship extends Page
         $this->confirmedBlindPurchase = false;
 
         if (! $result->success) {
+            if ($this->package->shipment?->refresh()->activeFloorBlockReason() !== null) {
+                $this->clearRates();
+                $this->notifyError($result->title ?? $this->floorBlockTitle(), $result->message ?? 'No label was bought; release it before buying a label.');
+
+                return;
+            }
+
             // A stale offer is cured by asking again, so ask — the packer gets
             // a current list to choose from instead of an instruction to press
             // the button they just pressed. Never reached for an offer that was
@@ -937,6 +1034,13 @@ class Ship extends Page
         );
 
         if ($result === null) {
+            if ($this->floorBlockReason() !== null) {
+                $this->clearRates();
+                $this->notifySuccess('Nothing Was Bought', "{$seller} has no label for this package. Rates appear once the shipment is released.");
+
+                return;
+            }
+
             $this->notifySuccess('Nothing Was Bought', "{$seller} has no label for this package, so one can be bought now.");
 
             if ($this->takeRateRefresh()) {

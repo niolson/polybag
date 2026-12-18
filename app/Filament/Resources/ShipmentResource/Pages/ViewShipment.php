@@ -8,6 +8,7 @@ use App\Enums\AddressValidationOutcome;
 use App\Enums\Deliverability;
 use App\Enums\ShipmentStatus;
 use App\Enums\ValidationTrigger;
+use App\Filament\Concerns\ReleasesShipmentHold;
 use App\Filament\Resources\ShipmentResource;
 use App\Models\Shipment;
 use App\Services\GotenbergService;
@@ -17,13 +18,14 @@ use Filament\Actions;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
-use Filament\Schemas\Components\Callout;
 use Livewire\Attributes\On;
 use LogicException;
 use Throwable;
 
 class ViewShipment extends ViewRecord
 {
+    use ReleasesShipmentHold;
+
     protected static string $resource = ShipmentResource::class;
 
     protected string $view = 'filament.resources.shipment-resource.pages.view-shipment';
@@ -193,49 +195,6 @@ class ViewShipment extends ViewRecord
             });
     }
 
-    private function releaseHoldAction(): Actions\Action
-    {
-        return Actions\Action::make('releaseHold')
-            ->label(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Validation Gate')
-            ->icon('heroicon-o-play-circle')
-            ->color('gray')
-            ->visible(fn (): bool => $this->shipment()->status === ShipmentStatus::Open && $this->keptOffFloor())
-            ->authorize(fn (): bool => auth()->user()->can('hold', $this->shipment()))
-            ->modalHeading(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Validation Gate')
-            ->modalDescription(fn (): string => $this->shipment()->isOnHold()
-                ? 'On hold: '.($this->shipment()->hold_reason ?: 'no reason given').'. Releasing lets the floor pick, pack and ship it.'
-                : 'Address validation has not answered for this address yet. Releasing the gate accepts the address as it is: a later validation answer will not hold it.')
-            // What the person opened: releasing a hold someone else already
-            // released must not also let the Shipment past the gate.
-            ->fillForm(fn (): array => ['releasing_gate' => ! $this->shipment()->isOnHold()])
-            ->schema([
-                Forms\Components\Hidden::make('releasing_gate'),
-                Callout::make('This address needs review')
-                    ->warning()
-                    ->visible(fn (): bool => in_array($this->shipment()->deliverability, Deliverability::needsReview(), true))
-                    ->description(fn (): string => $this->shipment()->deliverability->getLabel()
-                        .($this->shipment()->validation_message ? ': '.$this->shipment()->validation_message : '.')),
-                Forms\Components\Textarea::make('note')
-                    ->label('Note')
-                    ->rows(2)
-                    ->maxLength(1000),
-            ])
-            ->modalSubmitActionLabel(fn (): string => $this->shipment()->isOnHold() ? 'Release Hold' : 'Release Gate')
-            ->action(function (array $data): void {
-                $service = app(ShipmentHoldService::class);
-                $changed = ($data['releasing_gate'] ?? false)
-                    ? $service->releaseValidationGate($this->shipment(), auth()->user(), $data['note'] ?? null)
-                    : $service->releaseHold($this->shipment(), auth()->user(), $data['note'] ?? null);
-                $this->record->refresh();
-
-                Notification::make()
-                    ->title($changed ? 'Released' : 'Nothing to release')
-                    ->body($changed ? null : 'Someone else changed this first. Check it and try again.')
-                    ->status($changed ? 'success' : 'warning')
-                    ->send();
-            });
-    }
-
     /**
      * Whether this Shipment is kept off the floor: on hold, or waiting behind
      * the address validation gate.
@@ -255,6 +214,11 @@ class ViewShipment extends ViewRecord
             ->where('shipment_id', $this->shipment()->id)
             ->whereNotNull('tote_code')
             ->exists() ?? false;
+    }
+
+    protected function shipmentToRelease(): ?Shipment
+    {
+        return $this->shipment();
     }
 
     private function shipment(): Shipment

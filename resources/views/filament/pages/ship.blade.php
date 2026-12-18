@@ -2,6 +2,10 @@
     <x-qz-tray />
 
     @if($package)
+        @if(! $this->isShipped())
+            @include('filament.components.shipment-floor-banner', ['shipment' => $package->shipment])
+        @endif
+
         <div
             x-data="{
                 _scanBuffer: '',
@@ -202,6 +206,21 @@
                                     The label is bought and stored on the package. If it did not print, fix the printer in Workstation Settings and use <strong>Reprint Label</strong>, or reprint it later from the Packages page. Buying another label for this package is not possible here.
                                 </p>
                             </div>
+                        </div>
+                    </x-filament::section>
+                @elseif($this->floorBlockReason() !== null)
+                    {{-- The purchase refuses a held or gated shipment, so no
+                         carrier is asked (`shipment-holds/03`). The banner
+                         above says why, and offers the release. --}}
+                    <x-filament::section data-testid="rates-held">
+                        <x-slot name="heading">Not Rated</x-slot>
+                        <div class="flex items-start gap-3">
+                            <x-filament::icon icon="heroicon-o-pause-circle" class="w-6 h-6 text-danger-500 flex-shrink-0" />
+                            <p class="text-sm text-gray-700 dark:text-gray-300">
+                                No rates are fetched and no label can be bought while this shipment is
+                                {{ $package->shipment->isOnHold() ? 'on hold' : 'awaiting address validation' }}.
+                                Rates appear here once it is released.
+                            </p>
                         </div>
                     </x-filament::section>
                 @elseif($this->needsShippingMethod())

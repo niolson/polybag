@@ -21,6 +21,7 @@ use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
 use App\Filament\Concerns\NotifiesUser;
 use App\Filament\Concerns\PrintsLabels;
+use App\Filament\Concerns\ReleasesShipmentHold;
 use App\Filament\Resources\PackageResource;
 use App\Models\BoxSize;
 use App\Models\Location;
@@ -49,6 +50,7 @@ class Pack extends Page
 {
     use NotifiesUser;
     use PrintsLabels;
+    use ReleasesShipmentHold;
 
     protected static string|BackedEnum|null $navigationIcon = 'heroicon-o-archive-box-arrow-down';
 
@@ -316,7 +318,7 @@ class Pack extends Page
      */
     public function addItemByScan(string $barcode): void
     {
-        if (! $this->shipment || ! $this->scanToAddMode) {
+        if (! $this->shipment || ! $this->scanToAddMode || $this->floorBlockReason() !== null) {
             return;
         }
 
@@ -389,6 +391,16 @@ class Pack extends Page
         // station while this page was open.
         if (! auth()->user()->can('reship', $this->shipment)) {
             $this->notifyError('Already Shipped', $this->alreadyShippedMessage());
+            $this->dispatch('shipping-error');
+
+            return;
+        }
+
+        // The draft save refuses it too; refusing here names the hold rather
+        // than calling the package not ready. It may have been held since mount.
+        if ($this->floorBlockReason() !== null) {
+            $this->syncFloorBlockState();
+            $this->notifyError($this->floorBlockTitle(), $this->floorBlockMessage());
             $this->dispatch('shipping-error');
 
             return;
@@ -490,6 +502,61 @@ class Pack extends Page
         }
 
         return DimensionalWeight::passiveHint($this->length, $this->width, $this->height, $this->weight);
+    }
+
+    /**
+     * Why the open Shipment may not be packed now: on hold, or waiting on
+     * address validation behind the gate (`shipment-holds/03`). Null when it may.
+     */
+    public function floorBlockReason(): ?string
+    {
+        return $this->shipment?->activeFloorBlockReason();
+    }
+
+    public function floorBlockTitle(): string
+    {
+        return $this->shipment?->isOnHold() ? 'Shipment On Hold' : 'Awaiting Address Validation';
+    }
+
+    /**
+     * What the packer is told when a scan or Ship is refused for the block.
+     */
+    public function floorBlockMessage(): string
+    {
+        return rtrim((string) $this->floorBlockReason(), '.')
+            .'. Nothing can be packed or shipped until it is released'
+            .(auth()->user()?->can('hold', $this->shipment) ? '.' : ': ask a manager to review it.');
+    }
+
+    protected function shipmentToRelease(): ?Shipment
+    {
+        return $this->shipment;
+    }
+
+    /**
+     * Packing picks up where it stopped once nothing blocks the Shipment.
+     * Releasing the hold of one still waiting on validation keeps it blocked
+     * and refreshes the reason shown in the browser.
+     */
+    protected function afterShipmentReleased(Shipment $shipment): void
+    {
+        if ($shipment->status !== ShipmentStatus::Open) {
+            return;
+        }
+
+        $this->syncFloorBlockState();
+    }
+
+    private function syncFloorBlockState(): void
+    {
+        $blocked = $this->floorBlockReason() !== null;
+
+        $this->dispatch(
+            'pack-floor-block-updated',
+            blocked: $blocked,
+            title: $blocked ? $this->floorBlockTitle() : null,
+            message: $blocked ? $this->floorBlockMessage() : null,
+        );
     }
 
     private function alreadyShippedMessage(): string
