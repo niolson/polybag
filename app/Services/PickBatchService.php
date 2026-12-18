@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DataTransferObjects\PackSlips\PackSlipRun;
 use App\DataTransferObjects\PickBatchPreview;
 use App\DataTransferObjects\WaveFilters;
+use App\DataTransferObjects\WaveHoldCounts;
 use App\Enums\PickBatchStatus;
 use App\Enums\PickingStatus;
 use App\Enums\ShipmentStatus;
@@ -25,7 +26,8 @@ class PickBatchService
 
     /**
      * Create a pick batch from a pre-selected collection of shipments.
-     * Silently skips any that are not in 'pending' picking status.
+     * Silently skips any that are not open and pending picking, or that are kept
+     * off the floor (on hold, or waiting on address validation behind the gate).
      *
      * @param  Collection<int, Shipment>  $shipments
      */
@@ -42,6 +44,7 @@ class PickBatchService
                 ->whereKey($shipmentIds)
                 ->where('picking_status', PickingStatus::Pending)
                 ->where('status', ShipmentStatus::Open)
+                ->readyForFloor()
                 ->when($clientId, fn ($query) => $query->where('client_id', $clientId))
                 ->lockForUpdate()
                 ->get()
@@ -104,8 +107,9 @@ class PickBatchService
 
     /**
      * What a batch generated now from the wave would draw on: every pending
-     * Shipment in it, how many are past their ship-by date or due today, and the
-     * oldest order time, in the default location's timezone.
+     * Shipment in it, how many are past their ship-by date or due today, the
+     * oldest order time, in the default location's timezone, and how many it
+     * leaves off on hold or awaiting address validation.
      */
     public function preview(WaveFilters $filters): PickBatchPreview
     {
@@ -126,6 +130,7 @@ class PickBatchService
             oldestOrderedAt: $row->oldest === null
                 ? null
                 : CarbonImmutable::parse($row->oldest, config('app.timezone'))->setTimezone(Location::timezone()),
+            leftOff: WaveHoldCounts::among($this->pendingInWaveAnyHold($filters)),
         );
     }
 
@@ -149,9 +154,21 @@ class PickBatchService
     }
 
     /**
+     * Open Shipments pending picking in the wave that may go to the floor.
+     *
      * @return Builder<Shipment>
      */
     private function pendingInWave(WaveFilters $filters): Builder
+    {
+        return $this->pendingInWaveAnyHold($filters)->readyForFloor();
+    }
+
+    /**
+     * Open Shipments pending picking in the wave, held or not.
+     *
+     * @return Builder<Shipment>
+     */
+    private function pendingInWaveAnyHold(WaveFilters $filters): Builder
     {
         return Shipment::query()
             ->where('shipments.picking_status', PickingStatus::Pending)

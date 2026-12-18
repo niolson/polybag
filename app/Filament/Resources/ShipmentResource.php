@@ -90,6 +90,8 @@ class ShipmentResource extends Resource
      * The URL of the Shipments list on its Open tab, narrowed by any of its
      * filters given. Every link to open Shipments is built here, so none can
      * name a filter the list does not read.
+     *
+     * @param  self::HOLD_STATUS_*|null  $holdStatus
      */
     public static function openShipmentsUrl(
         ?int $clientId = null,
@@ -99,7 +101,7 @@ class ShipmentResource extends Resource
         ?Deliverability $deliverability = null,
         bool $withoutChannel = false,
         bool $withoutShippingMethod = false,
-        ?bool $onHold = null,
+        ?string $holdStatus = null,
         bool $addressConfirmed = false,
     ): string {
         $parameters = ['status_tab' => ShipmentStatus::Open->value];
@@ -112,7 +114,7 @@ class ShipmentResource extends Resource
             'deliverability' => $deliverability === null ? null : ['value' => $deliverability->value],
             'no_channel' => $withoutChannel ? ['isActive' => true] : null,
             'needs_shipping_method' => $withoutShippingMethod ? ['isActive' => true] : null,
-            'hold_status' => $onHold === null ? null : ['value' => $onHold ? self::HOLD_STATUS_HELD : self::HOLD_STATUS_NOT_HELD],
+            'hold_status' => $holdStatus === null ? null : ['value' => $holdStatus],
             'held_address_confirmed' => $addressConfirmed ? ['isActive' => true] : null,
         ], fn (?array $filter): bool => $filter !== null);
 
@@ -1081,9 +1083,17 @@ class ShipmentResource extends Resource
                     ->visible(fn (): bool => app(SettingsService::class)->get('picking_enabled', false))
                     ->requiresConfirmation()
                     ->modalHeading('Create Pick Batch')
-                    ->modalDescription('Create a pick batch from the selected shipments. Only open shipments with pending picking status will be included.')
+                    ->modalDescription('Create a pick batch from the selected shipments. Only open shipments with pending picking status that are not on hold or awaiting address validation will be included.')
                     ->modalSubmitActionLabel('Create Batch')
                     ->action(function (Collection $records): void {
+                        // Counted for the message only: the service skips these
+                        // under its own lock either way.
+                        $pending = Shipment::query()
+                            ->whereKey($records->modelKeys())
+                            ->where('status', ShipmentStatus::Open)
+                            ->where('picking_status', PickingStatus::Pending);
+                        $keptOffFloor = (clone $pending)->count() - (clone $pending)->readyForFloor()->count();
+
                         try {
                             $batch = app(PickBatchService::class)->createFromShipments(
                                 $records,
@@ -1103,10 +1113,20 @@ class ShipmentResource extends Resource
                             Notification::make()
                                 ->warning()
                                 ->title('No eligible shipments')
-                                ->body('Only open shipments with pending picking status can be added to a pick batch.')
+                                ->body($keptOffFloor > 0
+                                    ? "{$keptOffFloor} ".str('shipment')->plural($keptOffFloor).' on hold or awaiting address validation. Release them to pick them.'
+                                    : 'Only open shipments with pending picking status that are not on hold or awaiting address validation can be added to a pick batch.')
                                 ->send();
 
                             return;
+                        }
+
+                        if ($keptOffFloor > 0) {
+                            Notification::make()
+                                ->warning()
+                                ->title("{$keptOffFloor} ".str('shipment')->plural($keptOffFloor).' left out')
+                                ->body('On hold or awaiting address validation. Release them to pick them.')
+                                ->send();
                         }
 
                         redirect(PickBatchResource::getUrl('view', ['record' => $batch]));

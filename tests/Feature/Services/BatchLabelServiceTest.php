@@ -6,6 +6,7 @@ use App\Enums\LabelBatchItemStatus;
 use App\Enums\LabelBatchStatus;
 use App\Enums\PackageStatus;
 use App\Enums\PickingStatus;
+use App\Enums\ShipmentStatus;
 use App\Jobs\GenerateLabelJob;
 use App\Models\BoxSize;
 use App\Models\Carrier;
@@ -49,6 +50,32 @@ it('marks already-shipped shipments as ineligible', function (): void {
     expect($result->eligible)->toBeEmpty()
         ->and($result->ineligible)->toHaveCount(1)
         ->and($result->ineligible->first()['reason'])->toBe('Already shipped');
+});
+
+it('marks a held shipment ineligible with its hold reason', function (): void {
+    $shipment = Shipment::factory()->held('Fraud review')->create();
+    ShipmentItem::factory()->create(['shipment_id' => $shipment->id]);
+
+    $result = $this->service->validateShipmentsForBatch(collect([$shipment]));
+
+    expect($result->eligible)->toBeEmpty()
+        ->and($result->ineligible->first()['reason'])->toBe('On hold: Fraud review');
+});
+
+it('marks a shipment awaiting address validation ineligible only while the gate is on', function (): void {
+    $shipment = Shipment::factory()->awaitingValidation()->create();
+    ShipmentItem::factory()->create(['shipment_id' => $shipment->id]);
+
+    expect($this->service->validateShipmentsForBatch(collect([$shipment]))->eligible)->toHaveCount(1);
+
+    app(SettingsService::class)->set('address_validation_gate_enabled', true, 'boolean');
+
+    $result = $this->service->validateShipmentsForBatch(collect([$shipment]));
+
+    expect($result->eligible)->toBeEmpty()
+        ->and($result->ineligible->first()['reason'])->toBe('Awaiting address validation');
+
+    app(SettingsService::class)->clearCache();
 });
 
 it('marks Amazon-fulfilled (FBA) shipments as ineligible', function (): void {
@@ -550,4 +577,42 @@ it('starts no batch when an overlapping run took every Shipment', function (): v
         ->and($second->skipped)->toHaveCount(1)
         ->and(LabelBatch::count())->toBe(1);
     Bus::assertBatchCount(1);
+});
+
+it('skips a Shipment held after validation, and drafts nothing for it', function (): void {
+    Bus::fake();
+    $user = User::factory()->admin()->create();
+    $boxSize = BoxSize::factory()->create();
+    $heldSince = batchableShipment();
+    $other = batchableShipment();
+
+    // Validation passed; then a manager held it before the batch drafted it.
+    Shipment::whereKey($heldSince->id)->update(['on_hold' => true, 'hold_reason' => 'Customer called']);
+
+    $result = $this->service->createBatch(collect([$heldSince, $other]), $boxSize, $user, 'pdf', null);
+
+    expect($result->skipped)->toHaveCount(1)
+        ->and($result->skipped->first()['shipment']->id)->toBe($heldSince->id)
+        ->and($result->skipped->first()['reason'])->toBe('On hold: Customer called')
+        ->and($result->batch->items()->sole()->shipment_id)->toBe($other->id)
+        ->and(Package::where('shipment_id', $heldSince->id)->exists())->toBeFalse();
+});
+
+it('does not skip a held order closed after validation for its stale hold', function (): void {
+    Bus::fake();
+    $user = User::factory()->admin()->create();
+    $boxSize = BoxSize::factory()->create();
+    $shipment = batchableShipment();
+
+    // Held, then cancelled: closing keeps the hold fields.
+    Shipment::whereKey($shipment->id)->update([
+        'on_hold' => true,
+        'hold_reason' => 'Customer called',
+        'status' => ShipmentStatus::Cancelled,
+    ]);
+
+    $result = $this->service->createBatch(collect([$shipment]), $boxSize, $user, 'pdf', null);
+
+    // Left to the purchase, which refuses it as cancelled.
+    expect($result->skipped)->toBeEmpty();
 });

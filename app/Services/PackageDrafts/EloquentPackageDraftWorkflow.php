@@ -13,6 +13,7 @@ use App\DataTransferObjects\PackageDrafts\PackageDraftSnapshot;
 use App\DataTransferObjects\PackageDrafts\ReadyPackageDraft;
 use App\Enums\PackageDraftState;
 use App\Enums\PackageStatus;
+use App\Enums\ShipmentStatus;
 use App\Events\PackageCreated;
 use App\Exceptions\PackageDraftIncompleteException;
 use App\Exceptions\PackageDraftInvalidException;
@@ -117,6 +118,14 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
 
         return DB::transaction(function () use ($shipment, $draftInput, $options): ReadyPackageDraft {
             $lockedShipment = $this->lockShipment($shipment);
+
+            // Batch Ship validated before the lock: a person or address
+            // validation may have held the order since. Open only: a closed
+            // order keeps its hold fields, and is refused for being closed.
+            if ($lockedShipment->status === ShipmentStatus::Open
+                && ($reason = $lockedShipment->keptOffFloorReason())) {
+                throw new PackageDraftInvalidException($reason);
+            }
 
             $existingDraft = $this->activeDraftFor($lockedShipment, lock: true);
 

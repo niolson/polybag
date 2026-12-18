@@ -2,6 +2,7 @@
 
 namespace App\DataTransferObjects;
 
+use App\Enums\DeliverabilityGroup;
 use App\Enums\OrderShape;
 use App\Enums\ShipByDue;
 
@@ -24,6 +25,7 @@ final readonly class WaveFilters
         public array $shippingMethodIds = [],
         public ?ShipByDue $shipByDue = null,
         public ?OrderShape $orderShape = null,
+        public ?DeliverabilityGroup $deliverability = null,
     ) {}
 
     /**

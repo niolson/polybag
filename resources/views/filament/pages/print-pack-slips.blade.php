@@ -44,5 +44,7 @@
         </p>
     @endif
 
+    @include('filament.pages.partials.wave-hold-notice', ['counts' => $this->leftOffForHolds()])
+
     {{ $this->table }}
 </x-filament-panels::page>

@@ -4,7 +4,7 @@ namespace App\Filament\Resources\ShipmentResource\Pages;
 
 use App\DataTransferObjects\ShipmentContents\ContentsMakeup;
 use App\DataTransferObjects\ShipmentContents\ContentsSummary;
-use App\Enums\Deliverability;
+use App\Enums\DeliverabilityGroup;
 use App\Enums\ShipmentStatus;
 use App\Filament\Concerns\KeepsStatusTabInStepWithStatusFilter;
 use App\Filament\Resources\ShipmentResource;
@@ -30,11 +30,11 @@ class ListShipments extends ListRecords
         handleTableFilterUpdates as private handleStatusFilterUpdates;
     }
 
-    public const DELIVERABILITY_TAB_CONFIRMED = 'confirmed';
+    public const DELIVERABILITY_TAB_CONFIRMED = DeliverabilityGroup::Confirmed->value;
 
-    public const DELIVERABILITY_TAB_NEEDS_REVIEW = 'needs_review';
+    public const DELIVERABILITY_TAB_NEEDS_REVIEW = DeliverabilityGroup::NeedsReview->value;
 
-    public const DELIVERABILITY_TAB_NOT_CHECKED = 'not_checked';
+    public const DELIVERABILITY_TAB_NOT_CHECKED = DeliverabilityGroup::NotChecked->value;
 
     protected static string $resource = ShipmentResource::class;
 
@@ -326,11 +326,6 @@ class ListShipments extends ListRecords
             return $query;
         }
 
-        return match ($this->activeDeliverabilityTab) {
-            self::DELIVERABILITY_TAB_CONFIRMED => $query->whereIn('deliverability', Deliverability::confirmed()),
-            self::DELIVERABILITY_TAB_NEEDS_REVIEW => $query->whereIn('deliverability', Deliverability::needsReview()),
-            self::DELIVERABILITY_TAB_NOT_CHECKED => $query->where('deliverability', Deliverability::NotChecked),
-            default => $query,
-        };
+        return DeliverabilityGroup::fromState($this->activeDeliverabilityTab)?->apply($query) ?? $query;
     }
 }

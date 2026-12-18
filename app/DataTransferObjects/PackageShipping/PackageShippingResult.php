@@ -130,6 +130,21 @@ readonly class PackageShippingResult
     }
 
     /**
+     * The order is kept off the floor: on hold, or waiting on address
+     * validation behind the gate. Only a person releases it, so nothing is
+     * bought unattended. Leaves the package intact for once it is released.
+     */
+    public static function shipmentKeptOffFloor(string $reason): self
+    {
+        return new self(
+            success: false,
+            title: 'Shipment Held',
+            message: rtrim($reason, '.').'. No label was bought; a manager can release it.',
+            leavePackageIntact: true,
+        );
+    }
+
+    /**
      * The order was cancelled, so nothing may be bought for it
      * (`order-reconciliation/02`). Leaves the package intact, to be unpacked.
      */

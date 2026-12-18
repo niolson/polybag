@@ -609,6 +609,30 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
     }
 
     /**
+     * Refuses a Package whose Shipment is on hold, or waiting on address
+     * validation behind the gate. Read from the database: a person or address
+     * validation may have held the order since the batch or page loaded it.
+     *
+     * Steps aside for a Package that already has its Label, as
+     * {@see notReadyToShip()} does, so the purchase reports that instead of
+     * saying nothing was bought.
+     */
+    private function keptOffFloor(Package $package): ?PackageShippingResult
+    {
+        if (Package::whereKey($package->id)->where('status', PackageStatus::Shipped)->exists()) {
+            return null;
+        }
+
+        $reason = Shipment::query()
+            ->whereKey($package->shipment_id)
+            ->where('status', ShipmentStatus::Open)
+            ->first(['id', 'status', 'on_hold', 'hold_reason', 'awaiting_validation'])
+            ?->keptOffFloorReason();
+
+        return $reason === null ? null : PackageShippingResult::shipmentKeptOffFloor($reason);
+    }
+
+    /**
      * The settle step a purchase runs first, on its own — *Ask again* on
      * the package page (`postage-source-split/16`).
      *
@@ -777,6 +801,13 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         // label on a package that already has one.
         if (($stored = Package::query()->find($package->id)) && $stored->status === PackageStatus::Shipped) {
             return PackageShippingResult::alreadyShipped($stored->tracking_number);
+        }
+
+        // Checked again under the purchase lock, attended or not: a hold placed
+        // while rates were fetched still stops the buy. Holding does not take
+        // this lock, so one placed during the carrier's purchase call is not.
+        if ($refusal = $this->keptOffFloor($package)) {
+            return $refusal;
         }
 
         // Nothing is bought for a shipment with no shipping method, whatever a
@@ -1115,6 +1146,12 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         if ($request->fromBatch
             && Shipment::query()->whereKey($package->shipment_id)->where('status', ShipmentStatus::Shipped)->exists()) {
             return PackageShippingResult::shipmentShippedSinceBatch();
+        }
+
+        // Before any quote, so a held order costs no rating; checked again
+        // right before the buy.
+        if ($refusal = $this->keptOffFloor($package)) {
+            return $refusal;
         }
 
         // Before any quote: a shipment with no method is not rated, and the

@@ -1,6 +1,8 @@
 <?php
 
 use App\DataTransferObjects\WaveFilters;
+use App\Enums\Deliverability;
+use App\Enums\DeliverabilityGroup;
 use App\Enums\OrderShape;
 use App\Enums\PickingStatus;
 use App\Enums\Role;
@@ -472,4 +474,45 @@ it('reads each option list once per request', function (): void {
     $reads = 0;
     Livewire::withQueryParams(['filters' => ['channel' => ['values' => ['999999']]]])->test(PrintPackSlips::class);
     expect($reads)->toBe(1);
+});
+
+// --- Deliverability ---
+
+it('filters by deliverability group, as the Shipments list tabs group it', function (): void {
+    $deliverable = waveShipment(['deliverability' => Deliverability::Yes]);
+    $verified = waveShipment(['deliverability' => Deliverability::Verified]);
+    $partial = waveShipment(['deliverability' => Deliverability::Partial]);
+    $unverified = waveShipment(['deliverability' => Deliverability::Unverified]);
+    $undeliverable = waveShipment(['deliverability' => Deliverability::No]);
+    $notChecked = waveShipment(['deliverability' => Deliverability::NotChecked]);
+
+    expect(waveIds(new WaveFilters(deliverability: DeliverabilityGroup::Confirmed)))->toBe([$deliverable->id, $verified->id])
+        ->and(waveIds(new WaveFilters(deliverability: DeliverabilityGroup::NeedsReview)))->toBe([$partial->id, $unverified->id, $undeliverable->id])
+        ->and(waveIds(new WaveFilters(deliverability: DeliverabilityGroup::NotChecked)))->toBe([$notChecked->id])
+        ->and(waveIds(new WaveFilters))->toHaveCount(6);
+});
+
+it('generates a batch from confirmed addresses only', function (): void {
+    $confirmed = waveShipment(['deliverability' => Deliverability::Yes]);
+    waveShipment(['deliverability' => Deliverability::Partial]);
+    waveShipment(['deliverability' => Deliverability::NotChecked]);
+
+    Livewire::test(GeneratePickBatch::class)
+        ->fillForm(['deliverability' => DeliverabilityGroup::Confirmed->value])
+        ->assertSeeText('1 pending order matches')
+        ->call('generate')
+        ->assertHasNoErrors();
+
+    expect(PickBatch::sole()->pickBatchShipments()->pluck('shipment_id')->all())->toBe([$confirmed->id]);
+});
+
+it('filters the pack slip queue by deliverability group', function (): void {
+    $confirmed = waveShipment(['deliverability' => Deliverability::Verified]);
+    $review = waveShipment(['deliverability' => Deliverability::Unverified]);
+    $notChecked = waveShipment(['deliverability' => Deliverability::NotChecked]);
+
+    Livewire::test(PrintPackSlips::class)
+        ->filterTable('deliverability', DeliverabilityGroup::NeedsReview->value)
+        ->assertCanSeeTableRecords([$review])
+        ->assertCanNotSeeTableRecords([$confirmed, $notChecked]);
 });

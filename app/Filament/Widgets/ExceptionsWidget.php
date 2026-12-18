@@ -125,10 +125,10 @@ class ExceptionsWidget extends Widget
                 'active' => $counts['on_hold'] > 0,
                 'severity' => 'warning',
                 'icon' => 'heroicon-m-pause-circle',
-                'url' => ShipmentResource::openShipmentsUrl(onHold: true),
+                'url' => ShipmentResource::openShipmentsUrl(holdStatus: ShipmentResource::HOLD_STATUS_HELD),
                 'secondary' => $counts['on_hold_address_confirmed'] > 0 ? [
                     'text' => number_format($counts['on_hold_address_confirmed']).' now '.($counts['on_hold_address_confirmed'] === 1 ? 'has' : 'have').' a confirmed address',
-                    'url' => ShipmentResource::openShipmentsUrl(onHold: true, addressConfirmed: true),
+                    'url' => ShipmentResource::openShipmentsUrl(holdStatus: ShipmentResource::HOLD_STATUS_HELD, addressConfirmed: true),
                 ] : null,
             ],
             'needs_shipping_method' => [

@@ -64,6 +64,10 @@ class BatchLabelService
             return 'Shipment cancelled';
         }
 
+        if ($reason = $shipment->keptOffFloorReason()) {
+            return $reason;
+        }
+
         if ($shipment->isAmazonFulfilled()) {
             return 'Fulfilled by Amazon (FBA)';
         }

@@ -7,6 +7,7 @@ use App\Enums\AddressValidationOutcome;
 use App\Enums\AddressValidator;
 use App\Enums\AppMode;
 use App\Enums\Deliverability;
+use App\Enums\DeliverabilityGroup;
 use App\Enums\DutiesTerms;
 use App\Enums\OrderShape;
 use App\Enums\PackageStatus;
@@ -478,7 +479,8 @@ class Shipment extends Model
             ->when($filters->channelIds !== [], fn (Builder $query): Builder => $query->whereIn('shipments.channel_id', $filters->channelIds))
             ->when($filters->shippingMethodIds !== [], fn (Builder $query): Builder => $query->whereIn('shipments.shipping_method_id', $filters->shippingMethodIds))
             ->when($filters->shipByDue, fn (Builder $query, ShipByDue $due): Builder => $due->apply($query))
-            ->when($filters->orderShape, fn (Builder $query, OrderShape $shape): Builder => $shape->apply($query));
+            ->when($filters->orderShape, fn (Builder $query, OrderShape $shape): Builder => $shape->apply($query))
+            ->when($filters->deliverability, fn (Builder $query, DeliverabilityGroup $group): Builder => $group->apply($query));
     }
 
     /**
@@ -621,6 +623,20 @@ class Shipment extends Model
     }
 
     /**
+     * Why this Shipment is kept off the floor, or null when it is not: on hold,
+     * or waiting on address validation while the gate is on. Read the status
+     * first: closing keeps the hold fields.
+     */
+    public function keptOffFloorReason(): ?string
+    {
+        return match (true) {
+            $this->isOnHold() => 'On hold: '.($this->hold_reason ?: 'no reason given'),
+            $this->waitsForValidation() => 'Awaiting address validation',
+            default => null,
+        };
+    }
+
+    /**
      * Whether this open Shipment waits behind the address validation gate.
      */
     public function hasActiveValidationGate(): bool
@@ -644,6 +660,25 @@ class Shipment extends Model
         }
 
         return $query;
+    }
+
+    /**
+     * Shipments kept off the floor only by the address validation gate: not on
+     * hold, waiting on validation, and only while the gate is on. With it off
+     * this matches nothing.
+     *
+     * @param  Builder<Shipment>  $query
+     * @return Builder<Shipment>
+     */
+    public function scopeBehindValidationGate(Builder $query): Builder
+    {
+        if (! app(SettingsService::class)->addressValidationGateEnabled()) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query
+            ->where($query->qualifyColumn('on_hold'), false)
+            ->where($query->qualifyColumn('awaiting_validation'), true);
     }
 
     /**

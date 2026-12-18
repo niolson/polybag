@@ -4,6 +4,7 @@ namespace App\Services\PackSlips;
 
 use App\DataTransferObjects\PackSlips\PackSlipRun;
 use App\DataTransferObjects\WaveFilters;
+use App\DataTransferObjects\WaveHoldCounts;
 use App\Enums\PackSlipQueueTab;
 use App\Enums\PickBatchStatus;
 use App\Enums\ShipmentStatus;
@@ -118,8 +119,24 @@ class PackSlipQueue
     }
 
     /**
+     * Shipments that would be on the tab but are kept off the floor: on hold, or
+     * waiting on address validation while the gate is on. One in an in-progress
+     * pick batch is not counted: its slip belongs to the batch.
+     */
+    public function leftOffForHolds(
+        WaveFilters $filters = new WaveFilters,
+        PackSlipQueueTab $tab = PackSlipQueueTab::NotPrinted,
+    ): WaveHoldCounts {
+        return WaveHoldCounts::among(
+            $this->anyHoldInStates($tab, $filters)
+                ->whereDoesntHave('pickBatchShipments', $this->inActiveBatch(...)),
+        );
+    }
+
+    /**
      * The given Shipments as a run for the paper: grouped by Client in name order,
-     * in work order within each Client. Shipments no longer open are dropped.
+     * in work order within each Client. Shipments no longer open, or kept off the
+     * floor since they were chosen, are dropped.
      *
      * @param  array<int, int>  $shipmentIds
      */
@@ -129,6 +146,7 @@ class PackSlipQueue
             Shipment::query()
                 ->whereKey($shipmentIds)
                 ->where('status', ShipmentStatus::Open)
+                ->readyForFloor()
         )
             ->with('client:id,name')
             ->get(['shipments.id', 'shipments.client_id']);
@@ -157,11 +175,24 @@ class PackSlipQueue
     }
 
     /**
-     * Open Shipments whose slip is in one of the tab's states, filtered.
+     * Open Shipments whose slip is in one of the tab's states, filtered, that may
+     * go to the floor. A held order's slip is not printed or reprinted until a
+     * person releases it.
      *
      * @return Builder<Shipment>
      */
     private function inStates(PackSlipQueueTab $tab, WaveFilters $filters): Builder
+    {
+        return $this->anyHoldInStates($tab, $filters)->readyForFloor();
+    }
+
+    /**
+     * Open Shipments whose slip is in one of the tab's states, filtered, held or
+     * not.
+     *
+     * @return Builder<Shipment>
+     */
+    private function anyHoldInStates(PackSlipQueueTab $tab, WaveFilters $filters): Builder
     {
         return Shipment::query()
             ->where('shipments.status', ShipmentStatus::Open)
