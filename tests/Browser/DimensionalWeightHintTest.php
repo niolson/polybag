@@ -18,20 +18,35 @@ beforeEach(function (): void {
 });
 
 /**
- * The hint's text, or null while it is hidden. Alpine applies x-show and x-text
- * from its own effect queue, which can run after nextTick resolves, so wait a
- * macrotask before reading the DOM.
+ * Assert the hint's text, or that it is hidden when `$expected` is null. Alpine
+ * applies x-show and x-text from its own effect queue, so poll the DOM until the
+ * hint has shown the expected state for a few consecutive reads, and fail with
+ * the last state seen if it never settles there.
  */
-function dimHintText(mixed $page, string $testId): ?string
+function expectDimHint(mixed $page, string $testId, ?string $expected): void
 {
-    return $page->script(<<<JS
+    $expectedJson = json_encode($expected);
+
+    $observed = $page->script(<<<JS
         (async () => {
-            await Alpine.nextTick();
-            await new Promise((resolve) => setTimeout(resolve, 50));
-            const hint = document.querySelector('[data-testid="{$testId}"]');
-            return hint && hint.offsetParent !== null ? hint.innerText.trim() : null;
+            const expected = {$expectedJson};
+            const read = () => {
+                const hint = document.querySelector('[data-testid="{$testId}"]');
+                return hint && hint.offsetParent !== null ? hint.innerText.trim() : null;
+            };
+            const deadline = performance.now() + 5000;
+            let observed = read();
+            let settledReads = 0;
+            while (settledReads < 3 && performance.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+                observed = read();
+                settledReads = observed === expected ? settledReads + 1 : 0;
+            }
+            return observed;
         })()
     JS);
+
+    expect($observed)->toBe($expected);
 }
 
 function setPackMeasurements(mixed $page, string $weight, string $length, string $width, string $height): void
@@ -82,18 +97,18 @@ it('updates the Pack hint as weight and dimensions change, and hides it for a fl
     $page->assertSeeIn('[data-testid="box-name"]', '10x8x6');
 
     setPackMeasurements($page, '2.55', '10', '8', '6');
-    expect(dimHintText($page, 'pack-dim-hint'))->toBe('DIM 4 lb (÷139, not USPS)');
+    expectDimHint($page, 'pack-dim-hint', 'DIM 4 lb (÷139, not USPS)');
 
     setPackMeasurements($page, '3.50', '10', '8', '6');
-    expect(dimHintText($page, 'pack-dim-hint'))->toBeNull();
+    expectDimHint($page, 'pack-dim-hint', null);
 
     setPackMeasurements($page, '5', '14', '12', '12');
-    expect(dimHintText($page, 'pack-dim-hint'))->toBe('DIM 15 lb (÷139)');
+    expectDimHint($page, 'pack-dim-hint', 'DIM 15 lb (÷139)');
 
     $page->fill($scanInput, ScanCode::forBoxSize($flatRate))->keys($scanInput, 'Enter');
     $page->assertSeeIn('[data-testid="box-name"]', 'USPS Medium Flat Rate Box');
     setPackMeasurements($page, '1', '11.25', '8.75', '6');
-    expect(dimHintText($page, 'pack-dim-hint'))->toBeNull();
+    expectDimHint($page, 'pack-dim-hint', null);
 
     $page->assertNoJavaScriptErrors();
 });
@@ -109,22 +124,22 @@ it('updates the Manual Ship hint as the form changes, and hides it for a flat-ra
     $page = visit('/manual-ship');
     $page->assertSee('Manual Ship');
 
-    expect(dimHintText($page, 'manual-ship-dim-hint'))->toBeNull();
+    expectDimHint($page, 'manual-ship-dim-hint', null);
 
     setManualShipData($page, 'length', '10');
     setManualShipData($page, 'width', '8');
     setManualShipData($page, 'height', '6');
     setManualShipData($page, 'weight', '2.55');
-    expect(dimHintText($page, 'manual-ship-dim-hint'))->toBe('DIM 4 lb (÷139, not USPS)');
+    expectDimHint($page, 'manual-ship-dim-hint', 'DIM 4 lb (÷139, not USPS)');
 
     setManualShipData($page, 'length', '14');
     setManualShipData($page, 'width', '12');
     setManualShipData($page, 'height', '12');
     setManualShipData($page, 'weight', '5');
-    expect(dimHintText($page, 'manual-ship-dim-hint'))->toBe('DIM 15 lb (÷139)');
+    expectDimHint($page, 'manual-ship-dim-hint', 'DIM 15 lb (÷139)');
 
     setManualShipData($page, 'box_size_id', (string) $flatRate->id);
-    expect(dimHintText($page, 'manual-ship-dim-hint'))->toBeNull();
+    expectDimHint($page, 'manual-ship-dim-hint', null);
 
     $page->assertNoJavaScriptErrors();
 });
