@@ -11,13 +11,13 @@
     "dev": "vite"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "~1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
     "axios": "^1.22.0",
     "concurrently": "^10.1.0",
     "laravel-vite-plugin": "^3.2.1",
-    "playwright": "^1.65.2",
+    "playwright": "~1.65.2",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.2"
   },

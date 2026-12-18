@@ -518,21 +518,21 @@ The package versions below reflect the lockfiles. Check `composer.lock` and
 when dependencies change.
 
 - php - 8.4
-- filament/filament (FILAMENT) - v5.12.6
+- filament/filament (FILAMENT) - v5.12.7
 - laravel/framework (LARAVEL) - v13.48.0
 - laravel/prompts (PROMPTS) - v0.3.29
 - laravel/scout (SCOUT) - v11.11.0
 - laravel/socialite (SOCIALITE) - v5.33.0
 - livewire/livewire (LIVEWIRE) - v4.4.13
 - larastan/larastan (LARASTAN) - v3.16.0
-- laravel/boost (BOOST) - v2.11.1
-- laravel/mcp (MCP) - v1.3.0
+- laravel/boost (BOOST) - v2.11.2
+- laravel/mcp (MCP) - v1.4.0
 - laravel/pail (PAIL) - v1.3.0
-- laravel/pint (PINT) - v1.32.3
+- laravel/pint (PINT) - v1.33.0
 - laravel/sail (SAIL) - v1.72.0
 - pestphp/pest (PEST) - v5.4.0
 - phpunit/phpunit (PHPUNIT) - v13.4.7
-- rector/rector (RECTOR) - v2.9.5
+- rector/rector (RECTOR) - v2.9.7
 - saloonphp/laravel-plugin (SALOON_LARAVEL) - v5.0.2
 - saloonphp/saloon (SALOON) - v4.5.3
 - guzzlehttp/guzzle (GUZZLE) - v8.8.1
