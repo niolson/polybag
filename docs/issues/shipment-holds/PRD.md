@@ -139,10 +139,12 @@ released is never put back for the same address (see decision 3).
   linking to all held or validation-gated open orders, and add the grouped
   `Deliverability` filter to `WaveFilters`.
 - **Scan & Pack (`Pack`) and Ship (`Ship`):**
-  - **Held / waiting for validation:** Hard-blocked for Packers (cannot save a Package
-    Draft, auto-ship, or buy a label). Managers and Admins see the hold banner plus inline
-    **Release Hold** and **Edit Address** actions.
-  - **Not held, `Deliverability::needsReview()`:** Non-blocking amber warning banner showing
+  - **Held / waiting for validation:** Hard-blocked for every role: nobody can save a
+    Package Draft, auto-ship, or buy a label until the Shipment is released. Packers see the
+    hold banner and are told to ask a Manager; Managers and Admins see it plus inline
+    **Release Hold** / **Release Validation Gate** (two separate actions) and **Edit
+    Address**.
+  - **Not held, `Deliverability::needsReview()`:** Non-blocking warning banner showing
     the deliverability badge, `validation_message`, and an edit link so missing suites or
     unconfirmed addresses are caught before sealing the box.
 - **In-progress Pick Batches:** Holding an already-batched Shipment does not alter tote
@@ -192,5 +194,5 @@ row. If a real third hold source appears that needs its own release semantics, m
 
 1. [`01-shipment-holds-core-and-shipments-ui.md`](issues/01-shipment-holds-core-and-shipments-ui.md) — Schema, `ShipmentHoldService`, audit logging, Shipments list/view UI, and Dashboard `ExceptionsWidget` card.
 2. [`02-wave-queues-and-batch-ship-enforcement.md`](issues/02-wave-queues-and-batch-ship-enforcement.md) — `readyForFloor()` in `PickBatchService`, `PackSlipQueue`, and `BatchLabelService`, plus `WaveFilters` deliverability filter and left-off notices.
-3. [`03-pack-and-ship-workstation-enforcement.md`](issues/03-pack-and-ship-workstation-enforcement.md) — Packer hard block, Manager inline release/edit, non-blocking `needsReview()` warning banners on `Pack` and `Ship`, and Pick Batch hold badges.
+3. [`03-pack-and-ship-workstation-enforcement.md`](issues/03-pack-and-ship-workstation-enforcement.md) — Hard block for every role, Manager inline release/edit, non-blocking `needsReview()` warning banners on `Pack` and `Ship`, and Pick Batch hold badges.
 4. [`04-post-import-validation-gate-and-auto-hold.md`](issues/04-post-import-validation-gate-and-auto-hold.md) — Validation gate & auto-hold settings, `awaiting_validation` on new addresses, `ValidateImportedShipmentsJob`, the once-per-address auto-hold, and **Release hold after saving**.

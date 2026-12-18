@@ -637,6 +637,16 @@ class Shipment extends Model
     }
 
     /**
+     * Why this Shipment may not be packed or shipped now, or null when it may:
+     * {@see keptOffFloorReason()}, for an open Shipment only. A closed one
+     * keeps its hold fields just so reopening restores the hold.
+     */
+    public function activeFloorBlockReason(): ?string
+    {
+        return $this->status === ShipmentStatus::Open ? $this->keptOffFloorReason() : null;
+    }
+
+    /**
      * Whether this open Shipment waits behind the address validation gate.
      */
     public function hasActiveValidationGate(): bool

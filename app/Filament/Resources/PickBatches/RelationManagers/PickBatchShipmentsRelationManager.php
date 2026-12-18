@@ -53,6 +53,18 @@ class PickBatchShipmentsRelationManager extends RelationManager
                     ->url(fn ($record): ?string => $record->shipment_id
                         ? ShipmentResource::getUrl('view', ['record' => $record->shipment_id])
                         : null),
+                // Holding a batched Shipment leaves its tote alone; the row
+                // says so, and Scan & Pack stops it (`shipment-holds/03`).
+                Tables\Columns\TextColumn::make('floor_block')
+                    ->label('Hold')
+                    ->badge()
+                    ->state(fn (PickBatchShipment $record): ?string => match (true) {
+                        $record->shipment?->hasActiveHold() ?? false => 'On Hold',
+                        $record->shipment?->hasActiveValidationGate() ?? false => 'Awaiting validation',
+                        default => null,
+                    })
+                    ->color(fn (string $state): string => $state === 'On Hold' ? 'danger' : 'info')
+                    ->tooltip(fn (PickBatchShipment $record): ?string => $record->shipment?->hasActiveHold() ? $record->shipment->hold_reason : null),
                 Tables\Columns\TextColumn::make('shipment.first_name')
                     ->label('Name')
                     ->formatStateUsing(fn ($record): string => trim(($record->shipment?->first_name ?? '').' '.($record->shipment?->last_name ?? ''))),
