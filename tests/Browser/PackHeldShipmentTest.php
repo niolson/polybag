@@ -15,16 +15,31 @@ use App\Services\SettingsService;
  * Scan & Pack stops the packer on a held Shipment: no item, box or Ship
  * until a Manager releases it, inline (`shipment-holds/03`).
  */
-function heldPackState(mixed $page, string $expression): mixed
-{
-    return $page->script('Alpine.$data(document.querySelector(\'input[x-ref="scanInput"]\')).'.$expression);
-}
-
 function heldPackScan(mixed $page, string $code): mixed
 {
     $input = 'input[x-ref="scanInput"]';
 
     return $page->fill($input, $code)->keys($input, 'Enter');
+}
+
+/**
+ * Assert the Pack page's Alpine state, retried until it holds: a release
+ * updates it from a Livewire response the toast and banner can beat.
+ */
+function heldPackAssertState(mixed $page, string $expression, mixed $expected): mixed
+{
+    return $page->assertScript('Alpine.$data(document.querySelector(\'input[x-ref="scanInput"]\')).'.$expression, $expected);
+}
+
+/**
+ * Release from the banner's inline modal, then wait until no modal is
+ * displayed: a modal still closing covers the page and takes the next click.
+ */
+function heldPackRelease(mixed $page, string $label): mixed
+{
+    return $page->click($label)
+        ->click('.fi-modal-open .fi-modal-footer-actions button[type="submit"]')
+        ->assertScript('[...document.querySelectorAll(".fi-modal")].every((modal) => ! modal.checkVisibility())', true);
 }
 
 /**
@@ -61,9 +76,9 @@ it('refuses item, box and Ship scans on a held Shipment and saves nothing', func
     heldPackScan($page, ScanCode::forBoxSize($box));
     heldPackScan($page, ScanCode::forCommand(ScanCommand::Ship));
 
-    expect(heldPackState($page, 'packingItems[0].packed'))->toBe(0)
-        ->and(heldPackState($page, 'boxSizeId'))->toBeNull()
-        ->and(heldPackState($page, 'isReadyToShip()'))->toBeFalse();
+    heldPackAssertState($page, 'packingItems[0].packed', 0);
+    heldPackAssertState($page, 'boxSizeId', null);
+    heldPackAssertState($page, 'isReadyToShip()', false);
 
     $page->assertNoJavaScriptErrors();
 
@@ -76,16 +91,15 @@ it('lets a Manager release the hold inline and pack straight away', function ():
 
     $page = visit('/pack/'.$shipment->id);
 
-    $page->click('Release Hold')
-        ->click('.fi-modal-footer-actions button[type="submit"]')
+    heldPackRelease($page, 'Release Hold')
         ->assertDontSee('Fraud review')
         ->assertSee('Released');
 
-    expect(heldPackState($page, 'blocked'))->toBeFalse();
+    heldPackAssertState($page, 'blocked', false);
 
     heldPackScan($page, $product->barcode);
 
-    expect(heldPackState($page, 'packingItems[0].packed'))->toBe(1);
+    heldPackAssertState($page, 'packingItems[0].packed', 1);
     $page->assertNoJavaScriptErrors();
 
     expect($shipment->fresh()->isOnHold())->toBeFalse();
@@ -99,24 +113,22 @@ it('updates the browser block reason between releasing the hold and releasing th
 
     $page = visit('/pack/'.$shipment->id);
 
-    $page->click('Release Hold')
-        ->click('.fi-modal-footer-actions button[type="submit"]')
+    heldPackRelease($page, 'Release Hold')
         ->assertSee('Release Validation Gate');
 
-    expect(heldPackState($page, 'blocked'))->toBeTrue()
-        ->and(heldPackState($page, 'blockedTitle'))->toBe('Awaiting Address Validation');
+    heldPackAssertState($page, 'blocked', true);
+    heldPackAssertState($page, 'blockedTitle', 'Awaiting Address Validation');
 
     heldPackScan($page, $product->barcode);
     $page->assertSee('Awaiting Address Validation');
-    expect(heldPackState($page, 'packingItems[0].packed'))->toBe(0);
+    heldPackAssertState($page, 'packingItems[0].packed', 0);
 
-    $page->click('Release Validation Gate')
-        ->click('.fi-modal-footer-actions button[type="submit"]')
+    heldPackRelease($page, 'Release Validation Gate')
         ->assertDontSee('Release Validation Gate');
 
-    expect(heldPackState($page, 'blocked'))->toBeFalse();
+    heldPackAssertState($page, 'blocked', false);
 
     heldPackScan($page, $product->barcode);
-    expect(heldPackState($page, 'packingItems[0].packed'))->toBe(1);
+    heldPackAssertState($page, 'packingItems[0].packed', 1);
     $page->assertNoJavaScriptErrors();
 });

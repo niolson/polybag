@@ -226,6 +226,18 @@ jobs:
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
 
+      # A failed browser assertion or action saves the page to
+      # tests/Browser/Screenshots; without this the screenshot dies with the
+      # runner. The attempt is in the name so a re-run does not collide.
+      - name: Upload browser test screenshots
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-screenshots-attempt-${{ github.run_attempt }}
+          path: tests/Browser/Screenshots/
+          if-no-files-found: warn
+          retention-days: 14
+
   # The image build and CVE scan take minutes and only a few kinds of change
   # can break them, so a pull request builds the image only when it touches
   # one of those. Every push to main still builds it, and
