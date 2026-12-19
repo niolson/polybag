@@ -60,7 +60,7 @@ width:
 
 ```bash
 for r in .claude/skills/screenshots/sets/review-sites/*.mjs; do
-  node .claude/skills/screenshots/browser/capture.mjs "$r" --ratio=16:9 --out=.scratch/screenshots/review-sites/16x9
+  node .claude/skills/screenshots/browser/capture.mjs "$r" --ratio=16:9 --instance=generic --out=.scratch/screenshots/review-sites/16x9
 done
 ```
 

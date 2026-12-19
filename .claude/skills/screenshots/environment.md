@@ -71,6 +71,12 @@ file_put_contents(".scratch/screenshots/instance.env", "SHOTS_URL=http://127.0.0
 chmod 600 .scratch/screenshots/instance.env
 ```
 
+The runner reads `.scratch/screenshots/` of the checkout it is run from, not the
+instance's. When you run recipes from the main checkout, copy the file there (keep its
+mode). Recipes and scenes are read from where you run them; the instance's own copy of
+`demo:screenshot-data` loads the scene, so a worktree on `origin/main` lacks uncommitted
+changes to the loader.
+
 ## A second instance
 
 Each scene wants its own database: an active Amazon connection turns on Amazon UI
@@ -83,6 +89,10 @@ everywhere, so the generic scene cannot share the Amazon one. The generic set ru
   Store" would show in channel filters. The scene makes the channels it names.
 - Step 5 takes a few minutes: the scene buys about two months of history through Batch
   Ship, then runs `stats:aggregate`.
+- Save its credentials as `.scratch/screenshots/instance-generic.env` in the checkout
+  you run recipes from, and pass `--instance=generic` to the runner. It then keeps its
+  own session in `auth-state-generic.json`, so the two instances do not sign each other
+  out.
 
 ## 5. Scene and server
 

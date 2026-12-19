@@ -4,18 +4,22 @@
  *
  *   node .claude/skills/screenshots/browser/capture.mjs <recipe.mjs> [options]
  *
- *   --ratio=1:1       Viewport aspect ratio, width:height (default 1:1)
+ *   --ratio=1:1       Viewport aspect ratio, width:height (default: the
+ *                     recipe's `ratio` export, else 1:1)
  *   --width=1440      Viewport width in CSS pixels (default: the recipe's
  *                     `widths` entry for the ratio, else 1440)
  *   --scale=2         Device pixel ratio; the PNG is width × scale wide (default 2)
  *   --theme=light     light or dark
  *   --out=DIR         Where PNGs go (default .scratch/screenshots/out/<ratio>)
  *   --headed          Show the browser
+ *   --instance=NAME   Use .scratch/screenshots/instance-NAME.env instead of
+ *                     instance.env, for a second instance with another scene
  *
  * The instance is named in .scratch/screenshots/instance.env (SHOTS_URL,
  * SHOTS_USERNAME, SHOTS_PASSWORD, SHOTS_TOTP_SECRET, SHOTS_APP_DIR); see the
  * skill's environment.md. The signed-in session is kept in
- * .scratch/screenshots/auth-state.json and reused while it still works.
+ * .scratch/screenshots/auth-state.json (auth-state-NAME.json with --instance)
+ * and reused while it still works.
  *
  * A recipe is an ES module whose default export receives the helpers below
  * and drives the page into the state to capture:
@@ -26,6 +30,10 @@
  * and --width still wins:
  *
  *   export const widths = { '1:1': 1080 };
+ *
+ * A recipe made for one frame can name its ratio, and --ratio still wins:
+ *
+ *   export const ratio = '5:4';
  */
 import { chromium } from 'playwright';
 import { createHmac } from 'node:crypto';
@@ -47,16 +55,22 @@ const args = Object.fromEntries(
 const recipePath = process.argv.slice(2).find((a) => !a.startsWith('--'));
 
 if (!recipePath) {
-    console.error('Usage: capture.mjs <recipe.mjs> [--ratio=1:1] [--width=1440] [--scale=2] [--theme=light] [--out=DIR] [--headed]');
+    console.error('Usage: capture.mjs <recipe.mjs> [--ratio=1:1] [--width=1440] [--scale=2] [--theme=light] [--out=DIR] [--headed] [--instance=NAME]');
     process.exit(1);
 }
 
-const env = { ...readEnvFile(join(scratch, 'instance.env')), ...process.env };
+const instance = args.instance ? `-${args.instance}` : '';
+const envPath = join(scratch, `instance${instance}.env`);
+if (instance && !existsSync(envPath)) {
+    console.error(`No ${envPath}: see the skill's environment.md, "A second instance".`);
+    process.exit(1);
+}
+const env = { ...readEnvFile(envPath), ...process.env };
 const baseUrl = (env.SHOTS_URL ?? 'http://127.0.0.1:8010').replace(/\/$/, '');
 const appDir = env.SHOTS_APP_DIR ?? repo;
 
 const recipeModule = await import(pathToFileURL(resolve(recipePath)).href);
-const ratio = String(args.ratio ?? '1:1');
+const ratio = String(args.ratio ?? recipeModule.ratio ?? '1:1');
 const [rw, rh] = ratio.split(':').map(Number);
 const width = Number(args.width ?? recipeModule.widths?.[ratio] ?? 1440);
 const height = Math.round((width * rh) / rw);
@@ -65,7 +79,7 @@ const outDir = resolve(String(args.out ?? join(scratch, 'out', ratio.replace(':'
 mkdirSync(outDir, { recursive: true });
 
 const browser = await chromium.launch({ headless: !args.headed });
-const statePath = join(scratch, 'auth-state.json');
+const statePath = join(scratch, `auth-state${instance}.json`);
 const context = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: scale,
@@ -187,28 +201,44 @@ function helpers() {
 
         /**
          * Save a PNG named `name`. With `selector`, crop to that element plus
-         * `padding` CSS pixels; otherwise capture the viewport.
+         * `padding` CSS pixels. With `content`, crop to the page pane: the
+         * viewport less the sidebar and the topbar. Otherwise capture the
+         * viewport. `aspect` ('5:4') then trims the crop from the bottom, or
+         * from the right when it is too short, to that width:height.
          */
-        async shot(name, { selector, padding = 0, fullPage = false } = {}) {
+        async shot(name, { selector, padding = 0, fullPage = false, content = false, aspect } = {}) {
             await settle();
             const path = join(outDir, `${name}.png`);
+            let clip;
 
             if (selector) {
                 const box = await page.locator(selector).first().boundingBox();
                 if (!box) throw new Error(`Nothing visible matches ${selector}`);
-                await page.screenshot({
-                    path,
-                    clip: {
-                        x: Math.max(0, box.x - padding),
-                        y: Math.max(0, box.y - padding),
-                        width: box.width + padding * 2,
-                        height: box.height + padding * 2,
-                    },
+                clip = {
+                    x: Math.max(0, box.x - padding),
+                    y: Math.max(0, box.y - padding),
+                    width: box.width + padding * 2,
+                    height: box.height + padding * 2,
+                };
+            } else if (content) {
+                clip = await page.evaluate(() => {
+                    const left = document.querySelector('.fi-main-ctn')?.getBoundingClientRect().left ?? 0;
+                    const top = document.querySelector('.fi-topbar')?.getBoundingClientRect().bottom ?? 0;
+                    return { x: left, y: top, width: window.innerWidth - left, height: window.innerHeight - top };
                 });
-            } else {
-                await page.screenshot({ path, fullPage });
             }
 
+            if (aspect) {
+                clip ??= { x: 0, y: 0, width, height };
+                const [aw, ah] = String(aspect).split(':').map(Number);
+                if (clip.width / clip.height < aw / ah) {
+                    clip.height = (clip.width * ah) / aw;
+                } else {
+                    clip.width = (clip.height * aw) / ah;
+                }
+            }
+
+            await page.screenshot(clip ? { path, clip } : { path, fullPage });
             console.log(path);
         },
     };

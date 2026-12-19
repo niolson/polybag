@@ -9,6 +9,7 @@ use App\Enums\Role;
 use App\Enums\ShipmentStatus;
 use App\Enums\UnlistedServices;
 use App\Models\BoxSize;
+use App\Models\CarrierService;
 use App\Models\Channel;
 use App\Models\Location;
 use App\Models\Package;
@@ -25,6 +26,7 @@ use App\Services\TrackingService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Storage;
 use JsonException;
 
@@ -35,7 +37,8 @@ use JsonException;
  * orders and settings, so a picture shows names and addresses chosen for it
  * rather than whatever a generator drew. Orders are Amazon orders
  * (`amazon_orders`), open Shipments from the scene's own sales channels
- * (`shipments`), or shipped history (`history`).
+ * (`shipments`), or shipped history (`history`). `method_services` adds
+ * catalog services to a method's list, by carrier and service code.
  *
  * Order dates are relative to now, so a scene loaded again weeks later still
  * has orders due today and tomorrow. Amazon's side runs through the fixture
@@ -113,6 +116,12 @@ class DemoScreenshotData extends Command
             $this->allowAmazonPostage($method, $scene['otdr_protection']);
         }
 
+        foreach ($scene['method_services'] ?? [] as $name => $services) {
+            if (! $this->addMethodServices(ShippingMethod::query()->where('name', $name)->sole(), $services)) {
+                return self::FAILURE;
+            }
+        }
+
         if (($scene['example_rules'] ?? false) === true) {
             foreach (app(ExampleShippingRules::class)->provision() as $name => $outcome) {
                 $this->components->twoColumnDetail("Rule {$name}", $outcome);
@@ -152,6 +161,33 @@ class DemoScreenshotData extends Command
             '--shipping-method' => $method->name,
             '--import' => true,
         ]);
+    }
+
+    /**
+     * Add catalog services to `$method`'s list, alongside the ones it has, so
+     * a scene can quote services its starter set leaves out.
+     *
+     * @param  list<array{carrier: string, service_code: string}>  $services
+     */
+    private function addMethodServices(ShippingMethod $method, array $services): bool
+    {
+        foreach ($services as $service) {
+            $catalogService = CarrierService::query()
+                ->where('service_code', $service['service_code'])
+                ->whereHas('carrier', fn (Builder $carrier): Builder => $carrier->where('name', $service['carrier']))
+                ->first();
+
+            if (! $catalogService) {
+                $this->components->error("No {$service['carrier']} service has the code '{$service['service_code']}'.");
+
+                return false;
+            }
+
+            $method->carrierServices()->syncWithoutDetaching([$catalogService->id]);
+            $this->components->twoColumnDetail("{$method->name}: {$catalogService->name}", 'listed');
+        }
+
+        return true;
     }
 
     /**
@@ -469,12 +505,13 @@ class DemoScreenshotData extends Command
         }
 
         $unknownMethods = $orders->pluck('shipping_method')
+            ->merge(array_keys($scene['method_services'] ?? []))
             ->filter()
             ->unique()
             ->diff(ShippingMethod::query()->pluck('name'));
 
         if ($unknownMethods->isNotEmpty()) {
-            $this->components->error('Orders name shipping methods that do not exist: '.$unknownMethods->implode(', '));
+            $this->components->error('The scene names shipping methods that do not exist: '.$unknownMethods->implode(', '));
 
             return null;
         }
