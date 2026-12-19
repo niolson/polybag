@@ -8,10 +8,10 @@ use App\Enums\ShipmentStatus;
 use App\Enums\ValidationTrigger;
 use App\Models\AddressValidationAnswer;
 use App\Models\Shipment;
+use App\Services\Validation\ScheduledAddressValidation;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Support\Facades\Log;
 
 class ValidateShipmentsCommand extends Command
 {
@@ -21,16 +21,19 @@ class ValidateShipmentsCommand extends Command
 
     protected $description = 'Validate addresses for pending shipments no validator has answered for yet';
 
-    /**
-     * Scheduled attempts allowed per Shipment. An address change or a new
-     * shipping method earns another attempt, so a source that keeps changing
-     * an address (a duplicated record ID, say) would otherwise re-validate it
-     * on every import. Validating by hand ignores this.
-     */
-    public const MAX_SCHEDULED_ATTEMPTS = 5;
+    /** {@see ScheduledAddressValidation::MAX_ATTEMPTS} */
+    public const MAX_SCHEDULED_ATTEMPTS = ScheduledAddressValidation::MAX_ATTEMPTS;
 
-    public function handle(AddressValidationPlan $plan): int
+    private ScheduledAddressValidation $scheduled;
+
+    public function handle(AddressValidationPlan $plan, ScheduledAddressValidation $scheduled): int
     {
+        $this->scheduled = $scheduled;
+
+        if (! $this->option('dry-run')) {
+            $this->stopWaitingWhereNothingWillAnswer($plan);
+        }
+
         // A Shipment every validator has already answered for is left alone
         // until someone validates it by hand or changes its address or method.
         $due = $this->unsettled()
@@ -105,10 +108,13 @@ class ValidateShipmentsCommand extends Command
 
         foreach ($shipments as $shipment) {
             try {
-                $outcome = $shipment->validateAddress(ValidationTrigger::Scheduled);
+                // Null when the import's own validation has it, or answered it first.
+                $outcome = $this->scheduled->validate($shipment);
 
-                if ($outcome->answered()) {
-                    $this->countScheduledAttempt($shipment);
+                if ($outcome === null) {
+                    $bar->advance();
+
+                    continue;
                 }
 
                 $shipment->refresh();
@@ -194,33 +200,51 @@ class ValidateShipmentsCommand extends Command
             ->count();
     }
 
-    private function countScheduledAttempt(Shipment $shipment): void
+    /**
+     * Let past the validation gate, with no hold, any open Shipment waiting on
+     * an answer the schedule will never ask for (`shipment-holds/04`): it used
+     * its attempts (during an outage, say), its address was purged or is
+     * withheld, or its plan no longer names a validator (Google turned off
+     * after it was imported). It reaches the floor unvalidated, as a capped
+     * Shipment always has, and can still be validated by hand.
+     */
+    private function stopWaitingWhereNothingWillAnswer(AddressValidationPlan $plan): void
     {
-        $shipment->increment('validation_attempts');
+        $waiting = Shipment::query()
+            ->where('status', ShipmentStatus::Open)
+            ->where('awaiting_validation', true)
+            ->with('shippingMethod.postageSources');
 
-        if ($shipment->validation_attempts === self::MAX_SCHEDULED_ATTEMPTS) {
-            Log::warning('Shipment reached the scheduled address validation limit; it will only be validated by hand from now on', [
-                'shipment_id' => $shipment->id,
-                'attempts' => $shipment->validation_attempts,
-            ]);
+        $stranded = [];
+
+        foreach ($waiting->lazyById(200) as $shipment) {
+            if ($shipment->validation_attempts >= self::MAX_SCHEDULED_ATTEMPTS
+                || $shipment->pii_purged_at !== null
+                || $shipment->isAddressWithheld()
+                || $plan->validatorsFor($shipment) === []) {
+                $stranded[] = $shipment->id;
+            }
         }
+
+        if ($stranded === []) {
+            return;
+        }
+
+        foreach (array_chunk($stranded, 500) as $chunk) {
+            Shipment::whereKey($chunk)
+                ->where('awaiting_validation', true)
+                ->update(['awaiting_validation' => false]);
+        }
+
+        $this->line('Stopped waiting on address validation for '.count($stranded).' shipment(s) the schedule will not validate.');
     }
 
     /**
-     * Open Shipments no validator has settled. A shipped or cancelled order
-     * no longer needs its address checked, and a purged one has no address
-     * left to check, so neither is sent to a validator we pay for
-     * (`release-polish/35`).
-     *
      * @return Builder<Shipment>
      */
     private function unsettled(): Builder
     {
-        return Shipment::query()
-            ->where('status', ShipmentStatus::Open)
-            ->whereNull('pii_purged_at')
-            ->where('checked', false)
-            ->whereNull('validation_attempted_at');
+        return $this->scheduled->unsettled();
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\AddressAutoHoldPolicy;
 use App\Enums\LabelReferenceSource;
 use App\Enums\Role;
 use App\Filament\Resources\Clients\Schemas\ClientForm;
@@ -108,6 +109,8 @@ class Settings extends Page
             'label_reference_source' => $settings->get('label_reference_source', LabelReferenceResolver::DEFAULT_SOURCE->value),
             'carrier_api_timeout' => $settings->get('carrier_api_timeout', 15),
             'address_validation_google_enabled' => $settings->get('address_validation_google_enabled', false),
+            'address_validation_gate_enabled' => $settings->addressValidationGateEnabled(),
+            'address_validation_auto_hold' => $settings->addressAutoHoldPolicy()->value,
             'audit_log_retention_days' => $settings->get('audit_log_retention_days', 365),
             'rate_quote_retention_days' => $settings->get('rate_quote_retention_days', 60),
             'shipping_offer_retention_days' => $settings->get('shipping_offer_retention_days', 7),
@@ -473,8 +476,19 @@ class Settings extends Page
                                         ->columns(1),
 
                                     Section::make('Address Validation')
-                                        ->description('Fallback address validation for tenants without a licensed USPS Addresses API account, or for non-US addresses')
+                                        ->description('How imported addresses are checked before orders reach the floor')
                                         ->schema([
+                                            Toggle::make('address_validation_gate_enabled')
+                                                ->label('Wait for address validation before releasing imported orders to picking and packing')
+                                                ->helperText('A new or changed address is kept off pick batches, pack slips, packing and Batch Ship until a validator answers for it, usually within seconds of the import. If validators are down, a Manager can release it by hand.')
+                                                ->default(false),
+                                            Select::make('address_validation_auto_hold')
+                                                ->label('Hold orders when address validation returns...')
+                                                ->options(AddressAutoHoldPolicy::class)
+                                                ->default(AddressAutoHoldPolicy::NotDeliverable->value)
+                                                ->selectablePlaceholder(false)
+                                                ->native(false)
+                                                ->helperText('Checked once for each new or changed address. Validation never releases a hold: a person does.'),
                                             Toggle::make('address_validation_google_enabled')
                                                 ->label('Enable Google Address Validation Fallback')
                                                 ->helperText('When enabled, Google Address Validation is used for shipments USPS cannot validate (no US account/license, or non-US addresses). Billed to PolyBag, not this tenant — leave off unless you want this fallback.')
@@ -747,6 +761,11 @@ class Settings extends Page
             ? $labelReferenceSource
             : LabelReferenceSource::tryFrom((string) $labelReferenceSource);
 
+        $autoHoldPolicy = $data['address_validation_auto_hold'] ?? null;
+        $autoHoldPolicy = $autoHoldPolicy instanceof AddressAutoHoldPolicy
+            ? $autoHoldPolicy
+            : AddressAutoHoldPolicy::tryFrom((string) $autoHoldPolicy);
+
         // Map form fields to setting keys
         $settings = [
             'company_name' => $data['company_name'] ?? '',
@@ -771,6 +790,8 @@ class Settings extends Page
             'label_reference_source' => ($labelReferenceSource ?? LabelReferenceResolver::DEFAULT_SOURCE)->value,
             'carrier_api_timeout' => (int) ($data['carrier_api_timeout'] ?? 15),
             'address_validation_google_enabled' => (bool) ($data['address_validation_google_enabled'] ?? false),
+            'address_validation_gate_enabled' => (bool) ($data['address_validation_gate_enabled'] ?? false),
+            'address_validation_auto_hold' => ($autoHoldPolicy ?? AddressAutoHoldPolicy::NotDeliverable)->value,
             'audit_log_retention_days' => (int) ($data['audit_log_retention_days'] ?? 365),
             'rate_quote_retention_days' => (int) ($data['rate_quote_retention_days'] ?? 60),
             'shipping_offer_retention_days' => (int) ($data['shipping_offer_retention_days'] ?? 7),

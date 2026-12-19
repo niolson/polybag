@@ -6,6 +6,7 @@ use App\Contracts\ClosesRecordsClosedAtSource;
 use App\Contracts\DataSourceInterface;
 use App\Contracts\ReadsInPages;
 use App\Contracts\ReconcilesSupersededRecords;
+use App\Jobs\ValidateImportedShipmentsJob;
 use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Shipment;
@@ -18,6 +19,13 @@ class ShipmentImportService
 {
     /** @var array<string, Client|null> */
     private array $clientsByImportName = [];
+
+    /**
+     * Shipments this run gave a new or changed address that waits on validation.
+     *
+     * @var list<int>
+     */
+    private array $awaitingValidationIds = [];
 
     public function __construct(
         private readonly DataSourceInterface $source,
@@ -114,6 +122,11 @@ class ShipmentImportService
         if ($readCompleted && $this->source instanceof ClosesRecordsClosedAtSource) {
             $this->closeRecordsClosedAtSource($this->source, $fetched);
         }
+
+        // Validated now, on the default queue, rather than at the next scheduled
+        // run; a Shipment closed meanwhile is skipped there.
+        ValidateImportedShipmentsJob::dispatchFor($this->awaitingValidationIds);
+        $this->awaitingValidationIds = [];
 
         return $this->runRecorder->completed(microtime(true) - $startTime);
     }
@@ -353,6 +366,7 @@ class ShipmentImportService
         }
 
         $writeResult = $this->batchWriter->write($preparedRows, $this->importSource, $existingShipments);
+        array_push($this->awaitingValidationIds, ...$writeResult->awaitingValidationIds);
 
         $this->runRecorder->addStats([
             'shipments_created' => $writeResult->shipmentsCreated,

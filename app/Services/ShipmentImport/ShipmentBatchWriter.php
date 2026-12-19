@@ -8,6 +8,7 @@ use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Models\DataSource;
 use App\Models\Shipment;
+use App\Services\Validation\ScheduledAddressValidation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
@@ -19,6 +20,10 @@ class ShipmentBatchWriter
         'phone_extension', 'email', 'residential', 'currency',
         ...Shipment::CUSTOMS_FIELDS,
     ];
+
+    public function __construct(
+        private readonly ScheduledAddressValidation $scheduledValidation,
+    ) {}
 
     /**
      * Write prepared shipment rows, honoring the source's behavior for rows
@@ -56,6 +61,7 @@ class ShipmentBatchWriter
 
         $rowsToWrite = [];
         $readdressed = [];
+        $createdSourceRecordIds = [];
         $remethodedIds = [];
         $updatedSourceRecordIds = [];
         $skippedSourceRecordIds = [];
@@ -68,6 +74,7 @@ class ShipmentBatchWriter
 
             if (! $existing) {
                 $rowsToWrite[] = $row;
+                $createdSourceRecordIds[(string) $row['source_record_id']] = true;
 
                 continue;
             }
@@ -172,6 +179,16 @@ class ShipmentBatchWriter
             ->get()
             ->keyBy('source_record_id');
 
+        // A new or changed address waits on validation, gate on or off
+        // (`shipment-holds/04`); the import dispatches it once every batch is written.
+        $newAddresses = $shipmentsBySourceRecord->filter(
+            fn (Shipment $shipment): bool => isset($createdSourceRecordIds[(string) $shipment->source_record_id])
+                || array_key_exists($shipment->id, $readdressed),
+        );
+        $awaitingValidationIds = $newAddresses->isEmpty()
+            ? []
+            : $this->scheduledValidation->markAwaiting($newAddresses->load('shippingMethod.postageSources'));
+
         return new ShipmentBatchWriteResult(
             shipmentsBySourceRecord: $shipmentsBySourceRecord,
             sourceRecordIds: $sourceRecordIds,
@@ -180,6 +197,7 @@ class ShipmentBatchWriter
             shipmentsCreated: count($rowsToWrite) - count($updatedSourceRecordIds),
             shipmentsUpdated: count($updatedSourceRecordIds),
             shipmentsSkipped: count($skippedSourceRecordIds),
+            awaitingValidationIds: $awaitingValidationIds,
         );
     }
 

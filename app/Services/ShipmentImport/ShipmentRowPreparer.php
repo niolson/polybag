@@ -97,7 +97,9 @@ class ShipmentRowPreparer
                 'location_id' => $data['location_id'] ?? null,
                 'data_source_id' => $importSource->id,
                 'data_source_location_id' => $data['data_source_location_id'] ?? null,
-                'source_record_id' => $data['source_record_id'] ?? $data['shipment_reference'],
+                // A string, as the column stores it: a Database source's integer
+                // key would otherwise miss every strict comparison downstream.
+                'source_record_id' => (string) ($data['source_record_id'] ?? $data['shipment_reference']),
                 'shipment_reference' => $data['shipment_reference'],
                 'first_name' => $data['first_name'] ?? null,
                 'last_name' => $data['last_name'] ?? null,

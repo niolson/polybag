@@ -5,7 +5,7 @@ Category: enhancement
 Repo: `polybag`
 
 > *Opened 2026-12-19 while triaging
-> [`shipment-holds/04`](../../shipment-holds/issues/04-post-import-validation-gate-and-auto-hold.md).*
+> [`shipment-holds/04`](../../archive/shipment-holds/issues/04-post-import-validation-gate-and-auto-hold.md).*
 
 ## Problem
 
