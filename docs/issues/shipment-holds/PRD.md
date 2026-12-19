@@ -76,11 +76,12 @@ released is never put back for the same address (see decision 3).
 ### 3. Address validation places a hold once per address; the gate is a setting
 
 - **Settings (`Address Validation` section):**
-  - `address_validation_gate_enabled` (`bool`): keep Shipments that are
+  - `address_validation_gate_enabled` (`bool`, default off): keep Shipments that are
     `awaiting_validation` off picking, pack slips, packing, and batch ship.
   - `address_validation_auto_hold` (`AddressAutoHoldPolicy`: `off`, `not_deliverable`,
-    `needs_review`): place a hold when validation answers with a matching deliverability
-    outcome.
+    `needs_review`; default `not_deliverable`): place a hold when validation answers with
+    a matching deliverability outcome. `not_deliverable` matches `No`; `needs_review`
+    matches `Deliverability::needsReview()`.
 - **`awaiting_validation` is set on every new or changed address, gate on or off.** The
   gate setting only decides whether the flag keeps the Shipment off the floor
   (`Shipment::waitsForValidation()` = `awaiting_validation && gate enabled`). This makes the
@@ -109,8 +110,16 @@ released is never put back for the same address (see decision 3).
 - **Fixing an address in PolyBag:** saving an address change on a held Shipment offers
   **Release hold after saving** (on by default; it takes effect only when an address field
   changed, so editing the method or `ship_by` of a held order never releases it). The new
-  address sets `awaiting_validation`, so if it is still bad, validation holds it again with
-  the new reason; if it is good, it stays released. This replaces automatic release.
+  address sets `awaiting_validation` and is validated synchronously on save, so if it is
+  still bad, validation holds it again with the new reason at once; if it is good, it stays
+  released. This replaces automatic release. Whether a later import writes the source's
+  address back over the fix is the connection's existing-imports setting, not this feature.
+- **An address is validated once per change.** Only imports and `EditShipment` change a
+  real Shipment's address, and `Shipment::addressChanges()` ignores case and whitespace. The
+  import job and the `shipments:validate` cron share one locked, re-checked path so neither
+  re-sends an address the other answered; the job counts toward `MAX_SCHEDULED_ATTEMPTS`,
+  which bounds a source that flip-flops an address. `EditShipment` validates only when an
+  address field changed.
 - **Fixing an address at the source:** when a merchant corrects the address in Shopify or
   Amazon and it re-imports, validation confirms it but the hold stays. Common for a 3PL, so
   it is surfaced rather than automated: the **On Hold** card on `ExceptionsWidget` says how
@@ -178,14 +187,15 @@ row. If a real third hold source appears that needs its own release semantics, m
 
 ## Open Questions (Confirm before moving Slice `04` to `ready-for-agent`)
 
-1. **Setting defaults:** Should both `address_validation_gate_enabled` and
-   `address_validation_auto_hold` default to `Off` (explicit opt-in), or should fresh
-   installs default `address_validation_auto_hold` to `Not deliverable`?
-2. **Re-validation on `EditShipment`:** When a Manager edits a Shipment's address and saves,
-   should `validateAddress(Manual)` run synchronously on save (instant feedback, and an
-   instant re-hold if the new address is still bad) or asynchronously on the queue?
-   **Leaning synchronous:** with the gate off, releasing on save and validating later leaves
-   a still-bad address free for the floor until the job runs.
+1. ~~**Setting defaults:**~~ **Resolved 2026-12-19:** `address_validation_gate_enabled`
+   defaults to off and `address_validation_auto_hold` to `not_deliverable`. No install is
+   live yet, so the accessor defaults apply everywhere; there is no fresh-install check.
+2. ~~**Re-validation on `EditShipment`:**~~ **Resolved 2026-12-19:** synchronous on save,
+   and only when an address field changed. With the gate off, releasing on save and
+   validating later would leave a still-bad address free for the floor until the job ran.
+   An import writing the source's address back over a Manager's fix is left to the
+   connection's existing-imports setting; showing it is
+   [`shipment-edit-history/01`](../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
 3. ~~**Dashboard SLA counts:**~~ **Resolved 2026-12-17:** Held open Shipments stay in
    `Past Ship-By` and `Open Shipments` counts (and breakdowns); the new **On Hold** card on
    `ExceptionsWidget` uses `warning` severity and is visible to Packers, Managers, and Admins.
