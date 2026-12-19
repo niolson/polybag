@@ -162,6 +162,36 @@ it('refuses a scene naming a shipping method that does not exist', function (): 
     expect(Product::query()->exists())->toBeFalse();
 });
 
+it('adds the catalog services a scene names to a method\'s list, keeping the ones it has', function (): void {
+    $method = ShippingMethod::factory()->create(['name' => '2 Day']);
+    $fedex2Day = CarrierService::factory()->create(['carrier_id' => Carrier::factory()->fedex()->create()->id, 'service_code' => 'FEDEX_2_DAY']);
+    $method->carrierServices()->attach($fedex2Day->id);
+    $ups2ndDayAir = CarrierService::factory()->create(['carrier_id' => Carrier::factory()->ups()->create()->id, 'service_code' => '02']);
+    // The same code under another carrier is not the one the scene names.
+    CarrierService::factory()->create(['carrier_id' => Carrier::factory()->create(['name' => 'OnTrac'])->id, 'service_code' => '02']);
+
+    $scene = smallScreenshotScene(['method_services' => ['2 Day' => [['carrier' => 'UPS', 'service_code' => '02']]]]);
+    $this->artisan('demo:screenshot-data', ['scene' => screenshotJsonFile($scene)])->assertSuccessful();
+    $this->artisan('demo:screenshot-data', ['scene' => screenshotJsonFile($scene)])->assertSuccessful();
+
+    expect($method->carrierServices()->pluck('carrier_services.id')->sort()->values()->all())
+        ->toBe(collect([$fedex2Day->id, $ups2ndDayAir->id])->sort()->values()->all());
+});
+
+it('refuses method services naming a method or a service that does not exist', function (array $methodServices): void {
+    ShippingMethod::factory()->create(['name' => '2 Day']);
+    CarrierService::factory()->create(['carrier_id' => Carrier::factory()->ups()->create()->id, 'service_code' => '02']);
+
+    $this->artisan('demo:screenshot-data', ['scene' => screenshotJsonFile(smallScreenshotScene(['method_services' => $methodServices]))])
+        ->assertFailed();
+
+    expect(ShippingMethod::query()->where('name', '2 Day')->sole()->carrierServices()->exists())->toBeFalse();
+})->with([
+    'unknown method' => [['Teleport' => [['carrier' => 'UPS', 'service_code' => '02']]]],
+    'unknown service' => [['2 Day' => [['carrier' => 'UPS', 'service_code' => '99']]]],
+    'code under another carrier' => [['2 Day' => [['carrier' => 'FedEx', 'service_code' => '02']]]],
+]);
+
 it('gives fixture orders the shipping method named on demo:amazon-fixture', function (): void {
     app(SettingsService::class)->set('require_mfa', true, 'boolean');
     $method = ShippingMethod::query()->where('name', 'Standard Ground')->sole();
@@ -326,6 +356,7 @@ it('buys shipped history through Batch Ship, dated back to each weekday, once', 
 it('loads the generic screenshot scene the skill ships with', function (): void {
     ShippingMethod::factory()->create(['name' => '2 Day']);
     ShippingMethod::factory()->create(['name' => 'Overnight']);
+    CarrierService::factory()->create(['carrier_id' => Carrier::factory()->ups()->create()->id, 'service_code' => '02']);
 
     // History is checked like the rest, but buying weeks of it belongs to the instance.
     $scene = json_decode((string) file_get_contents(base_path('.claude/skills/screenshots/scenes/generic.json')), true);

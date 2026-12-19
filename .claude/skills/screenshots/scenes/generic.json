@@ -1,6 +1,9 @@
 {
     "shipping_method": "Standard Ground",
     "example_rules": true,
+    "method_services": {
+        "2 Day": [{ "carrier": "UPS", "service_code": "02" }]
+    },
     "settings": {
         "require_mfa": true,
         "sandbox_mode": false,

@@ -15,6 +15,7 @@ Three parts:
 |---|---|---|
 | Scene | `scenes/<name>.json`, loaded by `php artisan demo:screenshot-data` | Products, orders, shipped history and settings chosen for the pictures. Order dates are relative to now. `amazon.json` is an Amazon seller's store; `generic.json` sells through its own channels on direct USPS/UPS/FedEx accounts, with no Amazon or Shopify in sight. |
 | Recipes | `sets/<set>/NN-name.mjs` | Drive one page into the state to capture: scan, weigh, open a panel. |
+| Sets | `sets/<set>.md` | The brief for one destination: `amazon` (Appstore listing), `review-sites` (G2, Capterra), `website` (polybag.app, briefed by the site's own catalog). |
 | Runner | `browser/capture.mjs` | Signs in (TOTP included), fakes the scale and names a label and a document printer, hides the QZ banner, makes the frosted topbar opaque so scrolled content does not smudge through it, sets ratio and pixel density, runs a recipe. |
 
 The recipes are a starting point, not a contract. Expect to adjust them: the app changes,
@@ -34,6 +35,8 @@ and a new ratio or audience changes what belongs in the frame.
    rebuild the database (environment.md steps 3–5).
 3. **Brief.** Read the set file (`sets/<set>.md`) for what each shot has to prove. If
    the user gave a shot list, treat it as the brief and update the set file to match.
+   For polybag.app the brief is `../polybag.app/docs/screenshots.md`; start at
+   `sets/website.md`, which maps its shot IDs to recipes.
 4. **Capture.** For each shot:
    `node .claude/skills/screenshots/browser/capture.mjs .claude/skills/screenshots/sets/<set>/<recipe>.mjs --ratio=1:1 --out=.scratch/screenshots/<set>/1x1`
 5. **Look at every image** with the Read tool before calling it done. Check it against
@@ -45,15 +48,22 @@ and a new ratio or audience changes what belongs in the frame.
 The app is responsive, so pick the viewport to suit the ratio rather than cropping a
 wide capture down. When one page frames best at its own width, put that in the recipe,
 `export const widths = { '1:1': 1080 };`, so a whole set runs with the same flags;
-`--width` still overrides it.
+`--width` still overrides it. A recipe made for one frame only can name its ratio too,
+`export const ratio = '5:4';`, and `--ratio` still overrides that.
+
+Each scene has its own instance. `--instance=generic` points the runner at
+`.scratch/screenshots/instance-generic.env` instead of `instance.env`; see
+environment.md, "A second instance".
 
 | Target | Suggested flags | Notes |
 |---|---|---|
 | Amazon listing (square) | `--ratio=1:1` | 1440 for tables and long pages; short pages such as Pack set `widths = { '1:1': 1080 }` in their recipe, with the sidebar collapsed. |
-| Website hero | `--ratio=16:10 --width=1440` | |
+| polybag.app | none: each `sets/website/` recipe carries its frame | The site's catalog fixes each shot's aspect and crop. See `sets/website.md`. |
+| Website hero (new shot) | `--ratio=16:10 --width=1440` | |
 | G2 / Capterra | `--ratio=16:9 --width=1440` | Neither site publishes a pixel size (checked 2026-12-08). G2 takes JPG, PNG or GIF under 5 MB; Capterra, Software Advice and GetApp take five screenshots. See `sets/review-sites.md`. |
 | LinkedIn / social card | `--ratio=1.91:1 --width=1440` | |
 | Detail crop | any ratio + `shot(name, { selector, padding })` | Crops to one panel, such as the rate list. |
+| Page without app chrome | `shot(name, { content: true, aspect: '5:4' })` | Crops away the sidebar and topbar, then trims to the aspect. Pick a viewport tall enough that the trim falls below what matters. |
 
 `--scale=2` (default) gives 2× pixels: a 1200-wide square is a 2400 × 2400 PNG. Use
 `--theme=dark` for dark-mode variants. Output goes under `.scratch/screenshots/`, which is
@@ -90,7 +100,7 @@ A recipe's default export gets:
 | `sidebar('collapsed' \| 'open')` | Collapse the panel sidebar to icons, or open it. Room for a wide table, or a larger page in a small frame. |
 | `columns({ show, hide })` | Toggle a Filament table's toggleable columns by name. |
 | `settle()` | Wait for the network and Livewire morphs. |
-| `shot(name, { selector, padding, fullPage })` | Save `<out>/<name>.png`, cropped to `selector` if given. |
+| `shot(name, { selector, padding, fullPage, content, aspect })` | Save `<out>/<name>.png`: cropped to `selector` (plus `padding`), or with `content` to the page pane without sidebar and topbar; `aspect` (`'2:1'`) then trims the crop from the bottom, or the right. |
 | `page` | The Playwright page, for anything else. |
 
 Livewire components: find one with `window.Livewire.all().find((c) => c.name.endsWith('ListShipments'))`
@@ -102,7 +112,8 @@ runs at 1× and without the fake scale: capture finals with the runner.
 
 ## Faking things the app cannot show here
 
-Prefer data over trickery: a scene order, a rule, a setting. Amazon Buy Shipping comes
+Prefer data over trickery: a scene order, a rule, a setting, or a service added to a
+method's list with the scene's `method_services` (`{"2 Day": [{"carrier": "UPS", "service_code": "02"}]}`). Amazon Buy Shipping comes
 from the fixture connection (`FakeAmazonSpApi`): three offers, two OTDR-protected. Direct
 USPS/UPS/FedEx rates come from `FakeCarrierAdapter`, which also tracks by the clock: in
 transit four hours after shipping, delivered after the service's quoted transit days. If a shot needs something neither can
