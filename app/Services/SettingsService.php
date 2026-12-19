@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AddressAutoHoldPolicy;
 use App\Enums\AppMode;
 use App\Models\DataSource;
 use App\Models\Setting;
@@ -66,11 +67,24 @@ class SettingsService
     /**
      * Whether a Shipment awaiting address validation is kept off picking, pack
      * slips, packing and Batch Ship until validation answers (`shipment-holds`).
-     * Off unless saved on; its toggle arrives with `shipment-holds/04`.
+     * Off unless saved on.
      */
     public function addressValidationGateEnabled(): bool
     {
         return (bool) $this->get('address_validation_gate_enabled', false);
+    }
+
+    /**
+     * Which address validation answers put a Shipment on hold
+     * (`shipment-holds/04`). Not deliverable unless saved otherwise.
+     */
+    public function addressAutoHoldPolicy(): AddressAutoHoldPolicy
+    {
+        $policy = $this->get('address_validation_auto_hold');
+
+        return $policy instanceof AddressAutoHoldPolicy
+            ? $policy
+            : AddressAutoHoldPolicy::tryFrom((string) $policy) ?? AddressAutoHoldPolicy::NotDeliverable;
     }
 
     /**

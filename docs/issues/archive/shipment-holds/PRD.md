@@ -15,7 +15,7 @@ pause — from being picked, printed onto pack slips, packed, or batch-shipped b
 fixes or releases them.
 
 Shipping rules remain strictly **per Package** (evaluated live at rating/label-purchase time
-without mutating the order, per [`shipping-rules-redesign/PRD.md`](../shipping-rules-redesign/PRD.md)).
+without mutating the order, per [`shipping-rules-redesign/PRD.md`](../../shipping-rules-redesign/PRD.md)).
 Pre-floor readiness and holds live upstream on the **Shipment**.
 
 ## Why not a single generic automation engine?
@@ -181,7 +181,7 @@ row. If a real third hold source appears that needs its own release semantics, m
   `AssignShippingMethod`, `AssignLocation`, `ApplyHold` (places the hold with the rule's
   reason, once, under the same "never overwrite, never release" rule as address
   validation), and `SetDutiesTerms`, respecting manual overrides.
-- **Pre-Order Holds:** [`pre-order-holds/01`](../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
+- **Pre-Order Holds:** [`pre-order-holds/01`](../../pre-order-holds/issues/01-hold-pre-orders-until-they-may-ship.md)
   can add its `ship_not_before` calendar date on `shipments` into `Shipment::scopeReadyForFloor()`
   and inherit all queue, batch-ship, and Pack/Ship enforcement.
 
@@ -195,7 +195,7 @@ row. If a real third hold source appears that needs its own release semantics, m
    validating later would leave a still-bad address free for the floor until the job ran.
    An import writing the source's address back over a Manager's fix is left to the
    connection's existing-imports setting; showing it is
-   [`shipment-edit-history/01`](../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
+   [`shipment-edit-history/01`](../../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
 3. ~~**Dashboard SLA counts:**~~ **Resolved 2026-12-17:** Held open Shipments stay in
    `Past Ship-By` and `Open Shipments` counts (and breakdowns); the new **On Hold** card on
    `ExceptionsWidget` uses `warning` severity and is visible to Packers, Managers, and Admins.

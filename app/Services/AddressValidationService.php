@@ -13,12 +13,18 @@ use App\Events\AddressValidationFailed;
 use App\Jobs\ShadowValidateAddress;
 use App\Models\AddressValidationAnswer;
 use App\Models\Shipment;
+use App\Services\Validation\AddressAutoHold;
 
 class AddressValidationService
 {
+    private readonly AddressAutoHold $autoHold;
+
     public function __construct(
         private readonly AddressValidationPlan $plan,
-    ) {}
+        ?AddressAutoHold $autoHold = null,
+    ) {
+        $this->autoHold = $autoHold ?? app(AddressAutoHold::class);
+    }
 
     /**
      * Validate the shipment's address with the validators its plan names, in
@@ -112,6 +118,9 @@ class AddressValidationService
 
             $shipment->validation_attempted_at = now();
             $shipment->save();
+
+            // Whoever asked, an answer for an address waiting on one may hold it.
+            $this->autoHold->answered($shipment);
         }
 
         // FedEx is asked afterwards only when it had no say in this run: one

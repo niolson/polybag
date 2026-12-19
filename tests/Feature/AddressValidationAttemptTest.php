@@ -619,6 +619,9 @@ it('keeps the validation result but clears the attempt when only the shipping me
 
 it('discards the validated address when an address is corrected on Edit Shipment', function (): void {
     $this->actingAs(User::factory()->create(['role' => Role::Admin]));
+    // The save validates the new address (`shipment-holds/04`); with no
+    // validator to ask, what remains is the discarded old result.
+    app()->instance(AddressValidationPlan::class, new FixedValidationPlan([]));
 
     $shipment = Shipment::factory()->validated()->create([
         'country' => 'US',

@@ -574,11 +574,22 @@ class ShipmentResource extends Resource
                     ->schema([
                         Section::make('Shipping Address')
                             // ->inlineLabel()
-                            ->schema(AddressForm::recipientAddressFields(
-                                includeCompany: true,
-                                includePhone: true,
-                                includeEmail: true,
-                            ))
+                            ->schema([
+                                ...AddressForm::recipientAddressFields(
+                                    includeCompany: true,
+                                    includePhone: true,
+                                    includeEmail: true,
+                                ),
+                                // Read and removed by EditShipment before the save (`shipment-holds/04`).
+                                Forms\Components\Checkbox::make('release_hold_after_saving')
+                                    ->label('Release hold after saving')
+                                    ->default(true)
+                                    ->visible(fn (?Shipment $record): bool => $record?->hasActiveHold() === true
+                                        && (auth()->user()?->can('hold', $record) ?? false))
+                                    ->helperText(fn (?Shipment $record): string => 'On hold: '.($record?->hold_reason ?: 'no reason given')
+                                        .'. Applies only if you change the address: the new address is then validated, and held again if it still needs a hold.')
+                                    ->columnSpanFull(),
+                            ])
                             ->columns(2),
                         // Forms\Components\TextInput::make('phone_extension')
                         //     ->label('Phone Ext.')

@@ -2,19 +2,25 @@
 
 namespace App\Filament\Resources\ShipmentResource\Pages;
 
+use App\Contracts\AddressValidationPlan;
+use App\Enums\AddressValidationOutcome;
 use App\Enums\AuditAction;
 use App\Enums\PackageStatus;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
+use App\Enums\ValidationTrigger;
 use App\Filament\Resources\ShipmentResource;
 use App\Models\AuditLog;
 use App\Models\Package;
 use App\Models\Shipment;
 use App\Services\PostageSources\OfferStore;
+use App\Services\ShipmentHoldService;
+use App\Services\Validation\ScheduledAddressValidation;
 use Filament\Actions;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
 use LogicException;
+use Throwable;
 
 class EditShipment extends EditRecord
 {
@@ -26,6 +32,12 @@ class EditShipment extends EditRecord
      * @var array{status: ?string, status_origin: ?string}|null
      */
     private ?array $statusBeforeSave = null;
+
+    /** Whether this save changes the address (`shipment-holds/04`). */
+    private bool $addressChangedOnSave = false;
+
+    /** Whether **Release hold after saving** was ticked for this save. */
+    private bool $releaseHoldAfterSaving = false;
 
     protected function getHeaderActions(): array
     {
@@ -72,6 +84,10 @@ class EditShipment extends EditRecord
 
         $shipment = $this->shipment();
 
+        $this->releaseHoldAfterSaving = (bool) ($data['release_hold_after_saving'] ?? false);
+        unset($data['release_hold_after_saving']);
+        $this->addressChangedOnSave = Shipment::addressChanged($shipment->getAttributes(), $data);
+
         if ($incoming !== null && $incoming !== $shipment->status) {
             $this->statusBeforeSave = [
                 'status' => $shipment->status->value,
@@ -83,7 +99,99 @@ class EditShipment extends EditRecord
         return $data;
     }
 
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        return [...$data, 'release_hold_after_saving' => true];
+    }
+
     protected function afterSave(): void
+    {
+        $this->auditStatusChange();
+
+        if ($this->addressChangedOnSave) {
+            $this->validateChangedAddress();
+        }
+
+        $this->addressChangedOnSave = false;
+        $this->releaseHoldAfterSaving = false;
+    }
+
+    /**
+     * A changed address waits on validation like an imported one, the hold is
+     * released if the Manager asked, and the address is validated now, so a
+     * still-bad one is held again with its new reason before anyone packs it
+     * (`shipment-holds/04`). Only `releaseHold()`: a hold someone else
+     * released first must not also let the new address past the gate.
+     *
+     * A Shipment out of scheduled attempts waits too, since it is validated
+     * here and now; if that goes unanswered it stops waiting, because the
+     * schedule would never answer for it.
+     */
+    private function validateChangedAddress(): void
+    {
+        $shipment = $this->shipment();
+
+        if ($shipment->status !== ShipmentStatus::Open) {
+            return;
+        }
+
+        $scheduled = app(ScheduledAddressValidation::class);
+        $shipment->load('shippingMethod.postageSources');
+        $scheduled->markAwaiting([$shipment], validatingNow: true);
+
+        $user = auth()->user();
+        $released = $this->releaseHoldAfterSaving
+            && $user !== null
+            && $user->can('hold', $shipment)
+            && app(ShipmentHoldService::class)->releaseHold($shipment, $user, 'Released on saving a changed address');
+
+        try {
+            $outcome = $shipment->validateAddress(ValidationTrigger::Manual);
+        } catch (Throwable $e) {
+            report($e);
+            $outcome = null;
+        }
+
+        $unanswered = $outcome === null
+            || in_array($outcome, [AddressValidationOutcome::Unavailable, AddressValidationOutcome::Incomplete], true);
+
+        if ($unanswered) {
+            $scheduled->stopWaitingIfOutOfAttempts($shipment);
+        }
+
+        $shipment->refresh();
+
+        // No validator to ask is not an outage: such an address is never validated.
+        if ($unanswered && app(AddressValidationPlan::class)->validatorsFor($shipment) !== []) {
+            Notification::make()
+                ->title('Address saved, but not validated')
+                ->body(implode(' ', array_filter([
+                    'Address validation could not be reached.',
+                    $released ? 'The hold was released.' : null,
+                    $shipment->validation_attempts >= ScheduledAddressValidation::MAX_ATTEMPTS
+                        ? 'Validate it from the shipment page once validation is back.'
+                        : 'It will be tried again on the schedule.',
+                ])))
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        if ($shipment->hasActiveHold()) {
+            Notification::make()
+                ->title('On hold')
+                ->body($shipment->hold_reason ?: 'This shipment is on hold.')
+                ->warning()
+                ->send();
+        }
+    }
+
+    private function auditStatusChange(): void
     {
         if ($this->statusBeforeSave === null) {
             return;

@@ -1,6 +1,6 @@
 # Post-import validation gate and automatic address holds
 
-Status: ready-for-agent
+Status: done
 
 > *Implements [PRD](../PRD.md) decision 3. Depends on
 > [`01`](01-shipment-holds-core-and-shipments-ui.md) and
@@ -85,10 +85,19 @@ change: the import job, the cron, and an address edit never pay for the same ans
    - No automatic release, no hold kinds, no override timestamp.
 4. **`EditShipment` address changes:**
    - Only a save in which an address field changed (`Shipment::addressChanged()`) sets
-     `awaiting_validation = true` (same exclusions as step 2) and re-validates. Validation
-     runs **synchronously** on save with `ValidationTrigger::Manual`, which ignores the
-     attempts cap, as a person's Validate button does. A save that changes the method,
-     `ship_by`, customs, or phone never validates.
+     `awaiting_validation = true` and re-validates. Validation runs **synchronously** on
+     save with `ValidationTrigger::Manual`, which ignores the attempts cap, as a person's
+     Validate button does. A save that changes the method, `ship_by`, customs, or phone
+     never validates.
+   - The exclusions are step 2's **except the attempts cap**: the cap exists because
+     nothing would answer for a capped Shipment, but this save answers at once. Without
+     the flag, a capped Shipment released here could never be held again for a still-bad
+     address. If the save's validation goes unanswered (`Unavailable`, `Incomplete`, or an
+     exception) and the Shipment is capped, the flag is cleared at once with no hold, as
+     the cron's safety net would.
+   - When validators were applicable but none answered, the save warns *"Address saved,
+     but not validated"*, saying whether the hold was released and whether the schedule
+     will retry. A validator outage is reported as an outcome, not an exception.
    - When the Shipment is on hold, the form shows **Release hold after saving** (on by
      default), with the hold reason beside it so the Manager can see whether the hold is
      about the address, and help text saying it applies only when the address changes. It
@@ -103,7 +112,7 @@ change: the import job, the cron, and an address edit never pay for the same ans
    - An import may later write the source's address back over the Manager's fix; whether
      it does is the connection's existing-imports setting. That is by design and out of
      scope here; the edit-history follow-up is
-     [`shipment-edit-history/01`](../../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
+     [`shipment-edit-history/01`](../../../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
 5. **Cron safety net:**
    - In `ValidateShipmentsCommand`, clear `awaiting_validation = false`, placing no hold,
      for any Shipment whose plan no longer has an applicable validator (e.g., Google
@@ -114,18 +123,18 @@ change: the import job, the cron, and an address edit never pay for the same ans
 
 ## Acceptance Criteria
 
-- [ ] Newly imported or address-changed validatable Shipments get `awaiting_validation = true` with the gate on or off, and `ValidateImportedShipmentsJob` is dispatched in chunks on import completion; with the gate off they still reach the floor.
-- [ ] Unvalidatable Shipments (no validator in `AddressValidationPlan`, or Demo withheld addresses) and Shipments at `MAX_SCHEDULED_ATTEMPTS` never get `awaiting_validation = true`, and the cron clears it on any that reach the cap while flagged.
-- [ ] With no setting saved, the gate is off and the auto-hold policy is `NotDeliverable`.
-- [ ] A validation answer for an `awaiting_validation` Shipment clears the flag and, when the deliverability matches `address_validation_auto_hold`, places a hold whose reason names the validation finding — unless the Shipment is already on hold, whose hold and reason are left as they are.
-- [ ] A validation answer for a Shipment that is not `awaiting_validation` (gate bypassed by a Manager, shipping method changed, re-validated by hand) places no hold.
-- [ ] The flag is cleared by a conditional database update after the validator answers: a Manager bypassing the gate while the validator call is in flight means the answer places no hold, and an answer for a `Shipped` or `Cancelled` Shipment never places one.
-- [ ] Validation never releases a hold, including when it confirms the address.
-- [ ] A validator outage (`Unavailable` or `Incomplete`) leaves `awaiting_validation = true` until the cron retry answers it or a Manager bypasses the gate.
-- [ ] The import job and `shipments:validate` share one scheduled path: a Shipment the job already answered, or one locked by the other, is not sent to a validator again, and the job counts its attempts toward `MAX_SCHEDULED_ATTEMPTS` and skips capped Shipments.
-- [ ] Saving an address change on a held Shipment with **Release hold after saving** ticked releases the hold, and the synchronous re-validation holds it again only if the new address matches the auto-hold policy; unticked, the hold stays. Saving a held Shipment without an address change never releases it, ticked or not, and never validates.
-- [ ] If the hold was released by someone else before the save, the save still leaves the flag set, so a still-bad new address is held.
-- [ ] Feature tests cover gate on/off, unvalidatable passthrough, outage retry, auto-hold policies (`Off`, `NotDeliverable`, `NeedsReview`) and the default, no re-hold after release or bypass (including a bypass during an in-flight validation), no hold on a closed Shipment, the attempts cap in both the job and the cron, no double validation between the job and the cron, no overwrite of an existing hold, and **Release hold after saving** with and without an address change.
+- [x] Newly imported or address-changed validatable Shipments get `awaiting_validation = true` with the gate on or off, and `ValidateImportedShipmentsJob` is dispatched in chunks on import completion; with the gate off they still reach the floor.
+- [x] Unvalidatable Shipments (no validator in `AddressValidationPlan`, or Demo withheld addresses) and Shipments at `MAX_SCHEDULED_ATTEMPTS` never get `awaiting_validation = true`, and the cron clears it on any that reach the cap while flagged.
+- [x] With no setting saved, the gate is off and the auto-hold policy is `NotDeliverable`.
+- [x] A validation answer for an `awaiting_validation` Shipment clears the flag and, when the deliverability matches `address_validation_auto_hold`, places a hold whose reason names the validation finding — unless the Shipment is already on hold, whose hold and reason are left as they are.
+- [x] A validation answer for a Shipment that is not `awaiting_validation` (gate bypassed by a Manager, shipping method changed, re-validated by hand) places no hold.
+- [x] The flag is cleared by a conditional database update after the validator answers: a Manager bypassing the gate while the validator call is in flight means the answer places no hold, and an answer for a `Shipped` or `Cancelled` Shipment never places one.
+- [x] Validation never releases a hold, including when it confirms the address.
+- [x] A validator outage (`Unavailable` or `Incomplete`) leaves `awaiting_validation = true` until the cron retry answers it or a Manager bypasses the gate.
+- [x] The import job and `shipments:validate` share one scheduled path: a Shipment the job already answered, or one locked by the other, is not sent to a validator again, and the job counts its attempts toward `MAX_SCHEDULED_ATTEMPTS` and skips capped Shipments.
+- [x] Saving an address change on a held Shipment with **Release hold after saving** ticked releases the hold, and the synchronous re-validation holds it again only if the new address matches the auto-hold policy; unticked, the hold stays. Saving a held Shipment without an address change never releases it, ticked or not, and never validates.
+- [x] If the hold was released by someone else before the save, the save still leaves the flag set, so a still-bad new address is held.
+- [x] Feature tests cover gate on/off, unvalidatable passthrough, outage retry, auto-hold policies (`Off`, `NotDeliverable`, `NeedsReview`) and the default, no re-hold after release or bypass (including a bypass during an in-flight validation), no hold on a closed Shipment, the attempts cap in both the job and the cron, no double validation between the job and the cron, no overwrite of an existing hold, and **Release hold after saving** with and without an address change.
 
 ## Comments
 
@@ -139,3 +148,21 @@ change: the import job, the cron, and an address edit never pay for the same ans
   cases are a source that flip-flops an address (bounded by the cap) and an import writing
   the source's address back over a Manager's fix (decided by the connection's
   existing-imports setting).
+- 2026-12-19 — **Done.** Added `AddressAutoHoldPolicy` and the Settings toggle and select
+  (gate off, auto-hold `NotDeliverable` by default); `ScheduledAddressValidation`, the
+  per-Shipment locked, re-read path that `shipments:validate` and the new
+  `ValidateImportedShipmentsJob` (10 per job, 80 s timeout, `afterCommit`) share, which
+  also owns the attempts cap and `markAwaiting()`; `AddressAutoHold`, called from
+  `AddressValidationService::validate()` on every answered outcome; the writer marking new
+  and readdressed Shipments; the cron's safety net for waiting Shipments nothing will
+  answer for (capped, purged, withheld, no validator); and **Release hold after saving**
+  with synchronous validation in `EditShipment`. Review follow-ups: an address edit flags a
+  capped Shipment too, since it answers at once, and clears the flag if that goes
+  unanswered (step 4 corrected); the edit warns when validators were applicable but none
+  answered; the scheduled path re-reads with `shippingMethod.postageSources` and skips a
+  deleted Shipment; a blank validation message falls back to the deliverability label.
+  `ShipmentRowPreparer` now casts `source_record_id` to a string, which also fixed two
+  older strict-comparison misses for a Database source's integer keys (an update audited as
+  an import, and `skip` re-importing a skipped Shipment's items). Known and unchanged: an
+  import that changes an address while a validator answers for the old one has that answer
+  saved against the new address. Tests: `tests/Feature/ShipmentHoldsValidationGateTest.php`.
