@@ -1,6 +1,6 @@
 # Audit log conventions, and hand edits to Shipments
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -23,7 +23,7 @@ exact way to filter to one record: `auditable_id` is only `->searchable()`, a su
 | Created by hand | `CreateShipment` | No | `ModelCreated`, `source: edit`, with `shipment_reference` |
 | Edited by hand: any field on the value allow-list (below) | `EditShipment` | Status only (`auditStatusChange()`) | One `ShipmentUpdated` row per save, with old and new values for the allow-listed fields that changed. This replaces `auditStatusChange()` |
 | Address, recipient, or contact edited by hand | `EditShipment` | No | The same row, with `pii_fields_changed: [...]` listing field names only |
-| Line item added, edited, or removed | `ShipmentItemsRelationManager`: create, edit, delete, `DeleteBulkAction` | No | `ShipmentUpdated` under the **Shipment**: SKU, product name, quantity, value, and transparency before and after |
+| Line item added, edited, or removed | `ShipmentItemsRelationManager`: create, edit, delete, `DeleteBulkAction` | No | `ShipmentUpdated` under the **Shipment**: product ID, SKU, product name, quantity, value, and transparency before and after |
 | Deleted | `EditShipment` `DeleteAction` | No | `ModelDeleted` with `shipment_reference` in `old_values` and the IDs of the Packages deleted with it in `metadata['deleted_package_ids']`, written in `->after()` |
 | Held, or hold released (single and bulk) | `ShipmentHoldService` | Yes | None |
 | Closed at its source | `SourceClosureApplier` | Yes, but without `system` | `system: true` → [`02`](02-record-what-imports-change-on-a-shipment.md) |
@@ -58,6 +58,12 @@ on the Shipping Method).
   plus `first_name`, `last_name`, `company`, `phone`, `phone_extension`, `email`,
   `recipient_tax_id`, `recipient_tax_id_type`, and `residential`.
 - A test asserts that the value allow-list and `Shipment::PII_FIELDS` do not overlap.
+- `residential` is not on the edit form, so a hand edit never changes it. It is on the
+  name-only list for `02`'s imports.
+
+**`metadata` on every row:** `source: edit` and a `reason`, per the PRD. The reasons are
+`Created by hand`, `Edited by hand`, `Deleted by hand`, `Item added by hand`,
+`Item edited by hand`, and `Item removed by hand`.
 
 **One comparison helper, also used by `02`.** One option is
 `ShipmentAuditDiff::between(array $before, array $after)`. Normalize both sides before
@@ -79,14 +85,16 @@ against the saved model. `Shipment::saving()` normalizes `country` and
 `state_or_province` and trims `phone`, so diffing against the form data would log
 changes that never happened. (`saving()` does not reformat `phone`; the parsed form goes
 to `phone_e164`. A reformatted phone number is a real change to `phone` and is logged by
-name.) If nothing tracked changed, write nothing.
+name.) If nothing tracked changed, write nothing. Record first in `afterSave()`, where
+`auditStatusChange()` runs today, before `validateChangedAddress()` revalidates and
+refreshes the Shipment.
 
 **`ShipmentItemsRelationManager`:** snapshot the item in `->before()` on the
 `EditAction`. After save, Eloquent has already synced the original values, so
 `->after()` alone cannot see the old quantity. Record in `->after()` on every action
 (create, edit, delete, bulk delete), one row under the parent Shipment each time. Every
 row names the item in `metadata` by its SKU and product name, so an edit to quantity
-alone still says which item it was. The tracked values are the product (SKU and name),
+alone still says which item it was. The tracked values are the product (ID, SKU and name),
 `quantity`, `value`, and `transparency`. A create puts them all in `new_values` and a
 delete in `old_values`. An edit puts only the ones that changed in `old_values` and
 `new_values`, compared with the same normalization (`value` as a two-place string,
@@ -156,3 +164,22 @@ this record", which is the goal of this feature.
   Packages deleted with the Shipment. Ready for an agent.
 - **2026-12-22 (review)**: Item rows name the item in `metadata` on every action. Logging
   `shipment_reference` changes one assertion in `ShipmentStatusOriginTest`.
+- **2026-12-22 (review)**: Named the `reason` for each row, placed the edit row before
+  address revalidation in `afterSave()`, and noted that `residential` is not on the form.
+- **2026-12-22 — Done.** `AuditLog::record()` drops the IP for `system: true` and writes
+  `auditable_id` as a string (or `null`). `Shipment::AUDIT_VALUE_FIELDS` and
+  `AUDIT_NAME_ONLY_FIELDS` hold the two lists, and `Shipment::normalizeAddressValue()` is
+  the normalizer `addressChanges()` now shares. `App\Services\Audit\ShipmentAuditDiff`
+  (`snapshot()`, `between()`, `item()`, `betweenItems()`) is the comparison `02` reuses.
+  `pii_fields_changed` goes in `metadata`, beside `source` and `reason`. `EditShipment`
+  snapshots in `beforeSave()` and records in `afterSave()`, replacing
+  `auditStatusChange()`. `CreateShipment::afterCreate()` records the create. The items
+  relation manager records all four actions. Its bulk delete snapshots in `->before()`
+  and records only the items gone afterwards, because a bulk delete reports a failed item
+  rather than throwing. The Audit Log has an exact **Record ID** filter. Tests:
+  `tests/Feature/AuditShipmentHandEditsTest.php`,
+  `tests/Unit/Services/Audit/ShipmentAuditDiffTest.php`, and the changed assertion in
+  `ShipmentStatusOriginTest`.
+- **2026-12-22 (review)**: Item rows also track `product_id`. A SKU is optional and a
+  name is not unique, so a swap between two products of the same name with no SKU logged
+  nothing.

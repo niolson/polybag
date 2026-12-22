@@ -227,9 +227,11 @@ describe('a manager changing the status', function (): void {
 
         $fresh = $shipment->fresh();
 
+        $audit = AuditLog::where('action', AuditAction::ShipmentUpdated)->sole();
+
         expect($fresh->status_origin)->toBe(ShipmentStatusOrigin::Source)
             ->and($fresh->shipment_reference)->toBe('REF-CHANGED-0001')
-            ->and(AuditLog::where('action', AuditAction::ShipmentUpdated)->exists())->toBeFalse();
+            ->and($audit->new_values)->toBe(['shipment_reference' => 'REF-CHANGED-0001']);
     });
 
     it('says the source closed the order', function (): void {

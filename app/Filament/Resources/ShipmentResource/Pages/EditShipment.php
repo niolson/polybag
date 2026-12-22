@@ -13,6 +13,7 @@ use App\Filament\Resources\ShipmentResource;
 use App\Models\AuditLog;
 use App\Models\Package;
 use App\Models\Shipment;
+use App\Services\Audit\ShipmentAuditDiff;
 use App\Services\PostageSources\OfferStore;
 use App\Services\ShipmentHoldService;
 use App\Services\Validation\ScheduledAddressValidation;
@@ -27,11 +28,20 @@ class EditShipment extends EditRecord
     protected static string $resource = ShipmentResource::class;
 
     /**
-     * The status and origin before this save, for the audit row.
+     * The tracked fields before this save, for the audit row
+     * (`audit-log-coverage/01`).
      *
-     * @var array{status: ?string, status_origin: ?string}|null
+     * @var array<string, mixed>|null
      */
-    private ?array $statusBeforeSave = null;
+    private ?array $auditedBeforeSave = null;
+
+    /**
+     * The Packages a delete takes with the Shipment, noted once the guards
+     * have passed: by `->after()` the cascade has removed them.
+     *
+     * @var list<int>
+     */
+    private array $packageIdsDeletedWithShipment = [];
 
     /** Whether this save changes the address (`shipment-holds/04`). */
     private bool $addressChangedOnSave = false;
@@ -66,6 +76,22 @@ class EditShipment extends EditRecord
 
                         $action->cancel();
                     }
+
+                    $this->packageIdsDeletedWithShipment = array_map(intval(...), $this->shipment()->packages->modelKeys());
+                })
+                ->after(function (): void {
+                    $shipment = $this->shipment();
+
+                    AuditLog::record(
+                        AuditAction::ModelDeleted,
+                        $shipment,
+                        oldValues: ['shipment_reference' => $shipment->shipment_reference],
+                        metadata: [
+                            'source' => 'edit',
+                            'reason' => 'Deleted by hand',
+                            'deleted_package_ids' => $this->packageIdsDeletedWithShipment,
+                        ],
+                    );
                 }),
         ];
     }
@@ -89,10 +115,6 @@ class EditShipment extends EditRecord
         $this->addressChangedOnSave = Shipment::addressChanged($shipment->getAttributes(), $data);
 
         if ($incoming !== null && $incoming !== $shipment->status) {
-            $this->statusBeforeSave = [
-                'status' => $shipment->status->value,
-                'status_origin' => $shipment->status_origin?->value,
-            ];
             $data['status_origin'] = ShipmentStatusOrigin::Manager;
         }
 
@@ -108,9 +130,15 @@ class EditShipment extends EditRecord
         return [...$data, 'release_hold_after_saving' => true];
     }
 
+    protected function beforeSave(): void
+    {
+        $this->auditedBeforeSave = ShipmentAuditDiff::snapshot($this->shipment());
+    }
+
     protected function afterSave(): void
     {
-        $this->auditStatusChange();
+        // First, before revalidation refreshes the Shipment.
+        $this->auditEdit();
 
         if ($this->addressChangedOnSave) {
             $this->validateChangedAddress();
@@ -191,25 +219,36 @@ class EditShipment extends EditRecord
         }
     }
 
-    private function auditStatusChange(): void
+    /**
+     * One row for the save, compared against the saved Shipment rather than
+     * the form: `Shipment::saving()` normalizes some fields, and a change it
+     * undoes never happened. Address and contact fields are named, not valued.
+     */
+    private function auditEdit(): void
     {
-        if ($this->statusBeforeSave === null) {
+        if ($this->auditedBeforeSave === null) {
             return;
         }
 
         $shipment = $this->shipment();
+        $diff = ShipmentAuditDiff::between($this->auditedBeforeSave, ShipmentAuditDiff::snapshot($shipment));
+        $this->auditedBeforeSave = null;
+
+        if (ShipmentAuditDiff::isEmpty($diff)) {
+            return;
+        }
 
         AuditLog::record(
             AuditAction::ShipmentUpdated,
             $shipment,
-            oldValues: $this->statusBeforeSave,
-            newValues: [
-                'status' => $shipment->status->value,
-                'status_origin' => $shipment->status_origin?->value,
-            ],
+            oldValues: $diff['old'],
+            newValues: $diff['new'],
+            metadata: array_filter([
+                'source' => 'edit',
+                'reason' => 'Edited by hand',
+                'pii_fields_changed' => $diff['pii_fields_changed'],
+            ]),
         );
-
-        $this->statusBeforeSave = null;
     }
 
     private function shipment(): Shipment
