@@ -2,10 +2,14 @@
 
 namespace App\Filament\Resources\ShipmentResource\RelationManagers;
 
+use App\Enums\AuditAction;
 use App\Filament\Resources\ProductResource;
+use App\Models\AuditLog;
 use App\Models\DataSource;
 use App\Models\Product;
 use App\Models\Shipment;
+use App\Models\ShipmentItem;
+use App\Services\Audit\ShipmentAuditDiff;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\ShipmentItemImporter;
 use Filament\Actions;
@@ -14,10 +18,29 @@ use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Schemas\Schema;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+use LogicException;
 
 class ShipmentItemsRelationManager extends RelationManager
 {
     protected static string $relationship = 'shipmentItems';
+
+    /**
+     * The item's tracked values before an edit: after the save, Eloquent has
+     * already synced its original values.
+     *
+     * @var array<string, mixed>|null
+     */
+    private ?array $itemBeforeEdit = null;
+
+    /**
+     * The selected items before a bulk delete, by ID: by `->after()` they are
+     * gone, and only those that are gone were deleted.
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    private array $itemsBeforeBulkDelete = [];
 
     public function form(Schema $form): Schema
     {
@@ -69,14 +92,51 @@ class ShipmentItemsRelationManager extends RelationManager
                 //
             ])
             ->headerActions([
-                Actions\CreateAction::make(),
+                Actions\CreateAction::make()
+                    ->after(function (Model $record): void {
+                        $item = $this->item($record);
+                        $this->auditItem('Item added by hand', ShipmentAuditDiff::item($item), [], ShipmentAuditDiff::item($item));
+                    }),
             ])
             ->recordActions([
-                Actions\EditAction::make(),
-                Actions\DeleteAction::make(),
+                Actions\EditAction::make()
+                    ->before(function (Model $record): void {
+                        $this->itemBeforeEdit = ShipmentAuditDiff::item($this->item($record));
+                    })
+                    ->after(function (Model $record): void {
+                        $after = ShipmentAuditDiff::item($this->item($record)->load('product'));
+                        $diff = ShipmentAuditDiff::betweenItems($this->itemBeforeEdit ?? [], $after);
+                        $this->itemBeforeEdit = null;
+
+                        if ($diff['new'] !== []) {
+                            $this->auditItem('Item edited by hand', $after, $diff['old'], $diff['new']);
+                        }
+                    }),
+                Actions\DeleteAction::make()
+                    ->after(function (Model $record): void {
+                        $item = $this->item($record);
+                        $this->auditItem('Item removed by hand', ShipmentAuditDiff::item($item), ShipmentAuditDiff::item($item), []);
+                    }),
             ])
             ->groupedBulkActions([
-                Actions\DeleteBulkAction::make(),
+                Actions\DeleteBulkAction::make()
+                    ->before(function (Collection $records): void {
+                        $this->itemsBeforeBulkDelete = $records
+                            ->mapWithKeys(fn (Model $record): array => [(int) $record->getKey() => ShipmentAuditDiff::item($this->item($record))])
+                            ->all();
+                    })
+                    ->after(function (): void {
+                        // A bulk delete reports each item it could not delete rather than throwing.
+                        $kept = ShipmentItem::query()->whereKey(array_keys($this->itemsBeforeBulkDelete))->pluck('id')->all();
+
+                        foreach ($this->itemsBeforeBulkDelete as $id => $values) {
+                            if (! in_array($id, $kept, true)) {
+                                $this->auditItem('Item removed by hand', $values, $values, []);
+                            }
+                        }
+
+                        $this->itemsBeforeBulkDelete = [];
+                    }),
             ]);
     }
 
@@ -100,6 +160,40 @@ class ShipmentItemsRelationManager extends RelationManager
         $source = $shipment instanceof Shipment ? $shipment->dataSource : null;
 
         return $source !== null && app(ShipmentItemImporter::class)->isEnabledFor($source) ? $source : null;
+    }
+
+    /**
+     * One row under the Shipment, so its history holds its items' too
+     * (`audit-log-coverage/01`). The item is named by SKU and product name
+     * whatever changed, so a quantity edit still says which item it was.
+     *
+     * @param  array<string, mixed>  $item
+     * @param  array<string, mixed>  $old
+     * @param  array<string, mixed>  $new
+     */
+    private function auditItem(string $reason, array $item, array $old, array $new): void
+    {
+        AuditLog::record(
+            AuditAction::ShipmentUpdated,
+            $this->getOwnerRecord(),
+            oldValues: $old,
+            newValues: $new,
+            metadata: [
+                'source' => 'edit',
+                'reason' => $reason,
+                'sku' => $item['sku'] ?? null,
+                'product_name' => $item['product_name'] ?? null,
+            ],
+        );
+    }
+
+    private function item(Model $record): ShipmentItem
+    {
+        if (! $record instanceof ShipmentItem) {
+            throw new LogicException('The Shipment items table acted on a record that is not a Shipment item.');
+        }
+
+        return $record;
     }
 
     /**

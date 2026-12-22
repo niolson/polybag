@@ -143,6 +143,49 @@ class Shipment extends Model
     ];
 
     /**
+     * Fields whose old and new values the Audit Log records
+     * (`audit-log-coverage/01`). None is PII: the seller's tax registration
+     * belongs to the client, not the customer.
+     *
+     * @var list<string>
+     */
+    public const AUDIT_VALUE_FIELDS = [
+        'shipment_reference',
+        'channel_id',
+        'status',
+        'status_origin',
+        'shipping_method_id',
+        'location_id',
+        'ship_by',
+        'deliver_by',
+        'duties_terms',
+        'value',
+        'currency',
+        'seller_tax_regime',
+        'seller_tax_number',
+        'export_itn',
+    ];
+
+    /**
+     * Recipient fields the Audit Log records by name only, under
+     * `pii_fields_changed`, so no address or contact detail is ever in it.
+     *
+     * @var list<string>
+     */
+    public const AUDIT_NAME_ONLY_FIELDS = [
+        ...self::ADDRESS_FIELDS,
+        'first_name',
+        'last_name',
+        'company',
+        'phone',
+        'phone_extension',
+        'email',
+        'recipient_tax_id',
+        'recipient_tax_id_type',
+        'residential',
+    ];
+
+    /**
      * The currency an order's values are in when nothing says otherwise.
      */
     public const DEFAULT_CURRENCY = 'USD';
@@ -879,9 +922,8 @@ class Shipment extends Model
      */
     public static function addressChanges(array $before, array $after): ?array
     {
-        $normalize = fn (mixed $value): string => mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $value)) ?? '');
         $changed = fn (string $field): bool => array_key_exists($field, $after)
-            && $normalize($after[$field]) !== $normalize($before[$field] ?? null);
+            && self::normalizeAddressValue($after[$field]) !== self::normalizeAddressValue($before[$field] ?? null);
 
         $country = $changed('country');
         $changes = [
@@ -892,6 +934,15 @@ class Shipment extends Model
         ];
 
         return in_array(true, $changes, true) ? $changes : null;
+    }
+
+    /**
+     * An address field as validation compares it: case and spacing ignored,
+     * so `123 MAIN ST` and `123 Main  St` are the same address.
+     */
+    public static function normalizeAddressValue(mixed $value): string
+    {
+        return mb_strtolower(preg_replace('/\s+/u', ' ', trim((string) $value)) ?? '');
     }
 
     /**

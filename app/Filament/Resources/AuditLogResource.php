@@ -115,6 +115,20 @@ class AuditLogResource extends Resource
                         ->sort()
                         ->toArray()
                     ),
+                // An exact match, unlike the ID column's search, which would find
+                // 142 and 420 for 42. With Record Type it shows one record's history.
+                Tables\Filters\Filter::make('auditable_id')
+                    ->form([
+                        Forms\Components\TextInput::make('auditable_id')
+                            ->label('Record ID'),
+                    ])
+                    ->query(fn ($query, array $data) => $query->when(
+                        filled($data['auditable_id'] ?? null),
+                        fn ($q) => $q->where('auditable_id', trim((string) $data['auditable_id'])),
+                    ))
+                    ->indicateUsing(fn (array $data): ?string => filled($data['auditable_id'] ?? null)
+                        ? 'Record ID '.trim((string) $data['auditable_id'])
+                        : null),
                 Tables\Filters\Filter::make('created_at')
                     ->columnSpan(2)
                     ->columns(2)
