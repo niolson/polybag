@@ -1,9 +1,9 @@
 <?php
 
 use App\Contracts\DataSourceInterface;
+use App\Enums\AuditAction;
 use App\Events\ImportCompleted;
-use App\Events\ShipmentImported;
-use App\Events\ShipmentUpdated;
+use App\Models\AuditLog;
 use App\Models\Channel;
 use App\Models\ChannelAlias;
 use App\Models\DataSource;
@@ -52,9 +52,7 @@ function importTestSource(Collection $shipments, Collection $items = new Collect
     };
 }
 
-it('dispatches ShipmentImported for new shipments', function (): void {
-    Event::fake([ShipmentImported::class, ShipmentUpdated::class, ImportCompleted::class]);
-
+it('records ShipmentImported for new shipments', function (): void {
     $channel = tap(Channel::factory()->create(), fn ($c) => ChannelAlias::create(['reference' => 'web', 'channel_id' => $c->id]));
 
     $source = importTestSource(collect([
@@ -73,16 +71,13 @@ it('dispatches ShipmentImported for new shipments', function (): void {
 
     ShipmentImportService::forSource($source, $this->dataSource)->import();
 
-    Event::assertDispatched(ShipmentImported::class, function (ShipmentImported $event): bool {
-        return $event->shipment->shipment_reference === 'NEW-001';
-    });
+    $audit = AuditLog::where('action', AuditAction::ShipmentImported)->sole();
 
-    Event::assertNotDispatched(ShipmentUpdated::class);
+    expect($audit->auditable_id)->toBe((string) Shipment::where('shipment_reference', 'NEW-001')->sole()->id)
+        ->and(AuditLog::where('action', AuditAction::ShipmentUpdated)->exists())->toBeFalse();
 });
 
-it('dispatches ShipmentUpdated for existing shipments', function (): void {
-    Event::fake([ShipmentImported::class, ShipmentUpdated::class, ImportCompleted::class]);
-
+it('records ShipmentUpdated for changed existing shipments', function (): void {
     $channel = tap(Channel::factory()->create(), fn ($c) => ChannelAlias::create(['reference' => 'web', 'channel_id' => $c->id]));
 
     Shipment::factory()->create([
@@ -108,15 +103,14 @@ it('dispatches ShipmentUpdated for existing shipments', function (): void {
 
     ShipmentImportService::forSource($source, $this->dataSource)->import();
 
-    Event::assertDispatched(ShipmentUpdated::class, function (ShipmentUpdated $event): bool {
-        return $event->shipment->shipment_reference === 'EXISTING-001';
-    });
+    $audit = AuditLog::where('action', AuditAction::ShipmentUpdated)->sole();
 
-    Event::assertNotDispatched(ShipmentImported::class);
+    expect($audit->auditable_id)->toBe((string) Shipment::where('shipment_reference', 'EXISTING-001')->sole()->id)
+        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->exists())->toBeFalse();
 });
 
 it('dispatches ImportCompleted after import finishes', function (): void {
-    Event::fake([ShipmentImported::class, ImportCompleted::class]);
+    Event::fake([ImportCompleted::class]);
 
     $channel = tap(Channel::factory()->create(), fn ($c) => ChannelAlias::create(['reference' => 'web', 'channel_id' => $c->id]));
 

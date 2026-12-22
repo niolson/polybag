@@ -8,6 +8,7 @@ use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Models\DataSource;
 use App\Models\Shipment;
+use App\Services\Audit\ShipmentAuditDiff;
 use App\Services\Validation\ScheduledAddressValidation;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
@@ -65,6 +66,7 @@ class ShipmentBatchWriter
         $remethodedIds = [];
         $updatedSourceRecordIds = [];
         $skippedSourceRecordIds = [];
+        $auditDiffs = [];
 
         foreach ($preparedRows as $row) {
             $existing = $existingShipments->get($row['source_record_id']);
@@ -110,6 +112,12 @@ class ShipmentBatchWriter
                         $remethodedIds[] = $existing->id;
                     }
                 }
+
+                // The origin a closed row is given after the upsert, below.
+                $auditDiffs[$existing->id] = ShipmentAuditDiff::between(
+                    ShipmentAuditDiff::snapshot($existing),
+                    self::closesShipment($row) ? [...$row, 'status_origin' => ShipmentStatusOrigin::Source] : $row,
+                );
 
                 $rowsToWrite[] = $row;
                 $updatedSourceRecordIds[] = $row['source_record_id'];
@@ -164,7 +172,7 @@ class ShipmentBatchWriter
         // was written back as open above.
         $closedSourceRecordIds = array_column(array_filter(
             $rowsToWrite,
-            fn (array $row): bool => ($row['status'] ?? ShipmentStatus::Open->value) !== ShipmentStatus::Open->value,
+            self::closesShipment(...),
         ), 'source_record_id');
 
         if ($closedSourceRecordIds !== []) {
@@ -198,7 +206,16 @@ class ShipmentBatchWriter
             shipmentsUpdated: count($updatedSourceRecordIds),
             shipmentsSkipped: count($skippedSourceRecordIds),
             awaitingValidationIds: $awaitingValidationIds,
+            auditDiffs: $auditDiffs,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private static function closesShipment(array $row): bool
+    {
+        return ($row['status'] ?? ShipmentStatus::Open->value) !== ShipmentStatus::Open->value;
     }
 
     /**

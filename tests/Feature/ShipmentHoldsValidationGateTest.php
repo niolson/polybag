@@ -215,7 +215,7 @@ it('recognizes an integer record ID it already imported', function (): void {
     $shipment = Shipment::where('shipment_reference', 'ORD-1')->sole();
 
     expect(AuditLog::where('auditable_id', $shipment->id)->where('action', AuditAction::ShipmentImported)->count())->toBe(1)
-        ->and(AuditLog::where('auditable_id', $shipment->id)->where('action', AuditAction::ShipmentUpdated)->count())->toBe(1);
+        ->and(AuditLog::where('auditable_id', $shipment->id)->where('action', AuditAction::ShipmentUpdated)->count())->toBe(0);
 });
 
 it('never marks a withheld Demo address', function (): void {

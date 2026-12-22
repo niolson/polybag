@@ -50,7 +50,7 @@ class AmazonClosedOrderCloser
             foreach ($shipments as $shipment) {
                 $report = $this->report($chunk[$shipment->source_record_id]);
 
-                if ($report !== null && $this->applier->apply($shipment, $report)) {
+                if ($report !== null && $this->applier->apply($dataSource, $shipment, $report)) {
                     $closed++;
                 }
             }

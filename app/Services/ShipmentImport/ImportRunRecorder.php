@@ -4,10 +4,7 @@ namespace App\Services\ShipmentImport;
 
 use App\Enums\Role;
 use App\Events\ImportCompleted;
-use App\Events\ShipmentImported;
-use App\Events\ShipmentUpdated;
 use App\Models\DataSource;
-use App\Models\Shipment;
 use App\Models\User;
 use App\Notifications\ImportCompleted as ImportCompletedNotification;
 use Illuminate\Support\Facades\Log;
@@ -118,17 +115,6 @@ class ImportRunRecorder
             ],
             'error',
         );
-    }
-
-    public function recordShipmentEvent(Shipment $shipment, bool $wasExisting): void
-    {
-        if ($wasExisting) {
-            ShipmentUpdated::dispatch($shipment);
-
-            return;
-        }
-
-        ShipmentImported::dispatch($shipment);
     }
 
     public function recordSourceExportFailure(string $sourceRecordId, array $data, \Exception $exception): void

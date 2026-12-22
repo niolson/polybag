@@ -67,6 +67,54 @@ class AuditLog extends Model
         ?int $userId = null,
         bool $system = false,
     ): static {
+        return static::create(self::rowFor($action, $auditable, $oldValues, $newValues, $metadata, $userId, $system));
+    }
+
+    /**
+     * Record many entries in one insert, for work that writes in volume. Each
+     * row is what {@see record()} would write. No model events fire.
+     *
+     * @param  list<array{action: AuditAction, auditable?: ?Model, oldValues?: array<string, mixed>, newValues?: array<string, mixed>, metadata?: array<string, mixed>}>  $entries
+     */
+    public static function recordMany(array $entries, ?int $userId = null, bool $system = false): void
+    {
+        if ($entries === []) {
+            return;
+        }
+
+        $createdAt = (new self)->freshTimestampString();
+
+        // `insert()` applies no casts and sets no timestamp. Filling a model
+        // applies the casts, once; the timestamp is added here.
+        static::query()->insert(array_map(fn (array $entry): array => [
+            ...(new self)->fill(self::rowFor(
+                $entry['action'],
+                $entry['auditable'] ?? null,
+                $entry['oldValues'] ?? [],
+                $entry['newValues'] ?? [],
+                $entry['metadata'] ?? [],
+                $userId,
+                $system,
+            ))->getAttributes(),
+            'created_at' => $createdAt,
+        ], $entries));
+    }
+
+    /**
+     * @param  array<string, mixed>  $oldValues
+     * @param  array<string, mixed>  $newValues
+     * @param  array<string, mixed>  $metadata
+     * @return array<string, mixed>
+     */
+    private static function rowFor(
+        AuditAction $action,
+        ?Model $auditable,
+        array $oldValues,
+        array $newValues,
+        array $metadata,
+        ?int $userId,
+        bool $system,
+    ): array {
         $ipAddress = null;
 
         if (! $system) {
@@ -77,7 +125,7 @@ class AuditLog extends Model
             }
         }
 
-        return static::create([
+        return [
             'user_id' => $system ? null : ($userId ?? auth()->id()),
             'action' => $action,
             'auditable_type' => $auditable ? $auditable->getMorphClass() : null,
@@ -88,6 +136,6 @@ class AuditLog extends Model
             'new_values' => $newValues ?: null,
             'metadata' => $metadata ?: null,
             'ip_address' => $ipAddress,
-        ]);
+        ];
     }
 }

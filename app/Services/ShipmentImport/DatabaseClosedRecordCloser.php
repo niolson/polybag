@@ -71,7 +71,7 @@ class DatabaseClosedRecordCloser
 
             $report = $this->report($rows, $shipment, $errors);
 
-            if ($report !== null && $this->applier->apply($shipment, $report)) {
+            if ($report !== null && $this->applier->apply($dataSource, $shipment, $report)) {
                 $closed++;
             }
         }

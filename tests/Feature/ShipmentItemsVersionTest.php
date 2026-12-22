@@ -15,6 +15,7 @@ use App\Services\PackSlips\PackSlipReceipts;
 use App\Services\PackSlips\PackSlipRenderer;
 use App\Services\ShipmentImport\ImportReferenceResolver;
 use App\Services\ShipmentImport\ShipmentItemImporter;
+use App\Services\ShipmentImport\ShipmentItemImportResult;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\DB;
@@ -136,7 +137,7 @@ describe('imports', function (): void {
     it('rolls back an import, bulk delete included, when the increment fails', function (): void {
         failTheItemsVersionIncrement();
 
-        expect(fn (): array => versionedImporter()->import($this->shipment, collect([
+        expect(fn (): ShipmentItemImportResult => versionedImporter()->import($this->shipment, collect([
             ['sku' => 'KEPT', 'quantity' => 1],
         ]), $this->source))->toThrow(RuntimeException::class, 'Increment failed');
 
@@ -147,7 +148,7 @@ describe('imports', function (): void {
     it('rolls back an imported quantity change when the increment fails', function (): void {
         failTheItemsVersionIncrement();
 
-        expect(fn (): array => versionedImporter()->import($this->shipment, collect([
+        expect(fn (): ShipmentItemImportResult => versionedImporter()->import($this->shipment, collect([
             ['sku' => 'KEPT', 'quantity' => 5],
             ['sku' => 'DROPPED', 'quantity' => 1],
         ]), $this->source))->toThrow(RuntimeException::class);

@@ -23,22 +23,20 @@ class ShipmentItemImporter
      * increments they make, so a failure leaves neither behind.
      *
      * @param  Collection<int, covariant array<string, mixed>>  $items
-     * @return array{items_created: int, items_updated: int, products_created: int, products_updated: int}
      */
-    public function import(Shipment $shipment, Collection $items, DataSource $record): array
+    public function import(Shipment $shipment, Collection $items, DataSource $record): ShipmentItemImportResult
     {
         if (! $this->isEnabledFor($record)) {
-            return $this->emptyStats();
+            return new ShipmentItemImportResult($this->emptyStats(), itemsChanged: false);
         }
 
-        return DB::transaction(fn (): array => $this->importItems($shipment, $items, $record));
+        return DB::transaction(fn (): ShipmentItemImportResult => $this->importItems($shipment, $items, $record));
     }
 
     /**
      * @param  Collection<int, covariant array<string, mixed>>  $items
-     * @return array{items_created: int, items_updated: int, products_created: int, products_updated: int}
      */
-    private function importItems(Shipment $shipment, Collection $items, DataSource $record): array
+    private function importItems(Shipment $shipment, Collection $items, DataSource $record): ShipmentItemImportResult
     {
         $stats = $this->emptyStats();
         $importedShipmentItemIds = [];
@@ -46,6 +44,7 @@ class ShipmentItemImporter
 
         // Read once and matched in memory, rather than looked up line by line.
         $existingItems = $shipment->shipmentItems()->orderBy('id')->get();
+        $before = $this->trackedValues($existingItems);
 
         foreach ($items as $itemData) {
             // An order line's price is what one buyer paid, so an order never sets a
@@ -60,10 +59,13 @@ class ShipmentItemImporter
             }
 
             $sourceItemId = $itemData['source_item_id'] ?? null;
+            // A Database source can pad its values, and the model's decimal
+            // cast refuses anything but a clean number.
+            $value = is_string($itemData['value'] ?? null) ? trim($itemData['value']) : ($itemData['value'] ?? null);
             $values = [
                 'product_id' => $productId,
                 'quantity' => $itemData['quantity'] ?? 1,
-                'value' => $itemData['value'] ?? null,
+                'value' => $value === '' ? null : $value,
                 'transparency' => $itemData['transparency'] ?? false,
             ];
 
@@ -114,6 +116,10 @@ class ShipmentItemImporter
             }
         }
 
+        // Compared once every line is written: two rows for one line can move
+        // it away from its value and back.
+        $itemsChanged = $this->trackedValues($existingItems) !== $before;
+
         if ($record->hasAuthoritativeShipmentItems()
             && $items->isNotEmpty()
             && $importedShipmentItemIds !== []
@@ -126,10 +132,28 @@ class ShipmentItemImporter
             // A bulk delete fires no model events, so it increments the version itself.
             if ($removed > 0) {
                 Shipment::incrementItemsVersion($shipment->id);
+                $itemsChanged = true;
             }
         }
 
-        return $stats;
+        return new ShipmentItemImportResult($stats, $itemsChanged);
+    }
+
+    /**
+     * What the Audit Log counts as an item change, by item ID: the fields a
+     * hand edit records. A line that only gains its source ID has not changed.
+     *
+     * @param  Collection<int, ShipmentItem>  $items
+     * @return array<int, array{int, int, ?string, bool}>
+     */
+    private function trackedValues(Collection $items): array
+    {
+        return $items->mapWithKeys(fn (ShipmentItem $item): array => [$item->id => [
+            (int) $item->product_id,
+            (int) $item->quantity,
+            $item->value,
+            (bool) $item->transparency,
+        ]])->all();
     }
 
     public function isEnabledFor(DataSource $record): bool

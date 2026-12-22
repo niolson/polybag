@@ -6,11 +6,14 @@ use App\Contracts\ClosesRecordsClosedAtSource;
 use App\Contracts\DataSourceInterface;
 use App\Contracts\ReadsInPages;
 use App\Contracts\ReconcilesSupersededRecords;
+use App\Enums\AuditAction;
 use App\Jobs\ValidateImportedShipmentsJob;
+use App\Models\AuditLog;
 use App\Models\Client;
 use App\Models\DataSource;
 use App\Models\Shipment;
 use App\Services\AddressReferenceService;
+use App\Services\Audit\ShipmentAuditDiff;
 use Generator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -374,26 +377,97 @@ class ShipmentImportService
             'shipments_skipped' => $writeResult->shipmentsSkipped,
         ]);
 
+        $changedItems = [];
+
         foreach ($validDataBySourceRecord as $sourceRecordId => $data) {
             $shipment = $writeResult->shipmentsBySourceRecord[$sourceRecordId] ?? null;
 
-            if (! $shipment) {
+            // Skipped shipments keep their local state untouched.
+            if (! $shipment || $writeResult->wasSkipped($sourceRecordId)) {
                 continue;
             }
 
-            // Skipped shipments keep their local state untouched, but the
-            // source record is still marked exported so it stops re-fetching.
-            if ($writeResult->wasSkipped($sourceRecordId)) {
-                $this->markSourceRecordExported($sourceRecordId, $data);
+            $items = $this->itemImporter->import($shipment, $itemsBySourceRecord[$sourceRecordId] ?? collect(), $this->importSource);
+            $this->runRecorder->addStats($items->stats);
 
-                continue;
+            if ($items->itemsChanged) {
+                $changedItems[$shipment->id] = true;
             }
-
-            $this->runRecorder->addStats($this->itemImporter->import($shipment, $itemsBySourceRecord[$sourceRecordId] ?? collect(), $this->importSource));
-            $this->runRecorder->recordShipmentEvent($shipment, $writeResult->wasExisting($sourceRecordId));
-
-            $this->markSourceRecordExported($sourceRecordId, $data);
         }
+
+        $this->auditBatch($writeResult, array_keys($validDataBySourceRecord), $changedItems);
+
+        // Last, once everything else in the batch is written: a source told an
+        // order is exported may never offer it again, so a write that fails
+        // and rolls the batch back must come first. Skipped shipments are
+        // marked too, so they stop re-fetching.
+        foreach ($validDataBySourceRecord as $sourceRecordId => $data) {
+            if (isset($writeResult->shipmentsBySourceRecord[$sourceRecordId])) {
+                $this->markSourceRecordExported($sourceRecordId, $data);
+            }
+        }
+    }
+
+    /**
+     * One Audit Log row for each Shipment the batch imported or changed
+     * (`audit-log-coverage/02`), in one insert inside the batch's transaction.
+     * An existing Shipment read again with no change gets none. Address and
+     * contact fields are named, not valued.
+     *
+     * @param  list<int|string>  $sourceRecordIds  the records the source sent, as it spells them
+     * @param  array<int, true>  $changedItems  the Shipments whose items changed, by ID
+     */
+    private function auditBatch(ShipmentBatchWriteResult $writeResult, array $sourceRecordIds, array $changedItems): void
+    {
+        $connection = $this->importSource->importAuditMetadata();
+        $entries = [];
+
+        foreach ($sourceRecordIds as $sourceRecordId) {
+            // MySQL matches record IDs ignoring case and this lookup does not,
+            // so one spelled differently here finds no Shipment. It is an
+            // existing one, never an import (`database-record-id-case/01`).
+            $shipment = $writeResult->shipmentsBySourceRecord[$sourceRecordId] ?? null;
+            $wasExisting = $writeResult->wasExisting((string) $sourceRecordId);
+
+            // Two rows for one record can be both: the first is written, and
+            // the second skipped because it matches the stored checksum.
+            if (! $shipment || ($writeResult->wasSkipped((string) $sourceRecordId) && ! $wasExisting)) {
+                continue;
+            }
+
+            if (! $wasExisting) {
+                $entries[] = [
+                    'action' => AuditAction::ShipmentImported,
+                    'auditable' => $shipment,
+                    'newValues' => ['shipment_reference' => $shipment->shipment_reference],
+                    'metadata' => [...$connection, 'reason' => "Imported from {$this->importSource->name}"],
+                ];
+
+                continue;
+            }
+
+            $diff = $writeResult->auditDiffs[$shipment->id];
+            $itemsChanged = isset($changedItems[$shipment->id]);
+
+            if (ShipmentAuditDiff::isEmpty($diff) && ! $itemsChanged) {
+                continue;
+            }
+
+            $entries[] = [
+                'action' => AuditAction::ShipmentUpdated,
+                'auditable' => $shipment,
+                'oldValues' => $diff['old'],
+                'newValues' => $diff['new'],
+                'metadata' => array_filter([
+                    ...$connection,
+                    'reason' => "Updated by import from {$this->importSource->name}",
+                    'pii_fields_changed' => $diff['pii_fields_changed'],
+                    'items_changed' => $itemsChanged,
+                ]),
+            ];
+        }
+
+        AuditLog::recordMany($entries, system: true);
     }
 
     /**

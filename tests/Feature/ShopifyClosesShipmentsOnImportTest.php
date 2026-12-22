@@ -14,6 +14,7 @@ use App\Models\Location;
 use App\Models\Package;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
+use App\Models\User;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use App\Services\ShipmentImport\ShopifyClosedFulfillmentOrderCloser;
@@ -312,6 +313,7 @@ describe('candidates', function (): void {
 
 describe('what Shopify reports', function (): void {
     it('cancels a shipment whose order Shopify cancelled, recording the source', function (): void {
+        $this->actingAs(User::factory()->create());
         $shipment = reconcileOpenShipment($this->dataSource, '200');
 
         $run = runReconcilingImport($this->dataSource, [], [
@@ -327,6 +329,11 @@ describe('what Shopify reports', function (): void {
             ->and($fresh->status_changed_at)->not->toBeNull()
             ->and($fresh->wasClosedBySource())->toBeTrue()
             ->and($audit->metadata['reason'])->toBe('Shopify reported the order cancelled')
+            ->and($audit->metadata['source'])->toBe('import')
+            ->and($audit->metadata['data_source_id'])->toBe($this->dataSource->id)
+            ->and($audit->metadata['data_source_name'])->toBe($this->dataSource->name)
+            ->and($audit->user_id)->toBeNull()
+            ->and($audit->ip_address)->toBeNull()
             ->and($audit->old_values)->toBe(['status' => 'open', 'status_origin' => null])
             ->and($audit->new_values['status'])->toBe('cancelled');
     });

@@ -145,7 +145,7 @@ class ShopifyClosedFulfillmentOrderCloser
 
                 $report = $this->report($node, $ignoredLocationIds);
 
-                if ($report !== null && $this->applier->apply($shipment, $report)) {
+                if ($report !== null && $this->applier->apply($dataSource, $shipment, $report)) {
                     $closed++;
                 }
             }
