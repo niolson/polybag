@@ -112,7 +112,7 @@ change: the import job, the cron, and an address edit never pay for the same ans
    - An import may later write the source's address back over the Manager's fix; whether
      it does is the connection's existing-imports setting. That is by design and out of
      scope here; the edit-history follow-up is
-     [`shipment-edit-history/01`](../../../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
+     [`audit-log-coverage/02`](../../../audit-log-coverage/issues/02-record-what-imports-change-on-a-shipment.md).
 5. **Cron safety net:**
    - In `ValidateShipmentsCommand`, clear `awaiting_validation = false`, placing no hold,
      for any Shipment whose plan no longer has an applicable validator (e.g., Google

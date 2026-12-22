@@ -195,7 +195,7 @@ row. If a real third hold source appears that needs its own release semantics, m
    validating later would leave a still-bad address free for the floor until the job ran.
    An import writing the source's address back over a Manager's fix is left to the
    connection's existing-imports setting; showing it is
-   [`shipment-edit-history/01`](../../shipment-edit-history/issues/01-show-who-changed-a-shipment-and-when.md).
+   [`audit-log-coverage/02`](../../audit-log-coverage/issues/02-record-what-imports-change-on-a-shipment.md).
 3. ~~**Dashboard SLA counts:**~~ **Resolved 2026-12-17:** Held open Shipments stay in
    `Past Ship-By` and `Open Shipments` counts (and breakdowns); the new **On Hold** card on
    `ExceptionsWidget` uses `warning` severity and is visible to Packers, Managers, and Admins.
