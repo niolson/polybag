@@ -28,7 +28,8 @@ changes. "At most one unvoided label per Package" is database-enforced by a
 generated-column unique index; "`Shipped` ⇔ exactly one unvoided label" is asserted by
 each of the four writers before commit; and an integrity command reports any shipped
 package whose projection disagrees with its label. Labels are deleted with their
-Package. ADR-0004 decisions 4, 6 and 7 say which is which and why.
+Package. ADR-0004 decisions 4, 6 and 7 say which is which and why; `06` proposes
+reversing decision 7.
 
 ## Sequence
 
@@ -39,6 +40,7 @@ Package. ADR-0004 decisions 4, 6 and 7 say which is which and why.
 | [`03`](issues/03-print-history-on-the-label.md) | Print count, first print, and acknowledgments that arrive after a void | needs-triage | `02` |
 | [`04`](issues/04-void-provenance.md) | What each carrier says back on void | ready-for-human | access to each source's sandbox or live account |
 | [`05`](issues/05-label-history-on-the-package-and-tracking-lookup.md) | Label history on `ViewPackage`; tracking lookup resolves through voided labels | ready-for-agent | `02` |
+| [`06`](issues/06-keep-label-history-when-a-package-is-deleted.md) | Keep Label history when a Package or Shipment is deleted: guards on every hand delete, reopening ADR-0004 decision 7 | needs-triage | `02`; a maintainer's yes |
 
 `01` is the only history any void gets until `02` lands, and `02` builds on its row-lock
 snapshot. `02` is where the invariant is complete and tested, and it carries the two

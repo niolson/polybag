@@ -1,6 +1,6 @@
 # Audit log conventions, and hand edits to Shipments
 
-Status: needs-triage
+Status: ready-for-agent
 Category: enhancement
 Repo: `polybag`
 
@@ -23,8 +23,8 @@ exact way to filter to one record: `auditable_id` is only `->searchable()`, a su
 | Created by hand | `CreateShipment` | No | `ModelCreated`, `source: edit`, with `shipment_reference` |
 | Edited by hand: any field on the value allow-list (below) | `EditShipment` | Status only (`auditStatusChange()`) | One `ShipmentUpdated` row per save, with old and new values for the allow-listed fields that changed. This replaces `auditStatusChange()` |
 | Address, recipient, or contact edited by hand | `EditShipment` | No | The same row, with `pii_fields_changed: [...]` listing field names only |
-| Line item added, edited, or removed | `ShipmentItemsRelationManager`: create, edit, delete, `DeleteBulkAction` | No | `ShipmentUpdated` under the **Shipment**: SKU, product name, quantity before and after |
-| Deleted | `EditShipment` `DeleteAction` | No | `ModelDeleted` with `shipment_reference` in `old_values`, written in `->after()` |
+| Line item added, edited, or removed | `ShipmentItemsRelationManager`: create, edit, delete, `DeleteBulkAction` | No | `ShipmentUpdated` under the **Shipment**: SKU, product name, quantity, value, and transparency before and after |
+| Deleted | `EditShipment` `DeleteAction` | No | `ModelDeleted` with `shipment_reference` in `old_values` and the IDs of the Packages deleted with it in `metadata['deleted_package_ids']`, written in `->after()` |
 | Held, or hold released (single and bulk) | `ShipmentHoldService` | Yes | None |
 | Closed at its source | `SourceClosureApplier` | Yes, but without `system` | `system: true` → [`02`](02-record-what-imports-change-on-a-shipment.md) |
 | Address validation failed | `AuditLogListener` | Yes | None |
@@ -48,11 +48,12 @@ on the Shipping Method).
 
 **Shipment field lists, kept on `Shipment` next to `PII_FIELDS` and `CUSTOMS_FIELDS`:**
 
-- **Value allow-list** (old and new values are logged): `status`, `status_origin`,
-  `shipping_method_id`, `location_id`, `ship_by`, `deliver_by`, `duties_terms`, `value`,
-  `currency`, `seller_tax_regime`, `seller_tax_number`, `export_itn`. The seller's tax
-  registration belongs to the client, not the customer, and is not in `PII_FIELDS`.
-  `shipment_reference` and `channel_id` are left out.
+- **Value allow-list** (old and new values are logged): `shipment_reference`,
+  `channel_id`, `status`, `status_origin`, `shipping_method_id`, `location_id`, `ship_by`,
+  `deliver_by`, `duties_terms`, `value`, `currency`, `seller_tax_regime`,
+  `seller_tax_number`, `export_itn`. The seller's tax registration belongs to the client,
+  not the customer, and is not in `PII_FIELDS`. `shipment_reference` and `channel_id` are
+  both editable on the form and neither is PII.
 - **Name-only list** (logged under `pii_fields_changed`): `Shipment::ADDRESS_FIELDS`,
   plus `first_name`, `last_name`, `company`, `phone`, `phone_extension`, `email`,
   `recipient_tax_id`, `recipient_tax_id_type`, and `residential`.
@@ -83,12 +84,28 @@ name.) If nothing tracked changed, write nothing.
 **`ShipmentItemsRelationManager`:** snapshot the item in `->before()` on the
 `EditAction`. After save, Eloquent has already synced the original values, so
 `->after()` alone cannot see the old quantity. Record in `->after()` on every action
-(create, edit, delete, bulk delete), one row under the parent Shipment each time.
+(create, edit, delete, bulk delete), one row under the parent Shipment each time. Every
+row names the item in `metadata` by its SKU and product name, so an edit to quantity
+alone still says which item it was. The tracked values are the product (SKU and name),
+`quantity`, `value`, and `transparency`. A create puts them all in `new_values` and a
+delete in `old_values`. An edit puts only the ones that changed in `old_values` and
+`new_values`, compared with the same normalization (`value` as a two-place string,
+`transparency` as `bool`). An edit that changes none of them writes nothing.
 
 **Deletes (`EditShipment`, and every delete in `03`):** record in `->after()`. Filament
 keeps only one `->before()` closure, so chaining a second would silently replace the
 existing guards. `->after()` also means a delete that fails writes nothing. The record
 is still in memory there, so its attributes can be read.
+
+**Packages deleted with a Shipment:** `packages.shipment_id` cascades on delete, so
+deleting a Shipment also deletes its Packages (the guard allows this only when none is
+shipped). By `->after()` they are gone from the database. Extend the existing
+`->before()` closure to note their IDs once both guards have passed (it already loads
+`packages`), and put them in the delete row as `metadata['deleted_package_ids']`, an
+empty list when there were none. The Packages' own audit rows stay keyed to those IDs,
+so they can still be found. No separate row is written per Package. Whether such a delete
+should be allowed at all, since it also takes voided Labels with it, is
+[`package-label-history/06`](../../package-label-history/issues/06-keep-label-history-when-a-package-is-deleted.md).
 
 **Audit Log filter:** add an exact `auditable_id` filter next to the `auditable_type`
 filter, and bind its value as a string. Together the two filters show "everything for
@@ -102,14 +119,20 @@ this record", which is the goal of this feature.
 - A change that normalization undoes records nothing: country case, an address differing
   only in case or spacing, a phone number with trailing spaces.
 - Adding, editing (with the old and new quantity), deleting, and bulk-deleting items each
-  record a row under the Shipment.
-- Creating and deleting a Shipment by hand are recorded. A delete blocked by the existing
+  record a row under the Shipment. Editing only an item's value or transparency records
+  it; an item edit that changes nothing records nothing.
+- Editing `shipment_reference` or `channel_id` records old and new values.
+- Creating and deleting a Shipment by hand are recorded. Deleting a Shipment with Package
+  Drafts lists their IDs in `deleted_package_ids`. A delete blocked by either existing
   guard records nothing.
 - `system: true` records no user and no IP, even inside an authenticated request. An
   entry with no record stores `auditable_id` as `null`.
 - The value allow-list does not overlap `PII_FIELDS`.
 - The `auditable_id` filter matches `42` and not `142`.
-- `ShipmentStatusOriginTest` keeps passing.
+- `ShipmentStatusOriginTest`'s `leaves the origin alone when the status did not change`
+  edits only `shipment_reference` and asserts that no `ShipmentUpdated` row exists. Now
+  that the reference is logged, change it to assert one row holding `shipment_reference`
+  and neither `status` nor `status_origin`. The file's other tests keep passing.
 
 ## Comments
 
@@ -128,3 +151,8 @@ this record", which is the goal of this feature.
   record. Added `location_id` and the non-PII customs fields to the allow-list.
   Renamed the key to `pii_fields_changed`.
 - **2026-12-22 (review)**: Decimals compare as fixed two-place strings.
+- **2026-12-22 (triage)**: Added `shipment_reference` and `channel_id` to the value
+  allow-list. Item rows also carry `value` and `transparency`. The delete row lists the
+  Packages deleted with the Shipment. Ready for an agent.
+- **2026-12-22 (review)**: Item rows name the item in `metadata` on every action. Logging
+  `shipment_reference` changes one assertion in `ShipmentStatusOriginTest`.
