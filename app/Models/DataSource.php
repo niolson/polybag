@@ -705,4 +705,19 @@ class DataSource extends Model
     {
         return $this->hasMany(DataSourceLocation::class);
     }
+
+    /**
+     * What an Audit Log entry written by an import from this connection
+     * carries in its metadata, beside its reason (`audit-log-coverage/02`).
+     *
+     * @return array{source: string, data_source_id: int, data_source_name: string}
+     */
+    public function importAuditMetadata(): array
+    {
+        return [
+            'source' => 'import',
+            'data_source_id' => $this->id,
+            'data_source_name' => $this->name,
+        ];
+    }
 }

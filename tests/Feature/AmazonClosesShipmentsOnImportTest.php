@@ -13,6 +13,7 @@ use App\Models\Package;
 use App\Models\PackageLabel;
 use App\Models\Setting;
 use App\Models\Shipment;
+use App\Models\User;
 use App\Services\OAuthService;
 use App\Services\SettingsService;
 use App\Services\ShipmentImport\ImportResult;
@@ -599,6 +600,7 @@ describe('what Amazon reports', function (): void {
     });
 
     it('cancels a shipment whose order Amazon cancelled, recording the source', function (): void {
+        $this->actingAs(User::factory()->create());
         $shipment = amazonSyncOpenShipment($this->dataSource, 20);
 
         $run = runAmazonSyncImport($this->dataSource, [amazonSyncOrder(20, 'CANCELLED')]);
@@ -610,7 +612,12 @@ describe('what Amazon reports', function (): void {
             ->and($fresh->status)->toBe(ShipmentStatus::Cancelled)
             ->and($fresh->status_origin)->toBe(ShipmentStatusOrigin::Source)
             ->and($fresh->status_changed_at)->not->toBeNull()
-            ->and($audit->metadata['reason'])->toBe('Amazon reported the order cancelled');
+            ->and($audit->metadata['reason'])->toBe('Amazon reported the order cancelled')
+            ->and($audit->metadata['source'])->toBe('import')
+            ->and($audit->metadata['data_source_id'])->toBe($this->dataSource->id)
+            ->and($audit->metadata['data_source_name'])->toBe($this->dataSource->name)
+            ->and($audit->user_id)->toBeNull()
+            ->and($audit->ip_address)->toBeNull();
     });
 
     it('marks a shipment shipped with the carrier and tracking of a package that is not PolyBag\'s', function (): void {

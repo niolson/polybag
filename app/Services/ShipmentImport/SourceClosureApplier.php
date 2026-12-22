@@ -8,6 +8,7 @@ use App\Enums\AuditAction;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
 use App\Models\AuditLog;
+use App\Models\DataSource;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
 use Illuminate\Support\Facades\DB;
@@ -24,11 +25,12 @@ use Illuminate\Support\Facades\DB;
 class SourceClosureApplier
 {
     /**
+     * @param  DataSource  $dataSource  the connection whose import closes it, named in the Audit Log
      * @return bool whether the Shipment was closed
      */
-    public function apply(Shipment $shipment, SourceOrderReport $report): bool
+    public function apply(DataSource $dataSource, Shipment $shipment, SourceOrderReport $report): bool
     {
-        return DB::transaction(function () use ($shipment, $report): bool {
+        return DB::transaction(function () use ($dataSource, $shipment, $report): bool {
             $current = Shipment::query()->lockForUpdate()->find($shipment->id);
 
             // Closed meanwhile, or reopened by a manager, whose change wins
@@ -72,7 +74,8 @@ class SourceClosureApplier
                     'external_carrier' => $current->external_carrier,
                     'external_tracking_number' => $current->external_tracking_number,
                 ],
-                metadata: ['reason' => $report->description],
+                metadata: [...$dataSource->importAuditMetadata(), 'reason' => $report->description],
+                system: true,
             );
 
             $shipment->setRawAttributes($current->getAttributes(), sync: true);

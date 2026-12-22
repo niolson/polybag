@@ -13,6 +13,7 @@ class ShipmentBatchWriteResult
      * @param  array<int, string>  $existingSourceRecordIds  Existing shipments that were rewritten
      * @param  array<int, string>  $skippedSourceRecordIds  Existing shipments left untouched
      * @param  list<int>  $awaitingValidationIds  Shipments whose new or changed address now waits on validation
+     * @param  array<int, array{old: array<string, mixed>, new: array<string, mixed>, pii_fields_changed: list<string>}>  $auditDiffs  What changed on each rewritten Shipment, by ID, for the Audit Log
      */
     public function __construct(
         public readonly Collection $shipmentsBySourceRecord,
@@ -23,6 +24,7 @@ class ShipmentBatchWriteResult
         public readonly int $shipmentsUpdated,
         public readonly int $shipmentsSkipped,
         public readonly array $awaitingValidationIds = [],
+        public readonly array $auditDiffs = [],
     ) {}
 
     public function wasExisting(string $sourceRecordId): bool

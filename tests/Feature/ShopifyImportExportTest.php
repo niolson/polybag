@@ -1,8 +1,10 @@
 <?php
 
+use App\Enums\AuditAction;
 use App\Enums\PackageExportStatus;
 use App\Enums\ShipmentStatus;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
+use App\Models\AuditLog;
 use App\Models\Carrier;
 use App\Models\CarrierAlias;
 use App\Models\Channel;
@@ -14,6 +16,7 @@ use App\Models\Package;
 use App\Models\PackageExport;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
+use App\Models\User;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\PackageExportService;
 use App\Services\ShipmentImport\ShipmentImportService;
@@ -886,6 +889,7 @@ function mapShopifyLocation(DataSource $dataSource, string $externalId = 'gid://
 }
 
 it('re-points a shipment at the fulfillment order that replaced it rather than importing the order twice', function (): void {
+    $this->actingAs(User::factory()->create());
     mapShopifyLocation($this->dataSource);
 
     importFulfillmentOrders($this->dataSource, [sampleFulfillmentOrder('4001', '1')]);
@@ -902,6 +906,17 @@ it('re-points a shipment at the fulfillment order that replaced it rather than i
         ->and($shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/4002')
         ->and($shipment->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/4002')
         ->and($shipment->shipment_reference)->toBe('#4001');
+
+    $audit = AuditLog::where('action', AuditAction::ShipmentUpdated)
+        ->where('metadata->fulfillment_order_id', 'gid://shopify/FulfillmentOrder/4002')
+        ->sole();
+
+    expect($audit->metadata['superseded_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/4001')
+        ->and($audit->metadata['source'])->toBe('import')
+        ->and($audit->metadata['data_source_id'])->toBe($this->dataSource->id)
+        ->and($audit->metadata['data_source_name'])->toBe($this->dataSource->name)
+        ->and($audit->user_id)->toBeNull()
+        ->and($audit->ip_address)->toBeNull();
 });
 
 it('leaves a sibling fulfillment order to import as its own shipment while the first is still on offer', function (): void {

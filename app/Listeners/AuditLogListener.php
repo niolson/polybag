@@ -9,8 +9,6 @@ use App\Events\ManifestCreated;
 use App\Events\PackageCancelled;
 use App\Events\PackageCreated;
 use App\Events\PackageShipped;
-use App\Events\ShipmentImported;
-use App\Events\ShipmentUpdated;
 use App\Models\AuditLog;
 use App\Models\LabelBatchItem;
 use App\Models\Package;
@@ -82,25 +80,6 @@ class AuditLogListener
             str_contains($path, '/manual-ship') => 'Manual Ship',
             default => 'Unknown',
         };
-    }
-
-    public function handleShipmentImported(ShipmentImported $event): void
-    {
-        AuditLog::record(
-            AuditAction::ShipmentImported,
-            $event->shipment,
-            newValues: [
-                'shipment_reference' => $event->shipment->shipment_reference,
-            ],
-        );
-    }
-
-    public function handleShipmentUpdated(ShipmentUpdated $event): void
-    {
-        AuditLog::record(
-            AuditAction::ShipmentUpdated,
-            $event->shipment,
-        );
     }
 
     public function handleImportCompleted(ImportCompleted $event): void

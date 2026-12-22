@@ -82,7 +82,7 @@ class ShopifyFulfillmentOrderRepointer
             return 0;
         }
 
-        return $this->applyPairs($this->pair($unrecognized, $candidates));
+        return $this->applyPairs($dataSource, $this->pair($unrecognized, $candidates));
     }
 
     /**
@@ -174,10 +174,10 @@ class ShopifyFulfillmentOrderRepointer
     /**
      * @param  array<int, array{0: ShopifyFulfillmentOrderIdentity, 1: Shipment}>  $pairs
      */
-    private function applyPairs(array $pairs): int
+    private function applyPairs(DataSource $dataSource, array $pairs): int
     {
         foreach ($pairs as [$identity, $shipment]) {
-            $this->apply($shipment, $identity);
+            $this->apply($dataSource, $shipment, $identity);
         }
 
         return count($pairs);
@@ -211,7 +211,7 @@ class ShopifyFulfillmentOrderRepointer
         return $stored !== null && $stored === $identity->goodsFingerprint;
     }
 
-    private function apply(Shipment $shipment, ShopifyFulfillmentOrderIdentity $identity): void
+    private function apply(DataSource $dataSource, Shipment $shipment, ShopifyFulfillmentOrderIdentity $identity): void
     {
         $superseded = $shipment->source_record_id;
 
@@ -229,10 +229,12 @@ class ShopifyFulfillmentOrderRepointer
             action: AuditAction::ShipmentUpdated,
             auditable: $shipment,
             metadata: [
+                ...$dataSource->importAuditMetadata(),
                 'reason' => 'Shopify replaced the fulfillment order; the shipment was re-pointed at the replacement',
                 'superseded_fulfillment_order_id' => $superseded,
                 'fulfillment_order_id' => $identity->fulfillmentOrderId,
             ],
+            system: true,
         );
 
         logger()->info('Re-pointed a shipment at its replacement Shopify fulfillment order', [
