@@ -48,7 +48,7 @@ it('shows "Also used by rules" on the Method Services tab for active routing tar
 
     $defaultService = CarrierService::factory()->uspsGroundAdvantage()->for($usps)->create();
     $extraService = CarrierService::factory()->uspsPriority()->for($usps)->create();
-    $inactiveService = CarrierService::factory()->upsGround()->for($ups)->create(['active' => false]);
+    $inactiveService = CarrierService::factory()->upsGround()->for($ups)->create(['active' => false, 'service_code' => 'INACTIVE_GROUND']);
     $inactiveCarrierService = CarrierService::factory()->for($inactiveCarrier)->create(['name' => 'Old Ground', 'active' => true]);
 
     $method->carrierServices()->attach($defaultService);
