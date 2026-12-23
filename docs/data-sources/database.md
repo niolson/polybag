@@ -217,6 +217,13 @@ Its value is the shipment's resolved source record ID: the mapped `source_record
 your mapping produces one, otherwise `shipment_reference`. With the default mapping,
 that is whatever your `id` column returned.
 
+**Record IDs must be unique ignoring case, accents and trailing spaces.** PolyBag treats
+`ORD-1` and `ord-1` as the same order, so one that comes back in another case still finds
+its shipment. If one batch holds both spellings, neither is imported and the run reports an
+error naming them. If they arrive in separate batches or runs, the second is taken for the
+first and gets no shipment of its own. Some systems do issue IDs that differ only by case:
+Salesforce's 15-character IDs, for example. Map its 18-character ID instead, which is safe.
+
 Item rows are only imported when they resolve to a product, which means **`sku` is
 effectively required** — an item row without one is skipped silently. `quantity`
 defaults to 1. Products are created or updated from item rows automatically unless
@@ -788,6 +795,7 @@ customer order data.
 | *"The shipments query returned more than 250,000 rows…"* | The query has no filter on order status or date, so it returns the whole order history. Limit it to open orders. |
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
+| *"… were not imported: their record IDs differ only by case…"* | Two orders in one batch have IDs that PolyBag treats as one. Map `source_record_id` to an ID that is unique ignoring case. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |
 | Everything lands under the wrong client | `client_column` value matched no `Client` **name**, so rows fell back to the source's default |
 | Tunnel will not open | Host key missing, or its hostname does not match the SSH Host field exactly |

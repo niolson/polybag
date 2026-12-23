@@ -152,6 +152,6 @@ repointing a Shopify fulfillment order, also leave out `system: true`, and name 
 - **2026-12-22 (review)**: Three fixes. A Shipment with two source rows in one batch, one
   written and one skipped, now records its change. A Shipment whose record ID comes back
   in another case is no longer recorded as imported; the mismatch behind it is
-  [`database-record-id-case/01`](../../database-record-id-case/issues/01-match-record-ids-the-way-mysql-does.md).
+  [`database-record-id-case/01`](../../archive/database-record-id-case/issues/01-match-record-ids-the-way-mysql-does.md).
   A padded item value is trimmed and a blank one becomes `null`, rather than stopping the
   import.

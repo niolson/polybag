@@ -39,6 +39,7 @@ class ShipmentImportService
         private readonly ImportRunRecorder $runRecorder,
         private readonly DataSource $importSource,
         private readonly DataSourceLocationResolver $locationResolver,
+        private readonly SourceRecordIdMatcher $recordIdMatcher,
     ) {}
 
     /**
@@ -58,6 +59,7 @@ class ShipmentImportService
             runRecorder: ImportRunRecorder::forRecord($record),
             importSource: $record,
             locationResolver: app(DataSourceLocationResolver::class),
+            recordIdMatcher: app(SourceRecordIdMatcher::class),
         );
     }
 
@@ -81,6 +83,7 @@ class ShipmentImportService
             runRecorder: ImportRunRecorder::forRecord($record),
             importSource: $record,
             locationResolver: app(DataSourceLocationResolver::class),
+            recordIdMatcher: app(SourceRecordIdMatcher::class),
         );
     }
 
@@ -266,22 +269,27 @@ class ShipmentImportService
         $preparedRows = [];
         $validDataBySourceRecord = [];
         $itemsBySourceRecord = [];
+        $sourceSpellings = [];
         $clientColumn = $this->importSource->settings['client_column'] ?? null;
         $itemsEnabled = $this->itemImporter->isEnabledFor($this->importSource);
         $locationResolutions = $this->locationResolver->resolveBatch(
             $this->importSource,
             $batch->pluck('source_location')->filter(fn (mixed $reference): bool => is_array($reference))->values(),
         );
-        $existingShipments = $this->batchWriter->existingFor(
-            $this->importSource,
-            $batch->map(fn (array $data): mixed => $data['source_record_id'] ?? $data['shipment_reference'] ?? null)
-                ->filter()
-                ->map(fn (mixed $id): string => (string) $id)
-                ->values()
-                ->all(),
-        );
+        $offeredIds = $batch->map(self::offeredRecordId(...))->uniqueStrict()->values()->all();
+        $existingShipments = $this->batchWriter->existingFor($this->importSource, $offeredIds);
+        ['stored' => $storedIds, 'conflicting' => $conflictingIds] = $this->matchRecordIds($offeredIds, $existingShipments);
 
         foreach ($batch as $data) {
+            $offeredId = self::offeredRecordId($data);
+
+            if (isset($conflictingIds[$offeredId])) {
+                continue;
+            }
+
+            // The spelling PolyBag holds identifies the record from here on.
+            $recordId = $storedIds[$offeredId] ?? $offeredId;
+
             try {
                 if (isset($data['source_location'])) {
                     $externalLocationId = $data['source_location']['external_id'] ?? null;
@@ -311,7 +319,7 @@ class ShipmentImportService
                     $data['location_id'] = $resolution->location?->id;
                     $data['data_source_location_id'] = $resolution->sourceLocation->id;
 
-                    $existing = $existingShipments->get((string) ($data['source_record_id'] ?? ''));
+                    $existing = $existingShipments->get($recordId);
 
                     if ($existing
                         && $existing->location_id !== $data['location_id']
@@ -346,19 +354,21 @@ class ShipmentImportService
                 }
 
                 $attributes = $prepared->attributes;
-                $sourceRecordId = (string) $attributes['source_record_id'];
+                $attributes['source_record_id'] = $recordId;
 
                 // Items are fetched up front so the checksum covers both the
-                // shipment row and its items.
+                // shipment row and its items. The source is asked in its own
+                // spelling, since it may compare IDs exactly.
                 $items = $itemsEnabled
-                    ? $this->source->fetchShipmentItems($sourceRecordId)
+                    ? $this->source->fetchShipmentItems($offeredId)
                     : collect();
 
                 $attributes['source_checksum'] = $this->sourceChecksum($attributes, $items);
 
                 $preparedRows[] = $attributes;
-                $validDataBySourceRecord[$sourceRecordId] = $data;
-                $itemsBySourceRecord[$sourceRecordId] = $items;
+                $validDataBySourceRecord[$recordId] = $data;
+                $itemsBySourceRecord[$recordId] = $items;
+                $sourceSpellings[$recordId] = $offeredId;
             } catch (\Exception $e) {
                 $this->runRecorder->recordImportError($data, $e);
             }
@@ -403,9 +413,62 @@ class ShipmentImportService
         // marked too, so they stop re-fetching.
         foreach ($validDataBySourceRecord as $sourceRecordId => $data) {
             if (isset($writeResult->shipmentsBySourceRecord[$sourceRecordId])) {
-                $this->markSourceRecordExported($sourceRecordId, $data);
+                $this->markSourceRecordExported($sourceSpellings[$sourceRecordId], $data);
             }
         }
+    }
+
+    /**
+     * The ID a row names its record by, as the source spells it.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function offeredRecordId(array $data): string
+    {
+        return (string) ($data['source_record_id'] ?? $data['shipment_reference'] ?? '');
+    }
+
+    /**
+     * Match the IDs a batch offers to the stored ones by the database's rules
+     * (`database-record-id-case/01`).
+     *
+     * Two spellings of one ID in a batch may be two orders, from a source
+     * whose IDs are case-sensitive, so neither is imported and the run says so.
+     *
+     * @param  list<string>  $offeredIds
+     * @param  Collection<string, Shipment>  $existingShipments
+     * @return array{stored: array<array-key, string>, conflicting: array<array-key, true>} both by offered ID
+     */
+    private function matchRecordIds(array $offeredIds, Collection $existingShipments): array
+    {
+        $existingIds = $existingShipments->map(fn (Shipment $shipment): string => (string) $shipment->source_record_id)->values()->all();
+        $keys = $this->recordIdMatcher->keysFor([...$offeredIds, ...$existingIds]);
+
+        $existingIdsByKey = [];
+
+        foreach ($existingIds as $existingId) {
+            $existingIdsByKey[$keys[$existingId]] = $existingId;
+        }
+
+        $stored = [];
+        $conflicting = [];
+
+        foreach (collect($offeredIds)->groupBy(fn (string $id): string => $keys[$id]) as $key => $spellings) {
+            if ($spellings->count() > 1) {
+                $this->runRecorder->addError(
+                    'Shipments '.$spellings->map(fn (string $id): string => "'{$id}'")->join(', ', ' and ')
+                        .' were not imported: their record IDs differ only by case, accents or trailing spaces, which PolyBag treats as one ID. Map source_record_id to an ID that stays unique without them.',
+                    ['source_record_ids' => $spellings->all()],
+                    'error',
+                );
+
+                $conflicting += array_fill_keys($spellings->all(), true);
+            } elseif (isset($existingIdsByKey[$key])) {
+                $stored[$spellings->first()] = $existingIdsByKey[$key];
+            }
+        }
+
+        return ['stored' => $stored, 'conflicting' => $conflicting];
     }
 
     /**
@@ -414,7 +477,7 @@ class ShipmentImportService
      * An existing Shipment read again with no change gets none. Address and
      * contact fields are named, not valued.
      *
-     * @param  list<int|string>  $sourceRecordIds  the records the source sent, as it spells them
+     * @param  list<int|string>  $sourceRecordIds  the records the source sent, as PolyBag spells them
      * @param  array<int, true>  $changedItems  the Shipments whose items changed, by ID
      */
     private function auditBatch(ShipmentBatchWriteResult $writeResult, array $sourceRecordIds, array $changedItems): void
@@ -423,9 +486,6 @@ class ShipmentImportService
         $entries = [];
 
         foreach ($sourceRecordIds as $sourceRecordId) {
-            // MySQL matches record IDs ignoring case and this lookup does not,
-            // so one spelled differently here finds no Shipment. It is an
-            // existing one, never an import (`database-record-id-case/01`).
             $shipment = $writeResult->shipmentsBySourceRecord[$sourceRecordId] ?? null;
             $wasExisting = $writeResult->wasExisting((string) $sourceRecordId);
 
