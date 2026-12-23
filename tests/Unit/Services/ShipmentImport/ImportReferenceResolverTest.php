@@ -286,3 +286,18 @@ it('writes the product again when a retried transaction rolled back the first wr
     expect($retry['created'])->toBeTrue()
         ->and(Product::whereKey($retry['id'])->exists())->toBeTrue();
 });
+
+it('matches a numeric SKU as text, not as a number', function (): void {
+    $clientId = app(ClientContext::class)->default()->id;
+    $others = collect(['12345-RED', '0012345'])->map(
+        fn (string $other): Product => Product::factory()->create(['client_id' => $clientId, 'sku' => $other, 'name' => "Product {$other}"]),
+    );
+
+    $created = app(ImportReferenceResolver::class)->productIdFor(['sku' => 12345, 'name' => 'Mug']);
+    $matched = app(ImportReferenceResolver::class)->productIdFor(['sku' => 12345, 'name' => 'Blue Mug']);
+
+    expect($created['created'])->toBeTrue()
+        ->and($matched)->toBe(['id' => $created['id'], 'created' => false, 'updated' => true])
+        ->and(Product::findOrFail($created['id'])->only(['sku', 'name']))->toBe(['sku' => '12345', 'name' => 'Blue Mug'])
+        ->and($others->map(fn (Product $product): string => $product->refresh()->name)->all())->toBe(['Product 12345-RED', 'Product 0012345']);
+})->group('mysql');

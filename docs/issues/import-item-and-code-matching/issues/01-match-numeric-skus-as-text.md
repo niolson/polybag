@@ -1,6 +1,6 @@
 # Match numeric SKUs as text
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -36,3 +36,4 @@ In the `mysql` group, since SQLite does not compare this way:
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Built as sketched, for SKUs and line IDs.
