@@ -107,10 +107,12 @@ class ImportRunRecorder
 
     public function recordImportError(array $data, \Exception $exception): void
     {
+        $label = SourceRecordId::labelFor($data);
+
         $this->addError(
-            "Error importing shipment {$data['shipment_reference']}: ".self::reasonFor($exception),
+            "Error importing shipment {$label}: ".self::reasonFor($exception),
             [
-                'shipment_reference' => $data['shipment_reference'] ?? 'unknown',
+                'shipment_reference' => $label,
                 'error' => $exception->getMessage(),
             ],
             'error',

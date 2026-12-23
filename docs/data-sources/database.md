@@ -175,8 +175,13 @@ these are missing after mapping:
 | Internal field | Why |
 | --- | --- |
 | `shipment_reference` | The key everything else hangs off |
+| `source_record_id`, if you map it | A blank one would merge orders, and one filled in later would import the order twice |
 | `address1` | Cannot ship without it |
 | `city` | Cannot ship without it |
+
+NULL, an empty string and only spaces all count as missing for a mapped `source_record_id`;
+it does not fall back to `shipment_reference`. A `source_record_id` or `shipment_reference`
+that is longer than 255 characters or not valid UTF-8 also rejects the row.
 
 `value`, if present, must be numeric and non-negative or the row is rejected. `currency`,
 if present and not blank, must be a three-letter code or the row is rejected.
@@ -213,8 +218,9 @@ string literal — PDO's placeholder scan skips quoted text — so the statement
 no placeholder at all and is rejected for having a binding it cannot place
 (`HY093` on MySQL). It fails loudly; it does not silently match every row.
 
-Its value is the shipment's resolved source record ID: the mapped `source_record_id` if
-your mapping produces one, otherwise `shipment_reference`. With the default mapping,
+Its value is the shipment's resolved source record ID: the mapped `source_record_id`, or
+`shipment_reference` if your mapping has no `source_record_id` or the query does not return
+its column. With the default mapping,
 that is whatever your `id` column returned.
 
 **Record IDs must be unique ignoring case, accents and trailing spaces.** PolyBag treats
@@ -548,7 +554,7 @@ out of the box:
 
 | Internal field | On | Notes |
 | --- | --- | --- |
-| `source_record_id` | shipment | The key used for dedupe and bound as `:shipment_reference`. Defaults to `shipment_reference`. Map it separately when the ERP's stable internal ID differs from the human-facing order number. |
+| `source_record_id` | shipment | The key used for dedupe and bound as `:shipment_reference`. Defaults to `shipment_reference` when not mapped. Map it separately when the ERP's stable internal ID differs from the human-facing order number. Once mapped, it must have a value on every row: a NULL or blank one rejects the row. |
 | `phone_extension` | shipment | Otherwise parsed out of `phone` |
 | `deliver_by` | shipment | The date the order must arrive by |
 | `ordered_at` | shipment | When the customer placed the order. Printed on the pack slip, which otherwise shows the date PolyBag imported the order. A value without a UTC offset is read in the default location's timezone. |
@@ -796,6 +802,8 @@ customer order data.
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
 | *"… were not imported: their record IDs differ only by case…"* | Two orders in one batch have IDs that PolyBag treats as one. Map `source_record_id` to an ID that is unique ignoring case. |
+| *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
+| *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL, `encode(id, 'hex')` on PostgreSQL. A PostgreSQL `bytea` ID selected as is gives no error, and every order is taken for one. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |
 | Everything lands under the wrong client | `client_column` value matched no `Client` **name**, so rows fell back to the source's default |
 | Tunnel will not open | Host key missing, or its hostname does not match the SSH Host field exactly |

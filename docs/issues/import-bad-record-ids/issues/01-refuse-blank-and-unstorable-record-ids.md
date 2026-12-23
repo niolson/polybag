@@ -1,6 +1,6 @@
 # Refuse blank and unstorable record IDs one row at a time
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -66,3 +66,10 @@ not imported. Until the source row is fixed, each run stops at the same place.
 - **2026-12-23**: Opened.
 - **2026-12-23**: Decided: refuse a mapped ID that is blank, `NULL` included, and limit this
   issue to the ID and the reference. Other fields split out to `02`. Ready for an agent.
+- **2026-12-23**: Built. `SourceRecordId` resolves the ID and says why a row has none; the
+  import, `ShipmentRowPreparer` and Preview Queries all use it. Blank also covers Unicode
+  spaces, invisible characters and lone combining marks, which MySQL's collation ignores. A
+  blank `shipment_reference` is refused the same way when it would be the ID.
+- **2026-12-23**: Review found that a row refused for its reference dropped out of the check
+  for two spellings of one ID, so the other spelling could overwrite the stored Shipment;
+  fixed. A reference of `0` is accepted too.
