@@ -280,13 +280,14 @@ it('imports a padded or blank item value', function (string $value, ?string $sto
     'blank' => ['  ', null],
 ]);
 
-it('never records an existing Shipment as imported when its record ID changes case', function (): void {
+it('records a Shipment of its own as imported when a record ID differs only by case', function (): void {
     runAuditImport([auditImportRow(['source_record_id' => 'ord-1'])]);
     runAuditImport([auditImportRow(['source_record_id' => 'ORD-1'])]);
 
-    expect(Shipment::count())->toBe(1)
-        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(1);
-})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'Only MySQL matches record IDs ignoring case.')->group('mysql');
+    expect(Shipment::count())->toBe(2)
+        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(2)
+        ->and(importChanges())->toBeEmpty();
+})->group('mysql');
 
 it('marks no order exported when the audit rows cannot be written', function (): void {
     DB::beforeExecuting(function (string $query): void {

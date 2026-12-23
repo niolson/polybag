@@ -50,7 +50,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
      * The shipments query's mapped rows, spooled to an anonymous temporary file by
      * {@see fetchIdentities()}, and their source record IDs.
      *
-     * @var array{file: resource, ids: list<string>}|null
+     * @var array{file: resource, ids: list<SourceRecordId>}|null
      */
     private ?array $spool = null;
 
@@ -102,14 +102,14 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
     /**
      * Run the shipments query once, writing each mapped row to a temporary file as it
      * is read, and return the source record ID of every row. Neither the raw rows nor
-     * the mapped ones are held, so the run's memory does not depend on how many rows
-     * the query returns (`capacity-audit/03`).
+     * the mapped ones are held, so a run holds little for each row the query returns
+     * (`capacity-audit/03`).
      *
      * Reading everything before the first write also leaves the source connection
      * free of an open result set, so the items, status and mark-exported queries of
      * the pages that follow can use it.
      *
-     * @return Collection<int, string>
+     * @return Collection<int, SourceRecordId>
      *
      * @throws InvalidArgumentException if the query returns more rows than a run takes
      */
@@ -150,7 +150,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
     }
 
     /**
-     * @return array{file: resource, ids: list<string>}
+     * @return array{file: resource, ids: list<SourceRecordId>}
      */
     private function spoolShipmentRows(): array
     {
@@ -176,7 +176,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
      * asked for.
      *
      * @param  array<int|string, mixed>  $bindings
-     * @return array{file: resource, ids: list<string>}
+     * @return array{file: resource, ids: list<SourceRecordId>}
      */
     private function streamToSpool(string $sql, array $bindings): array
     {
@@ -210,11 +210,11 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
                     ));
                 }
 
-                $mapped = $this->mapShipmentRow($row);
+                $mapped = $this->mapShipmentRow(self::readable($row));
                 $record = serialize($mapped);
 
                 fwrite($file, pack('N', strlen($record)).$record);
-                $ids[] = SourceRecordId::from($mapped)->id ?? '';
+                $ids[] = SourceRecordId::from($mapped);
             }
 
             $statement->closeCursor();
@@ -254,6 +254,30 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             fclose($this->spool['file']);
             $this->spool = null;
         }
+    }
+
+    /**
+     * A raw source row with every PostgreSQL `bytea` value as text. Its driver
+     * returns one as a stream, which would serialize as `0` and cast to
+     * `Resource id #5`, so different IDs became one (`import-bad-record-ids/03`).
+     *
+     * The text is PostgreSQL's own form, `\xdeadbeef`, which it accepts back
+     * where a query compares a `bytea` column. An empty value stays empty, so
+     * an ID with no bytes is refused as blank.
+     *
+     * @return array<string, mixed>
+     */
+    private static function readable(object|array $row): array
+    {
+        return array_map(function (mixed $value): mixed {
+            if (! is_resource($value)) {
+                return $value;
+            }
+
+            $bytes = (string) stream_get_contents($value);
+
+            return $bytes === '' ? '' : '\\x'.bin2hex($bytes);
+        }, (array) $row);
     }
 
     /**
@@ -301,7 +325,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
         }
 
         return collect($results)->map(function ($row): array {
-            return $this->fieldMapper->mapShipmentItem($row);
+            return $this->fieldMapper->mapShipmentItem(self::readable($row));
         });
     }
 
@@ -369,7 +393,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             throw $e;
         }
 
-        return array_values(array_map(fn (object|array $row): array => (array) $row, $rows));
+        return array_values(array_map(self::readable(...), $rows));
     }
 
     public function getFieldMapping(): array
@@ -612,7 +636,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             $rows = [];
 
             while (count($rows) < $limit && ($row = $statement->fetch(\PDO::FETCH_ASSOC)) !== false) {
-                $rows[] = $row;
+                $rows[] = self::readable($row);
             }
 
             // An unbuffered statement holds the connection until its result set
@@ -640,7 +664,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
         $collected = [];
 
         foreach ($rows as $row) {
-            $collected[] = (array) $row;
+            $collected[] = self::readable($row);
 
             if (count($collected) >= $limit) {
                 break;

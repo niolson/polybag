@@ -19,8 +19,9 @@ return [
         'memory_limit' => env('SHIPMENT_IMPORT_MEMORY_LIMIT', '256M'),
 
         // The most rows one run reads from a Database connection's shipments query.
-        // A run holds one page of rows plus every row's ID, so this bounds the IDs
-        // and catches a query that forgot its status filter. 0 means no limit.
+        // A run holds one page of rows plus every row's ID, reference and client
+        // (about 280 bytes a row), so this bounds those and catches a query that
+        // forgot its status filter. 0 means no limit.
         'max_database_rows' => (int) env('SHIPMENT_IMPORT_MAX_DATABASE_ROWS', 250000),
 
         // The most orders one run reads from Amazon, open and closed together. A run

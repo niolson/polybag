@@ -43,12 +43,13 @@ function badRecordIdRow(string $reference, array $overrides = []): array
 
 /**
  * @param  list<array<string, mixed>>  $rows
+ * @param  array<string, list<array<string, mixed>>>  $items  by source record ID
  */
-function importBadRecordIdRows(array $rows): ImportResult
+function importBadRecordIdRows(array $rows, array $items = []): ImportResult
 {
-    $source = new class(collect($rows)) implements DataSourceInterface
+    $source = new class(collect($rows), $items) implements DataSourceInterface
     {
-        public function __construct(private Collection $rows) {}
+        public function __construct(private Collection $rows, private array $items) {}
 
         public function fetchShipments(): Collection
         {
@@ -57,7 +58,7 @@ function importBadRecordIdRows(array $rows): ImportResult
 
         public function fetchShipmentItems(string $sourceRecordId): Collection
         {
-            return collect();
+            return collect($this->items[$sourceRecordId] ?? []);
         }
 
         public function validateConfiguration(): void {}
@@ -166,22 +167,52 @@ it('refuses a reference its column cannot store, with an error that can be store
     'not UTF-8, with a good ID' => ["Order \xFF1", ['source_record_id' => 'ord-1'], 'Validation errors for shipment Order ?1: Shipment reference is not valid UTF-8 text'],
 ])->group('mysql');
 
-it('still counts the ID of a row refused for its reference as a conflicting spelling', function (): void {
-    if (DB::getDriverName() !== 'mysql') {
-        $this->markTestSkipped('Only MySQL matches record IDs ignoring case.');
-    }
+it('refuses an order with an item value it cannot read, and imports the rest', function (): void {
+    $this->dataSource->update(['settings' => ['on_existing' => 'update_if_changed']]);
+    $admin = User::factory()->admin()->create();
+    // A comment line with no SKU: it is never written, so the database cannot refuse it.
+    $lines = fn (string $comment): array => [
+        'Order 1' => [['sku' => 'WIDGET', 'quantity' => 1], ['sku' => null, 'name' => $comment]],
+        'Order 2' => [['sku' => 'WIDGET', 'quantity' => 1]],
+    ];
 
-    importBadRecordIdRows([badRecordIdRow('Order 1', ['source_record_id' => 'ord-1'])]);
+    $result = importBadRecordIdRows([badRecordIdRow('Order 1'), badRecordIdRow('Order 2')], $lines("Fr\xE9d"));
 
+    expect(Shipment::pluck('shipment_reference')->all())->toBe(['Order 2'])
+        ->and($result->errors)->toHaveCount(1)
+        ->and($result->errors[0])->toStartWith('Error importing shipment Order 1: ')
+        ->and(json_encode($result->errors))->toBeString()
+        ->and($admin->notifications()->count())->toBe(1);
+
+    // Fixed at the source, it imports, and its next change is seen.
+    importBadRecordIdRows([badRecordIdRow('Order 1')], $lines('Fred'));
+    importBadRecordIdRows([badRecordIdRow('Order 1', ['address1' => '500 Pine St'])], $lines('Fred'));
+
+    expect(Shipment::where('shipment_reference', 'Order 1')->sole()->address1)->toBe('500 Pine St');
+})->group('mysql');
+
+it('says so when a changed order has an item value it cannot read, instead of skipping it as unchanged', function (): void {
+    $this->dataSource->update(['settings' => ['on_existing' => 'update_if_changed']]);
+    $items = ['Order 1' => [['sku' => null, 'name' => "Fr\xE9d"]]];
+    importBadRecordIdRows([badRecordIdRow('Order 1')], $items);
+
+    $result = importBadRecordIdRows([badRecordIdRow('Order 1', ['address1' => '500 Pine St'])], $items);
+
+    expect($result->shipmentsSkipped)->toBe(0)
+        ->and($result->errors)->toHaveCount(1);
+})->group('mysql');
+
+it('refuses an order whose metadata it cannot read, and imports the rest', function (): void {
     $result = importBadRecordIdRows([
-        badRecordIdRow('', ['source_record_id' => 'ord-1']),
-        badRecordIdRow('Order 2', ['source_record_id' => 'ORD-1', 'address1' => '500 Pine St']),
+        badRecordIdRow('Order 1', ['metadata' => ['note' => "Fr\xE9d"]]),
+        badRecordIdRow('Order 2', ['metadata' => ['note' => 'Fréd']]),
     ]);
 
-    expect(Shipment::sole()->address1)->toBe('123 Main St')
-        ->and(Shipment::sole()->shipment_reference)->toBe('Order 1')
+    expect(Shipment::sole()->only(['shipment_reference', 'metadata']))
+        ->toBe(['shipment_reference' => 'Order 2', 'metadata' => ['note' => 'Fréd']])
         ->and($result->errors)->toHaveCount(1)
-        ->and($result->errors[0])->toContain("'ord-1' and 'ORD-1'");
+        ->and($result->errors[0])->toStartWith('Error importing shipment Order 1: ')
+        ->and(json_encode($result->errors))->toBeString();
 })->group('mysql');
 
 it('accepts 0 as an ID, mapped or not', function (array $overrides): void {

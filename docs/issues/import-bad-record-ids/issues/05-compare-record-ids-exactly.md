@@ -1,6 +1,6 @@
 # Compare record IDs exactly
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -57,3 +57,7 @@ In the `mysql` group:
 ## Comments
 
 - **2026-12-23**: Opened, with the decision to compare exactly. Ready for an agent.
+- **2026-12-23**: Built. A MySQL-only migration gives both columns `utf8mb4_0900_bin`, and
+  `SourceRecordIdMatcher` with its conflict check is gone. Run up and down against a populated
+  MySQL 8.4 database: the rows, the nullable columns and the unique indexes survive. Rolling
+  back fails on the unique index once IDs that are only similar have been imported.

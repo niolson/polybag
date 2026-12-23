@@ -127,7 +127,7 @@ class ShipmentRowPreparer
                 'ship_by' => $data['ship_by'] ?? null,
                 'ordered_at' => $orderedAt['ordered_at'],
                 ...$customs['attributes'],
-                'metadata' => isset($data['metadata']) ? json_encode($data['metadata']) : null,
+                'metadata' => isset($data['metadata']) ? json_encode($data['metadata'], JSON_THROW_ON_ERROR) : null,
                 'status' => $status->value,
                 '_preserve_existing_fields' => array_values(array_unique($preserveExistingFields)),
                 '_customs_warnings' => $customs['warnings'],

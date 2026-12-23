@@ -13,10 +13,12 @@ use App\Services\ShipmentImport\ShipmentImportService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 
 /**
- * `database-record-id-case/01`: an incoming record ID finds its Shipment by
- * MySQL's rules, which ignore case, accents and trailing spaces.
+ * `import-bad-record-ids/05`: a record ID names one Shipment, compared exactly.
+ * In the `mysql` group because MySQL's default collation ignores case, accents,
+ * trailing spaces and control characters; SQLite never does.
  */
 beforeEach(function (): void {
     Queue::fake();
@@ -91,98 +93,77 @@ function importRecordIdRows(array $rows, int $quantity = 1): ImportResult
     return ShipmentImportService::forSource($source, test()->dataSource->fresh())->import();
 }
 
-dataset('respellings', [
+dataset('similar IDs', [
     'case' => ['ord-1', 'ORD-1'],
-    'trailing spaces' => ['ord-1', 'ord-1  '],
     'accents' => ['ord-1', 'órd-1'],
+    'trailing spaces' => ['ord-1', 'ord-1  '],
     'a trailing non-breaking space' => ['ord-1', "ord-1\u{00A0}"],
-    'a dropped non-breaking space' => ["ord-1\u{00A0}", 'ord-1'],
+    'a control character' => ['ord-1', "ord-\x011"],
+    'two emoji' => ["ord-\u{1F600}", "ord-\u{1F680}"],
 ]);
 
-describe('on MySQL', function (): void {
-    beforeEach(function (): void {
-        if (DB::getDriverName() !== 'mysql') {
-            $this->markTestSkipped('Only MySQL matches record IDs ignoring case.');
-        }
-    });
+it('imports orders whose IDs are only similar as separate Shipments, in one batch', function (string $first, string $second): void {
+    $result = importRecordIdRows([
+        recordIdRow($first, ['shipment_reference' => 'Order 1']),
+        recordIdRow($second, ['shipment_reference' => 'Order 2', 'address1' => '500 Pine St']),
+    ]);
 
-    it('leaves a shipped Shipment alone when its ID is spelled differently', function (string $stored, string $offered): void {
-        importRecordIdRows([recordIdRow($stored)]);
-        $shipment = Shipment::sole();
-        $shipment->update(['status' => ShipmentStatus::Shipped, 'status_origin' => ShipmentStatusOrigin::PolyBag]);
+    expect($result->errors)->toBe([])
+        ->and($result->shipmentsCreated)->toBe(2)
+        ->and(Shipment::orderBy('id')->pluck('source_record_id')->all())->toBe([$first, $second])
+        ->and(Shipment::orderBy('id')->pluck('address1')->all())->toBe(['123 Main St', '500 Pine St'])
+        ->and($this->itemsAskedFor->getArrayCopy())->toBe([$first, $second])
+        ->and($this->exported->getArrayCopy())->toBe([$first, $second]);
+})->with('similar IDs')->group('mysql');
 
-        $result = importRecordIdRows([recordIdRow($offered, ['address1' => '500 Pine St'])], quantity: 3);
+it('imports orders whose IDs are only similar as separate Shipments, in two runs', function (string $first, string $second): void {
+    importRecordIdRows([recordIdRow($first, ['shipment_reference' => 'Order 1'])]);
+    Shipment::sole()->update(['status' => ShipmentStatus::Shipped, 'status_origin' => ShipmentStatusOrigin::PolyBag]);
 
-        $shipment = Shipment::sole();
+    $result = importRecordIdRows([recordIdRow($second, ['shipment_reference' => 'Order 2', 'address1' => '500 Pine St'])], quantity: 3);
 
-        expect($shipment->status)->toBe(ShipmentStatus::Shipped)
-            ->and($shipment->address1)->toBe('123 Main St')
-            ->and($shipment->source_record_id)->toBe($stored)
-            ->and($shipment->shipmentItems()->sole()->quantity)->toBe(1)
-            ->and($result->errors)->toBe([])
-            ->and($result->shipmentsCreated)->toBe(0)
-            ->and($result->shipmentsSkipped)->toBe(1)
-            ->and(AuditLog::where('action', AuditAction::ShipmentUpdated)->count())->toBe(0)
-            ->and($this->exported->getArrayCopy())->toBe([$stored, $offered]);
-    })->with('respellings')->group('mysql');
+    [$shipped, $new] = Shipment::orderBy('id')->get()->pad(2, null)->all();
 
-    it('updates an open Shipment and its items, asking the source in its own spelling', function (string $stored, string $offered): void {
-        importRecordIdRows([recordIdRow($stored)]);
+    expect($result->errors)->toBe([])
+        ->and($result->shipmentsCreated)->toBe(1)
+        ->and($shipped->status)->toBe(ShipmentStatus::Shipped)
+        ->and($shipped->address1)->toBe('123 Main St')
+        ->and($shipped->shipmentItems()->sole()->quantity)->toBe(1)
+        ->and($new->source_record_id)->toBe($second)
+        ->and($new->shipmentItems()->sole()->quantity)->toBe(3);
+})->with('similar IDs')->group('mysql');
 
-        $result = importRecordIdRows([recordIdRow($offered, ['address1' => '500 Pine St'])], quantity: 3);
+it('updates only its own Shipment when an ID comes back unchanged', function (string $first, string $second): void {
+    $rows = [recordIdRow($first, ['shipment_reference' => 'Order 1']), recordIdRow($second, ['shipment_reference' => 'Order 2'])];
+    importRecordIdRows($rows);
 
-        $shipment = Shipment::sole();
+    $result = importRecordIdRows([[...$rows[1], 'address1' => '500 Pine St']], quantity: 3);
 
-        expect($shipment->address1)->toBe('500 Pine St')
-            ->and($shipment->source_record_id)->toBe($stored)
-            ->and($shipment->shipmentItems()->sole()->quantity)->toBe(3)
-            ->and($result->shipmentsCreated)->toBe(0)
-            ->and($result->shipmentsUpdated)->toBe(1)
-            ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(1)
-            ->and(AuditLog::where('action', AuditAction::ShipmentUpdated)->sole()->metadata)->toMatchArray(['items_changed' => true])
-            ->and($this->itemsAskedFor->getArrayCopy())->toBe([$stored, $offered])
-            ->and($this->exported->getArrayCopy())->toBe([$stored, $offered]);
-    })->with('respellings')->group('mysql');
+    [$untouched, $updated] = Shipment::orderBy('id')->get()->pad(2, null)->all();
 
-    it('follows the existing-imports setting', function (string $behavior): void {
-        $this->dataSource->update(['settings' => ['on_existing' => $behavior]]);
-        importRecordIdRows([recordIdRow('ord-1')]);
+    expect($result->errors)->toBe([])
+        ->and($result->shipmentsCreated)->toBe(0)
+        ->and($result->shipmentsUpdated)->toBe(1)
+        ->and($untouched->address1)->toBe('123 Main St')
+        ->and($untouched->shipmentItems()->sole()->quantity)->toBe(1)
+        ->and($updated->address1)->toBe('500 Pine St')
+        ->and($updated->shipmentItems()->sole()->quantity)->toBe(3)
+        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(2)
+        ->and(AuditLog::where('action', AuditAction::ShipmentUpdated)->sole()->auditable_id)->toBe((string) $updated->id);
+})->with('similar IDs')->group('mysql');
 
-        // Under `update_if_changed`, a new spelling alone is not a change.
-        $overrides = $behavior === 'skip' ? ['address1' => '500 Pine St'] : [];
-        $result = importRecordIdRows([recordIdRow('ORD-1', $overrides)]);
+it('stores both source IDs in a collation that compares exactly, and leaves them optional', function (): void {
+    if (DB::getDriverName() !== 'mysql') {
+        $this->markTestSkipped('SQLite compares text exactly and has no such collation.');
+    }
 
-        expect($result->shipmentsSkipped)->toBe(1)
-            ->and($result->shipmentsUpdated)->toBe(0)
-            ->and(Shipment::sole()->address1)->toBe('123 Main St');
-    })->with(['skip', 'update_if_changed'])->group('mysql');
+    $columns = collect([['shipments', 'source_record_id'], ['shipment_items', 'source_item_id']])
+        ->map(fn (array $column): array => collect(Schema::getColumns($column[0]))->firstWhere('name', $column[1]));
 
-    it('imports neither of two spellings in one batch, and the rest of it', function (): void {
-        $result = importRecordIdRows([
-            recordIdRow('ord-1'),
-            recordIdRow('ord-2'),
-            recordIdRow('ORD-1'),
-        ]);
-
-        expect(Shipment::pluck('source_record_id')->all())->toBe(['ord-2'])
-            ->and($result->shipmentsCreated)->toBe(1)
-            ->and($result->errors)->toHaveCount(1)
-            ->and($result->errors[0])->toContain("'ord-1' and 'ORD-1'")
-            ->and($this->exported->getArrayCopy())->toBe(['ord-2']);
-    })->group('mysql');
-
-    it('leaves the stored Shipment alone when a batch holds two spellings of its ID', function (): void {
-        importRecordIdRows([recordIdRow('ord-1')]);
-
-        $result = importRecordIdRows([
-            recordIdRow('ord-1', ['address1' => '500 Pine St']),
-            recordIdRow('ORD-1', ['address1' => '900 Oak St']),
-        ]);
-
-        expect(Shipment::sole()->address1)->toBe('123 Main St')
-            ->and($result->errors)->toHaveCount(1);
-    })->group('mysql');
-});
+    expect($columns->pluck('collation')->unique()->all())->toBe(['utf8mb4_0900_bin'])
+        ->and($columns->pluck('type')->unique()->all())->toBe(['varchar(255)'])
+        ->and($columns->pluck('nullable')->unique()->all())->toBe([true]);
+})->group('mysql');
 
 it('imports numeric record IDs and matches them again', function (): void {
     importRecordIdRows([recordIdRow('1001'), recordIdRow('1002')]);

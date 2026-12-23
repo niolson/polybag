@@ -2,6 +2,7 @@
 
 namespace App\Contracts;
 
+use App\Services\ShipmentImport\SourceRecordId;
 use Illuminate\Support\Collection;
 
 /**
@@ -26,7 +27,8 @@ interface ReadsInPages
      * per run, before {@see fetchShipmentPages()}; it also decides what the
      * pages read.
      *
-     * @return Collection<int, mixed> identities the import passes on without reading
+     * @return Collection<int, mixed> identities the import passes on; of these it reads only
+     *                                {@see SourceRecordId}s, to refuse different orders that share an ID
      */
     public function fetchIdentities(): Collection;
 
