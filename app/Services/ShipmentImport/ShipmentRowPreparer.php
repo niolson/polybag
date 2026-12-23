@@ -30,9 +30,10 @@ class ShipmentRowPreparer
         $data = $this->addressReference->normalizeAddressFields($data);
 
         ['errors' => $validationErrors, 'warnings' => $validationWarnings] = $this->validateShipmentData($data);
+        $recordId = SourceRecordId::from($data);
         $customs = $this->prepareCustomsFields($data);
         $currency = self::currencyFrom($data);
-        $validationErrors = [...$validationErrors, ...($data['_row_errors'] ?? []), ...$currency['errors'], ...$customs['errors']];
+        $validationErrors = [...$recordId->errors, ...$validationErrors, ...($data['_row_errors'] ?? []), ...$currency['errors'], ...$customs['errors']];
         $orderedAt = self::orderedAtFrom($data);
         $validationWarnings = [...$validationWarnings, ...$customs['warnings'], ...$orderedAt['warnings']];
 
@@ -99,7 +100,7 @@ class ShipmentRowPreparer
                 'data_source_location_id' => $data['data_source_location_id'] ?? null,
                 // A string, as the column stores it: a Database source's integer
                 // key would otherwise miss every strict comparison downstream.
-                'source_record_id' => (string) ($data['source_record_id'] ?? $data['shipment_reference']),
+                'source_record_id' => $recordId->id,
                 'shipment_reference' => $data['shipment_reference'],
                 'first_name' => $data['first_name'] ?? null,
                 'last_name' => $data['last_name'] ?? null,
@@ -309,10 +310,6 @@ class ShipmentRowPreparer
     {
         $errors = [];
         $warnings = [];
-
-        if (empty($data['shipment_reference'])) {
-            $errors[] = 'Missing shipment reference';
-        }
 
         if (empty($data['address1'])) {
             $errors[] = 'Missing address line 1';

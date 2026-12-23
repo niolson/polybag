@@ -16,6 +16,7 @@ use App\Services\ShipmentImport\DatabaseClosedRecordCloser;
 use App\Services\ShipmentImport\FieldMapper;
 use App\Services\ShipmentImport\PackageExportService;
 use App\Services\ShipmentImport\RawSqlGuard;
+use App\Services\ShipmentImport\SourceRecordId;
 use App\Services\SshTunnel;
 use Closure;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -213,7 +214,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
                 $record = serialize($mapped);
 
                 fwrite($file, pack('N', strlen($record)).$record);
-                $ids[] = $this->sourceRecordIdFor($mapped) ?? '';
+                $ids[] = SourceRecordId::from($mapped)->id ?? '';
             }
 
             $statement->closeCursor();
@@ -429,8 +430,10 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
 
         if ($shipments !== []) {
             // Bind the items query the way the importer does: from the resolved
-            // source record ID of the shipment being previewed.
-            $reference = $this->sourceRecordIdFor($shipments[0]['mapped']);
+            // source record ID of the shipment being previewed. Neither
+            // query is run for one the import would refuse.
+            $recordId = SourceRecordId::from($shipments[0]['mapped']);
+            $reference = $recordId->isValid() ? $recordId->id : null;
 
             $itemsConfigured = ! empty($this->config['shipment_items_query'])
                 || ! empty($this->config['shipment_items_table']);
@@ -645,20 +648,6 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
         }
 
         return $collected;
-    }
-
-    /**
-     * The reference an import would key this shipment by, mirroring
-     * ShipmentRowPreparer: the mapped source record ID, falling back to the
-     * shipment reference.
-     *
-     * @param  array<string, mixed>  $mapped
-     */
-    private function sourceRecordIdFor(array $mapped): ?string
-    {
-        $reference = $mapped['source_record_id'] ?? $mapped['shipment_reference'] ?? null;
-
-        return filled($reference) ? (string) $reference : null;
     }
 
     public function markExported(string $sourceRecordId): bool

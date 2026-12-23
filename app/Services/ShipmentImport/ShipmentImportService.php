@@ -276,12 +276,13 @@ class ShipmentImportService
             $this->importSource,
             $batch->pluck('source_location')->filter(fn (mixed $reference): bool => is_array($reference))->values(),
         );
-        $offeredIds = $batch->map(self::offeredRecordId(...))->uniqueStrict()->values()->all();
+        $offeredIds = $batch->map(fn (array $data): ?string => SourceRecordId::from($data)->id)->whereNotNull()->uniqueStrict()->values()->all();
         $existingShipments = $this->batchWriter->existingFor($this->importSource, $offeredIds);
         ['stored' => $storedIds, 'conflicting' => $conflictingIds] = $this->matchRecordIds($offeredIds, $existingShipments);
 
         foreach ($batch as $data) {
-            $offeredId = self::offeredRecordId($data);
+            // Empty when the ID is unusable; the preparer refuses that row below.
+            $offeredId = SourceRecordId::from($data)->id ?? '';
 
             if (isset($conflictingIds[$offeredId])) {
                 continue;
@@ -309,7 +310,7 @@ class ShipmentImportService
                     if ($resolution->error !== null) {
                         $this->runRecorder->increment('shipments_skipped');
                         $this->runRecorder->addError($resolution->error, [
-                            'shipment_reference' => $data['shipment_reference'] ?? 'unknown',
+                            'shipment_reference' => SourceRecordId::labelFor($data),
                             'source_location_id' => $resolution->sourceLocation->external_id,
                         ]);
 
@@ -342,10 +343,11 @@ class ShipmentImportService
                 $prepared = $this->rowPreparer->prepare($data, $this->importSource, $clientOverride);
 
                 if (! $prepared->isValid()) {
+                    $label = SourceRecordId::labelFor($data);
                     $this->runRecorder->addError(
-                        "Validation errors for shipment {$data['shipment_reference']}: ".implode(', ', $prepared->errors),
+                        "Validation errors for shipment {$label}: ".implode(', ', $prepared->errors),
                         [
-                            'shipment_reference' => $data['shipment_reference'] ?? 'unknown',
+                            'shipment_reference' => $label,
                             'errors' => $prepared->errors,
                         ],
                     );
@@ -416,16 +418,6 @@ class ShipmentImportService
                 $this->markSourceRecordExported($sourceSpellings[$sourceRecordId], $data);
             }
         }
-    }
-
-    /**
-     * The ID a row names its record by, as the source spells it.
-     *
-     * @param  array<string, mixed>  $data
-     */
-    private static function offeredRecordId(array $data): string
-    {
-        return (string) ($data['source_record_id'] ?? $data['shipment_reference'] ?? '');
     }
 
     /**
