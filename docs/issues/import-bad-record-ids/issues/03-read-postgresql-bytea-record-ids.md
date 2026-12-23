@@ -1,6 +1,6 @@
 # Stop PostgreSQL bytea record IDs merging every order
 
-Status: needs-triage
+Status: ready-for-agent
 Category: bug
 Repo: `polybag`
 
@@ -21,24 +21,44 @@ Any other mapped `bytea` column is also read as `0`.
 `docs/data-sources/database.md` gives the workaround: select the ID as
 `encode(id, 'hex')`.
 
+Order IDs are rarely `bytea`: it mostly appears in a database moved from MySQL or Oracle, or
+where the key is a hash. PostgreSQL's `uuid` type arrives as a string and is not affected.
+
+## Decisions
+
+- **Import a `bytea` value as PostgreSQL's own text form, `\xdeadbeef`**, rather than refuse
+  it. IDs stay distinct, and PostgreSQL accepts that text back against a `bytea` column, so
+  `WHERE order_id = :shipment_reference` needs no cast.
+- **Do it for every `bytea` column**, not only the ID. A name or SKU stored as `bytea` will
+  show as hex, which Preview Queries shows before an import.
+- Reading the bytes as text was rejected. Short binary IDs can be valid UTF-8, and MySQL's
+  collation ignores control characters, so different IDs compared equal.
+
+## Findings
+
+- Only PostgreSQL `bytea` arrives as a stream. SQL Server binary columns and SQLite blobs
+  arrive as strings, and a PostgreSQL large object column as an integer.
+- Item rows, status rows and previews are affected too. They are not serialized, but casting a
+  stream to text gives `Resource id #5`. Two lines with `bytea` line IDs become one.
+
 ## Sketch
 
-Read a resource into a string in `DatabaseSource::mapShipmentRow()`, before the row is
-serialized. A binary ID that is not valid UTF-8 is then refused by the check `01` added. Do
-the same for item rows if they are affected, and update the docs.
+One helper in `DatabaseSource` that turns any stream in a raw row into `\x` text, applied
+before mapping wherever rows are read: `streamToSpool()`, `fetchShipmentItems()`,
+`lookUpStatus()`, `fetchBoundedRows()` and `takeRows()`. Update the troubleshooting table in
+`docs/data-sources/database.md`.
 
-## To check
-
-- Whether SQL Server binary columns, or large object columns on other drivers, also arrive as
-  resources.
-- A `bytea` ID whose bytes happen to be valid UTF-8 would import as that text while others
-  are refused. Refusing every binary ID may be clearer.
+Small enough to share a change with [`05`](05-compare-record-ids-exactly.md).
 
 ## Tests
 
-- Two orders whose IDs arrive as resources never share a Shipment. The suite has no
-  PostgreSQL, so this needs a row holding a stream, plus a manual check against PostgreSQL.
+- Two orders whose IDs arrive as streams never share a Shipment, and the same for line IDs.
+  The suite has no PostgreSQL, so this needs rows holding a stream.
+- Preview shows the text the import uses.
+- A manual import against PostgreSQL, including the items query bound with a `bytea` ID.
 
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Checked against PostgreSQL 16 and SQL Server 2022. Decided: import `bytea` as
+  hex text. Ready for an agent.

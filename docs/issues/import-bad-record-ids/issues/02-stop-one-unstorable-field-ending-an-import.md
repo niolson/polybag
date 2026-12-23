@@ -1,6 +1,6 @@
 # Stop one unstorable field ending an import
 
-Status: needs-triage
+Status: ready-for-agent
 Category: bug
 Repo: `polybag`
 
@@ -10,43 +10,59 @@ Repo: `polybag`
 
 ## Problem
 
-A value its column cannot store should stop the whole run, as an over-long record ID does
-in `01`: the upsert throws, the batch rolls back, and the exception leaves
-`ShipmentImportService::import()`. Good orders in that batch and every later one are not
-imported, and each run stops at the same place until the source row is fixed.
+A value its column cannot store stops the whole run: the upsert throws, the batch rolls back,
+and the exception leaves `ShipmentImportService::import()`. Good orders in that batch and
+every later one are not imported, and each run stops at the same place until the source row
+is fixed.
 
-This is from reading the code and the schema; it has not been reproduced.
-`ShipmentRowPreparer` passes these through without checking that they fit:
+Reproduced on MySQL 8.4 with Database rows. The writer is shared, so Shopify and Amazon
+orders are affected too:
 
-- names, company, address lines, city, state, postal code, country, phone and email, over
-  255 characters
-- `phone_extension`, over 6 characters
-- `value`, too large for `decimal(8, 2)` or not a number
-- `deliver_by` and `ship_by`, when they are not dates
-- the shipping method and channel references, over 255 characters
-- any text field that is not valid UTF-8
+- **A `value` of 1,000,000 or more**, on the order or a line, since the columns are
+  `decimal(8, 2)`. Shopify values are in the buyer's currency, so an order of about US$60 in
+  Indonesian rupiah is enough.
+- A product name or SKU over 255 characters. The Amazon catalog sync shortens names; the
+  Amazon order import does not.
+- A line `value` such as `$12.50`, a `quantity` such as `abc` or `1,200`, and a binary
+  `source_item_id`, phone or email.
 
-`ordered_at` is already handled: one that cannot be read is left blank with a warning.
+From reading the code only: the other name, address and contact fields over 255 characters,
+`phone_extension` over 6, `deliver_by` and `ship_by` that are not dates, `residential` that
+is not a boolean, and any text that is not valid UTF-8.
 
-## To decide
+## Decisions
 
-- **What happens to the order, field by field?** Refuse it, shorten the value, or leave the
-  value out with a warning. An address should probably never be shortened, since the parcel
-  could go to the wrong place; a phone extension could be left out.
-- **Is a safety net needed as well?** When a batch write fails, its rows could be retried one
-  at a time so only the bad one is lost. That would also cover fields nobody listed, but the
-  operator would see a less specific error.
+- **Isolate the bad order instead of checking each field.** A list of field rules would have
+  to follow the schema and is already incomplete. When a batch write is refused for a bad
+  value, split the batch until the bad order is alone, refuse that order and name the column.
+- **Catch only bad-value errors**: SQLSTATE class 22, MySQL error 1366 and `MathException`. A
+  deadlock or lost connection must still stop the run. Otherwise the Shopify and Amazon read
+  positions would move past orders that were never written.
+- **Widen the `value` columns** as well, or a large order in a low-value currency is refused.
+
+## Sketch
+
+- Split `importBatch()` into a prepare step that runs once (validation, ID conflicts, items,
+  checksum) and a write step with its own transaction. Running all of `importBatch()` again
+  for part of a batch would repeat errors, fetch items again and lose the ID conflict check.
+- Count stats and mark orders exported only after the write commits.
+- The full `QueryException` text includes the customer's address. Log MySQL's own short
+  message, which names the column.
+- Scrub invalid UTF-8 in `ImportRunRecorder::addError()`.
 
 ## To check
 
-- Reproduce each case on MySQL 8.4; SQLite does not enforce lengths.
-- Whether line item fields (`ShipmentItemImporter`) fail the same way.
+- A `quantity` of `1.5` is stored as 2 with no error, so this does not catch it.
 
 ## Tests
 
-- For each field, the bad order is handled as decided and the rest of the batch imports. In
-  the `mysql` group.
+- For each reproduced case, the bad order is refused with an error naming the order and the
+  column, and the rest of the batch and the run import. In the `mysql` group.
+- A lost connection or deadlock still stops the run, and the read position does not move.
+- An order of 1,500,000 imports.
 
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Reproduced, and found to affect Shopify and Amazon. Decided: isolate the bad
+  order in a failed batch rather than list rules for each field. Ready for an agent.
