@@ -146,7 +146,7 @@ class ShipmentRowPreparer
      * Only a value that starts with a digit is parsed, so a word such as `now`
      * cannot move on every import, and only one from 2000 to a day ahead is
      * kept: a legacy zero date or an out-of-range year would make MySQL refuse
-     * the whole batch. The warning leaves the value out, as a value that
+     * the order. The warning leaves the value out, as a value that
      * mentioned an email would clear the recipient's address below.
      *
      * @param  array<string, mixed>  $data

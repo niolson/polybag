@@ -20,7 +20,9 @@ use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\PendingRequest;
 use Saloon\Laravel\Facades\Saloon;
@@ -195,6 +197,22 @@ function runAmazonSyncImport(DataSource $dataSource, array $changes = [], array 
     $result = ShipmentImportService::forRecord($dataSource->fresh())->import();
 
     return ['result' => $result, 'queries' => $queries()];
+}
+
+/**
+ * Have the database refuse every Shipment insert with a MySQL error, for as
+ * long as `$failing` is true.
+ */
+function failAmazonSyncWrites(bool &$failing, string $state, int $code, string $message): void
+{
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$failing, $state, $code, $message): void {
+        if ($failing && preg_match('/^insert into .shipments./', $query) === 1) {
+            $error = new PDOException("SQLSTATE[{$state}]: {$message}");
+            $error->errorInfo = [$state, $code, $message];
+
+            throw new QueryException('mysql', $query, $bindings, $error);
+        }
+    });
 }
 
 /**
@@ -398,6 +416,32 @@ describe('a read Amazon throttles', function (): void {
             ->and($fresh->import_updated_through->equalTo($before))->toBeTrue()
             ->and($fresh->import_reads['changes']['token'])->toBe('changes:1')
             ->and($fresh->import_reads['sweep']['token'])->toBeNull();
+    });
+
+    it('retries an order a bad value refused with the daily sweep, though its search moved past it', function (): void {
+        amazonSyncReadThrough($this->dataSource, minutesAgo: 5);
+        $refuse = true;
+        failAmazonSyncWrites($refuse, '22001', 1406, "Data too long for column 'name' at row 1");
+
+        $refused = runAmazonSyncImport($this->dataSource, [amazonSyncOrder(1)]);
+        $refuse = false;
+
+        expect($refused['result']->errors)->toBe(['Error importing shipment '.amazonSyncOrderId(1).": Data too long for column 'name' in shipments"])
+            ->and($this->dataSource->fresh()->import_updated_through->equalTo(now()))->toBeTrue();
+
+        $this->travel(AmazonSource::SWEEP_HOURS)->hours();
+
+        expect(runAmazonSyncImport($this->dataSource, [], [amazonSyncOrder(1)])['result']->shipmentsCreated)->toBe(1);
+    });
+
+    it('does not move when a deadlock stops the run', function (): void {
+        amazonSyncReadThrough($this->dataSource, minutesAgo: 5);
+        $before = $this->dataSource->fresh()->import_updated_through;
+        $fail = true;
+        failAmazonSyncWrites($fail, '40001', 1213, 'Deadlock found when trying to get lock');
+
+        expect(fn (): array => runAmazonSyncImport($this->dataSource, [amazonSyncOrder(1)]))->toThrow(PDOException::class)
+            ->and($this->dataSource->fresh()->import_updated_through->equalTo($before))->toBeTrue();
     });
 
     it('starts over from every open order when it could not read the changes within a token\'s life', function (): void {
