@@ -8,6 +8,7 @@ use App\Models\ShipmentItem;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 
 class ShipmentItemImporter
 {
@@ -31,6 +32,42 @@ class ShipmentItemImporter
         }
 
         return DB::transaction(fn (): ShipmentItemImportResult => $this->importItems($shipment, $items, $record));
+    }
+
+    /**
+     * Refuse an order when different lines share a line ID, since one would
+     * replace the other (`import-bad-record-ids/06`). Lines are different when
+     * anything stored on a line differs; one repeated for each of a Product's
+     * barcodes is still one line. Lines with no SKU are never written.
+     *
+     * @param  Collection<int, covariant array<string, mixed>>  $items
+     */
+    public function refuseSharedLineIds(Collection $items): void
+    {
+        $firsts = [];
+
+        foreach ($items as $item) {
+            $id = (string) ($item['source_item_id'] ?? '');
+
+            if (blank($id) || blank($item['sku'] ?? null)) {
+                continue;
+            }
+
+            // The ID as the source typed it, since two long numbers can be
+            // equal once they are text.
+            $line = array_map(
+                fn (string $field): mixed => $item[$field] ?? null,
+                ['source_item_id', 'sku', 'quantity', 'value', 'transparency'],
+            );
+            $first = $firsts[$id] ??= $line;
+
+            if ($first !== $line) {
+                throw new InvalidArgumentException(mb_scrub(
+                    "Different lines share the source_item_id '{$id}' ({$first[1]}, {$line[1]}). Map source_item_id to an ID that is different for every line.",
+                    'UTF-8',
+                ));
+            }
+        }
     }
 
     /**

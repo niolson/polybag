@@ -181,7 +181,14 @@ these are missing after mapping:
 
 NULL, an empty string and only spaces all count as missing for a mapped `source_record_id`;
 it does not fall back to `shipment_reference`. A `source_record_id` or `shipment_reference`
-that is longer than 255 characters or not valid UTF-8 also rejects the row.
+that is longer than 255 characters or not valid UTF-8 also rejects the row. So does an ID
+from a floating-point column (`DOUBLE`, `FLOAT`) with 15 digits or more, since the last digits
+are lost: select it as `CAST(id AS DECIMAL(20, 0))`.
+
+**Every order needs its own ID.** If two rows in a run have one record ID but a different
+reference or client, none of the orders with that ID are imported, and the run reports one
+error naming them. A row repeated with the same reference and client is still one order. The
+check covers one run: an ID used again in a later run updates the shipment that has it.
 
 **A PostgreSQL `bytea` column imports as text**, in PostgreSQL's own form: `\xdeadbeef`. That
 works for an ID, and `WHERE order_id = :shipment_reference` matches a `bytea` column with no
@@ -237,7 +244,9 @@ time. Systems whose IDs differ only by case are safe to map as they are: Salesfo
 it, since one order's two forms are two IDs here.
 
 The same applies to `source_item_id` within an order. SKUs are different: they match a
-Product ignoring case.
+Product ignoring case. If lines of one order share a `source_item_id` but differ in SKU,
+quantity, value or transparency, the order is refused: a query that lists a kit's components
+or a line's lots needs an ID for each row it returns.
 
 Item rows are only imported when they resolve to a product, which means **`sku` is
 effectively required** — an item row without one is skipped silently. `quantity`
@@ -571,7 +580,7 @@ out of the box:
 | `currency` | shipment | The ISO 4217 code the order was paid in (`CAD`, `EUR`), any case. The shipment's `value` and every item's `value` are in it. Unmapped, NULL or blank means `USD`; any value that is not three letters rejects the row. PolyBag converts at the ECB reference rate only where a rule is stated in another currency, such as the $2,500 export filing threshold. |
 | `metadata` | shipment | JSON-encoded as stored |
 | `location_id` | shipment | PolyBag's numeric `Location` ID, not a name or the ERP's warehouse code |
-| `source_item_id` | item | A stable per-line key, compared exactly. Without it, re-imports match lines by product, so two lines of the same SKU collapse. |
+| `source_item_id` | item | A stable key, different for every line of an order and compared exactly. Without it, re-imports match lines by product, so two lines of the same SKU collapse. |
 | `gtin` | item | Written to the Product. A UPC, EAN or GTIN-14 — the EU S-PID. Declared only when its check digit is valid; otherwise the `barcode` is used when that is a valid GTIN, and nothing when neither is. |
 | `is_media` | item | Written to the Product, like `weight`. Marks it as media, so a Package of only media items can be sold USPS Media Mail. Reads `1`/`0`, `true`/`false`, `t`/`f`, `yes`/`no`, `y`/`n` and `on`/`off`, in any case. A NULL or any other value leaves the flag unchanged, and other values log a warning. Unmapped, an import never clears a flag set by hand. |
 
@@ -636,6 +645,12 @@ A value matching no client is **not an error**: the row imports against the sour
 default client instead. So a brand renamed in PolyBag but not in the ERP silently starts
 landing under the wrong client. Keep client names in step with whatever the ERP calls
 them, and check the preview's `client_name` column after adding a brand.
+
+**Record IDs must be unique across clients.** A shipment is known by its connection and record
+ID, not its client, so two brands that both number an order `1001` cannot share a connection
+as they are: both orders are refused. Select an ID that includes the brand, such as
+`CONCAT(o.brand_id, '-', o.order_no) AS record_id`, map it to `source_record_id`, and compare
+against the same expression in the items, status and mark-exported queries.
 
 The column is read from the **raw** row, so it needs no mapping entry — but it does need
 to be in the query's `SELECT` list.
@@ -811,6 +826,9 @@ customer order data.
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
 | One order imported as two shipments | Its record ID came back spelled differently: another case, an accent, or added or dropped spaces. Cancel the extra shipment, and select the ID the same way every time. |
+| *"Different orders share the record ID…"* | Two clients number their orders alike, or the query's ID is not the order's: in `SELECT o.*, c.*`, the customer's `id` replaces the order's. Name the columns you need, and map `source_record_id` to an ID only one order has. |
+| *"Different lines share the source_item_id…"* | The items query returns several different rows for one line, such as kit components or lots. Select an ID for each row. |
+| *"… is a floating-point number too long to read exactly"* | The ID column is a `DOUBLE` or `FLOAT`. Select `CAST(id AS DECIMAL(20, 0))`. |
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
 | *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. A PostgreSQL `bytea` ID needs nothing, unless it is over 126 bytes. |
 | A name, SKU or other field shows as `\x41636d65` | The column is a PostgreSQL `bytea`. Select it as text: `convert_from(name, 'UTF8')`. |

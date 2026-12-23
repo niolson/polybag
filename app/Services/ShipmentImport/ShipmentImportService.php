@@ -30,6 +30,13 @@ class ShipmentImportService
      */
     private array $awaitingValidationIds = [];
 
+    /**
+     * The IDs that more than one order of this run has.
+     *
+     * @var array<array-key, true>
+     */
+    private array $sharedRecordIds = [];
+
     public function __construct(
         private readonly DataSourceInterface $source,
         private readonly ImportReferenceResolver $references,
@@ -115,6 +122,7 @@ class ShipmentImportService
         }
 
         $this->runRecorder->started($fetched->count());
+        $this->refuseSharedRecordIds($fetched);
 
         if ($this->source instanceof ReconcilesSupersededRecords) {
             $this->reconcileSupersededRecords($this->source, $fetched);
@@ -132,6 +140,52 @@ class ShipmentImportService
         $this->awaitingValidationIds = [];
 
         return $this->runRecorder->completed(microtime(true) - $startTime);
+    }
+
+    /**
+     * Refuse every order whose ID a different order in this run also has, since
+     * one would replace the other (`import-bad-record-ids/06`). A row repeated
+     * is one order. An ID reused in a later run is not caught: a changed
+     * reference may be the same order, renamed.
+     *
+     * Checked over the whole run before anything is written. A paged source is
+     * checked by the {@see SourceRecordId}s it gives as identities; Shopify's
+     * identities are unique already.
+     *
+     * @param  Collection<int, mixed>  $fetched  every row fetched, or a paged source's identities
+     */
+    private function refuseSharedRecordIds(Collection $fetched): void
+    {
+        $firsts = [];
+        $shared = [];
+
+        foreach ($fetched as $record) {
+            $record = is_array($record) ? SourceRecordId::from($record) : $record;
+
+            if (! $record instanceof SourceRecordId || $record->id === null) {
+                continue;
+            }
+
+            $first = $firsts[$record->id] ??= $record;
+
+            if (! $first->isSameOrderAs($record)) {
+                $shared[$record->id][$first->label()] = true;
+                $shared[$record->id][$record->label()] = true;
+            }
+        }
+
+        foreach ($shared as $id => $labels) {
+            $named = implode(', ', array_slice(array_keys($labels), 0, 5));
+            $more = count($labels) > 5 ? ' and '.(count($labels) - 5).' more' : '';
+
+            $this->runRecorder->addError(
+                "Different orders share the record ID '{$id}', so none of them were imported: {$named}{$more}. Map source_record_id to an ID that is different for every order, across all clients.",
+                ['source_record_id' => (string) $id, 'orders' => count($labels)],
+                'error',
+            );
+        }
+
+        $this->sharedRecordIds = array_fill_keys(array_keys($shared), true);
     }
 
     /**
@@ -281,6 +335,10 @@ class ShipmentImportService
             // Empty when the ID is unusable; the preparer refuses that row below.
             $recordId = SourceRecordId::from($data)->id ?? '';
 
+            if (isset($this->sharedRecordIds[$recordId])) {
+                continue;
+            }
+
             try {
                 if (isset($data['source_location'])) {
                     $externalLocationId = $data['source_location']['external_id'] ?? null;
@@ -352,6 +410,7 @@ class ShipmentImportService
                 $items = $itemsEnabled
                     ? $this->source->fetchShipmentItems($recordId)
                     : collect();
+                $this->itemImporter->refuseSharedLineIds($items);
 
                 $attributes['source_checksum'] = $this->sourceChecksum($attributes, $items);
 

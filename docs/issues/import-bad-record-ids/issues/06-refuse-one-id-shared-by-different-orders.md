@@ -1,6 +1,6 @@
 # Refuse one record ID shared by different orders
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -43,3 +43,12 @@ An ID reused in a later run is not covered: a changed reference may be a renamed
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Built. The import checks the whole run before it writes anything, from each
+  row's ID, reference and client value; at the 250,000-row limit those take 70 MB. One error per
+  shared ID names up to five of its orders and counts the rest.
+- **2026-12-23**: Lines are checked too. An order is refused when lines that share a
+  `source_item_id` differ in anything stored on a line: SKU, quantity, value or transparency. A
+  line repeated for each of its Product's barcodes is still one line.
+- **2026-12-23**: A floating-point ID that loses digits as text is refused by itself. The run
+  check would not catch two that arrive in different runs, and there the number shows it is
+  damaged, which a reused ID does not.

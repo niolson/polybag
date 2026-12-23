@@ -50,7 +50,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
      * The shipments query's mapped rows, spooled to an anonymous temporary file by
      * {@see fetchIdentities()}, and their source record IDs.
      *
-     * @var array{file: resource, ids: list<string>}|null
+     * @var array{file: resource, ids: list<SourceRecordId>}|null
      */
     private ?array $spool = null;
 
@@ -102,14 +102,14 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
     /**
      * Run the shipments query once, writing each mapped row to a temporary file as it
      * is read, and return the source record ID of every row. Neither the raw rows nor
-     * the mapped ones are held, so the run's memory does not depend on how many rows
-     * the query returns (`capacity-audit/03`).
+     * the mapped ones are held, so a run holds little for each row the query returns
+     * (`capacity-audit/03`).
      *
      * Reading everything before the first write also leaves the source connection
      * free of an open result set, so the items, status and mark-exported queries of
      * the pages that follow can use it.
      *
-     * @return Collection<int, string>
+     * @return Collection<int, SourceRecordId>
      *
      * @throws InvalidArgumentException if the query returns more rows than a run takes
      */
@@ -150,7 +150,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
     }
 
     /**
-     * @return array{file: resource, ids: list<string>}
+     * @return array{file: resource, ids: list<SourceRecordId>}
      */
     private function spoolShipmentRows(): array
     {
@@ -176,7 +176,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
      * asked for.
      *
      * @param  array<int|string, mixed>  $bindings
-     * @return array{file: resource, ids: list<string>}
+     * @return array{file: resource, ids: list<SourceRecordId>}
      */
     private function streamToSpool(string $sql, array $bindings): array
     {
@@ -214,7 +214,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
                 $record = serialize($mapped);
 
                 fwrite($file, pack('N', strlen($record)).$record);
-                $ids[] = SourceRecordId::from($mapped)->id ?? '';
+                $ids[] = SourceRecordId::from($mapped);
             }
 
             $statement->closeCursor();

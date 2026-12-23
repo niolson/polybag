@@ -58,7 +58,7 @@ it('hands the import its rows a page at a time, in query order', function (): vo
     $pages = iterator_to_array($source->fetchShipmentPages(), false);
 
     expect($identities)->toHaveCount(DatabaseSource::PAGE_SIZE * 2 + 10)
-        ->and($identities->first())->toBe('SO-1')
+        ->and($identities->first()->id)->toBe('SO-1')
         ->and(array_map(fn ($page): int => $page->count(), $pages))->toBe([DatabaseSource::PAGE_SIZE, DatabaseSource::PAGE_SIZE, 10])
         ->and($pages[0]->first()['shipment_reference'])->toBe('SO-1')
         ->and($pages[2]->last()['shipment_reference'])->toBe('SO-'.(DatabaseSource::PAGE_SIZE * 2 + 10));
