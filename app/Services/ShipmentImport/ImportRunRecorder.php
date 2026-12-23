@@ -38,6 +38,7 @@ class ImportRunRecorder
 
     public function configurationFailed(string $message, float $duration): ImportResult
     {
+        $message = mb_scrub($message, 'UTF-8');
         $this->log('error', 'Import configuration failed', ['error' => $message]);
 
         $this->notifyAdmins(new ImportCompletedNotification([], $this->sourceName, [$message]));
@@ -89,6 +90,8 @@ class ImportRunRecorder
      */
     public function addError(string $message, array $context = [], string $level = 'warning'): void
     {
+        // Kept in a notification, which cannot hold text that is not valid UTF-8.
+        $message = mb_scrub($message, 'UTF-8');
         $this->errors[] = $message;
 
         $this->log($level, $message, $context);
@@ -117,6 +120,19 @@ class ImportRunRecorder
             ],
             'error',
         );
+    }
+
+    /**
+     * An order refused for a value its column cannot store, by the reason
+     * alone: the exception's text quotes the customer's address.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public function recordUnstorableOrder(array $data, string $reason): void
+    {
+        $label = SourceRecordId::labelFor($data);
+
+        $this->addError("Error importing shipment {$label}: {$reason}", ['shipment_reference' => $label], 'error');
     }
 
     public function recordSourceExportFailure(string $sourceRecordId, array $data, \Exception $exception): void

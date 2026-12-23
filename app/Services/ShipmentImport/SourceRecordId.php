@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
  * (`import-bad-record-ids/01`).
  *
  * A blank ID would merge every order that has one into a single Shipment, and
- * one the column cannot store would stop the whole run at the batch write.
+ * one the column cannot store could not be looked up or named in an error.
  */
 final readonly class SourceRecordId
 {

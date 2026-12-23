@@ -1,6 +1,6 @@
 # Stop one unstorable field ending an import
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -66,3 +66,27 @@ is not a boolean, and any text that is not valid UTF-8.
 - **2026-12-23**: Opened.
 - **2026-12-23**: Reproduced, and found to affect Shopify and Amazon. Decided: isolate the bad
   order in a failed batch rather than list rules for each field. Ready for an agent.
+- **2026-12-23**: Built. `ShipmentImportService` prepares a batch once and writes it in its own
+  transaction; `UnstorableValue` decides whether a failed write is halved or stops the run.
+  Orders are split, not rows, so an order whose row is repeated stays whole. Stats, the
+  validation queue and the mark-exported query wait for the commit.
+- **2026-12-23**: MySQL error 1265 is caught too, which the decision did not list. A quantity of
+  `1,200`, reproduced above, fails with it, under SQLSTATE 01000 rather than class 22.
+- **2026-12-23**: The error names the table as well as the column, since `value` and `name` are
+  each on two. Laravel's `MathException` names neither, so the line's `value` and `weight` are
+  checked with the same cast to find which it was.
+- **2026-12-23**: `shipments.value` and `shipment_items.value` are `decimal(15, 2)`.
+  `package_items.value` and `products.customs_value` stay as they are, since no imported order
+  value reaches them: the first is what a packer typed or the Product's customs value, and the
+  second is dropped from order lines and limited in the catalog sync.
+- **2026-12-23**: Amazon's daily sweep retries a refused order, as Shopify's daily full read
+  does, for as long as the order was updated within `lookback_days`.
+- **2026-12-23**: Left as it was: a mapped `location_id` that names no Location still stops the
+  run (a foreign key error, not a bad value), and a `quantity` of `1.5` is still stored as 2, now
+  documented.
+- **2026-12-23**: Reviewed. A padded `weight` such as `' 5.00 '` is trimmed, as a line's `value`
+  already was: MySQL stored it on a new Product, but the model's cast then refused every later
+  order for that SKU, and good orders in the same batch as a bad one. The cast also no longer
+  blames a value that is only padded. A connection that fails with text that is not valid UTF-8
+  is reported too. The review found an import can reopen a Shipment that ships during it, on
+  `main` as well: [`import-reopens-shipped`](../../import-reopens-shipped/issues/01-keep-a-shipment-that-ships-during-an-import-closed.md).
