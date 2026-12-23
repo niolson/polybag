@@ -326,6 +326,8 @@ class ShipmentImportService
             $batch->map(fn (array $data): ?string => SourceRecordId::from($data)->id)->whereNotNull()->values()->all(),
         );
 
+        // One commit for the Audit Log rows a Database source writes, one for
+        // each order's items query.
         $orders = DB::transaction(fn (): array => $this->prepareOrders($batch, $existingShipments));
 
         if ($orders !== []) {

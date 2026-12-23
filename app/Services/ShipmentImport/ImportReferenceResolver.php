@@ -155,11 +155,13 @@ class ImportReferenceResolver
             // (many ERP schemas, and SQL Server's NOT NULL DEFAULT '') must leave
             // a hand-entered part number or origin alone, as Shopify's empty
             // metafields do. `filled()` keeps `false`, so is_media survives.
+            $weight = $itemData['weight'] ?? null;
             $updateData = array_filter([
                 'name' => $itemData['name'] ?? $sku,
                 'description' => $itemData['description'] ?? null,
                 'barcode' => $itemData['barcode'] ?? null,
-                'weight' => $itemData['weight'] ?? null,
+                // MySQL stores a padded number, but the model's decimal cast refuses it.
+                'weight' => is_string($weight) ? trim($weight) : $weight,
                 // Only a catalog sync sends one, from the store's price (`manual-ship-contents/03`).
                 'customs_value' => $itemData['customs_value'] ?? null,
                 'hs_tariff_number' => $itemData['hs_tariff_number'] ?? null,

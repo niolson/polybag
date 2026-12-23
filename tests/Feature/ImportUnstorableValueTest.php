@@ -2,6 +2,7 @@
 
 use App\Contracts\DataSourceInterface;
 use App\Enums\AuditAction;
+use App\Jobs\ValidateImportedShipmentsJob;
 use App\Models\AuditLog;
 use App\Models\DataSource;
 use App\Models\Product;
@@ -10,6 +11,7 @@ use App\Models\ShipmentItem;
 use App\Models\User;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
+use App\Services\ShipmentImport\UnstorableValue;
 use Illuminate\Database\QueryException;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Collection;
@@ -54,9 +56,9 @@ function unstorableRow(int $order, array $overrides = []): array
  * @param  list<array<string, mixed>>  $rows
  * @param  array<string, list<array<string, mixed>>>  $items  by order
  */
-function importUnstorable(array $rows, array $items = [], ?Closure $markExported = null): ImportResult
+function importUnstorable(array $rows, array $items = [], ?Closure $markExported = null, ?string $configurationError = null): ImportResult
 {
-    test()->source = new class(collect($rows), $items, $markExported) implements DataSourceInterface
+    test()->source = new class(collect($rows), $items, $markExported, $configurationError) implements DataSourceInterface
     {
         /** @var list<string> */
         public array $itemsFetched = [];
@@ -64,7 +66,7 @@ function importUnstorable(array $rows, array $items = [], ?Closure $markExported
         /** @var list<string> */
         public array $marked = [];
 
-        public function __construct(private Collection $rows, private array $items, private ?Closure $markExported) {}
+        public function __construct(private Collection $rows, private array $items, private ?Closure $markExported, private ?string $configurationError) {}
 
         public function fetchShipments(): Collection
         {
@@ -78,7 +80,12 @@ function importUnstorable(array $rows, array $items = [], ?Closure $markExported
             return collect($this->items[$sourceRecordId] ?? [unstorableItem()]);
         }
 
-        public function validateConfiguration(): void {}
+        public function validateConfiguration(): void
+        {
+            if ($this->configurationError !== null) {
+                throw new RuntimeException($this->configurationError);
+            }
+        }
 
         public function getFieldMapping(): array
         {
@@ -123,6 +130,8 @@ dataset('unstorable values', [
 ]);
 
 it('refuses only the order with a value its column cannot store, and names the column', function (array $row, array $item, string $problem): void {
+    // More than one batch, so the run goes on after the one with the bad order.
+    config(['shipment-import.behavior.batch_size' => 4]);
     $rows = [unstorableRow(1), unstorableRow(2), unstorableRow(3, $row), unstorableRow(4), unstorableRow(5)];
 
     $result = importUnstorable($rows, ['Order 3' => [unstorableItem(), unstorableItem(['source_item_id' => 'line-2', ...$item])]]);
@@ -141,6 +150,9 @@ it('refuses only the order with a value its column cannot store, and names the c
         ->and($this->source->marked)->toBe($imported)
         ->and($this->source->itemsFetched)->toBe(['Order 1', 'Order 2', 'Order 3', 'Order 4', 'Order 5'])
         ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(4);
+
+    // Only Shipments that were kept are sent to validation.
+    Queue::assertPushed(ValidateImportedShipmentsJob::class, fn (ValidateImportedShipmentsJob $job): bool => $job->shipmentIds === Shipment::orderBy('id')->pluck('id')->all());
 })->with('unstorable values')->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite stores the value')->group('mysql');
 
 it('refuses every bad order in a batch, and repeats no other error', function (): void {
@@ -186,6 +198,32 @@ it('leaves a Shipment it already has as it was when its order now has a bad line
     'weight' => ['weight', '3 lb', 'products'],
 ])->group('mysql');
 
+it('imports a line with a padded weight, however often its Product is written', function (): void {
+    $items = ['Order 2' => [
+        unstorableItem(['sku' => 'NEW']),
+        unstorableItem(['source_item_id' => 'line-2', 'value' => '$12.50']),
+    ]];
+    $padded = [unstorableItem(['weight' => ' 5.00 '])];
+    importUnstorable([unstorableRow(1), unstorableRow(2), unstorableRow(3)], [...$items, 'Order 1' => $padded, 'Order 3' => $padded]);
+
+    $result = importUnstorable([unstorableRow(4)], ['Order 4' => $padded]);
+
+    expect($result->errors)->toBe([])
+        ->and(Shipment::pluck('shipment_reference')->all())->toBe(['Order 1', 'Order 3', 'Order 4'])
+        ->and(Product::where('sku', 'WIDGET')->sole()->weight)->toBe('5.00');
+})->group('mysql');
+
+it('names the value that is wrong, not one that is only padded or never written', function (): void {
+    importUnstorable([unstorableRow(1)], ['Order 1' => [unstorableItem(['weight' => 1])]]);
+
+    $result = importUnstorable([unstorableRow(1)], ['Order 1' => [
+        ['sku' => null, 'value' => 'n/a'],
+        unstorableItem(['value' => ' 5.00 ', 'weight' => '3 lb']),
+    ]]);
+
+    expect($result->errors)->toBe(["Error importing shipment Order 1: Incorrect decimal value: '3 lb' for column 'weight' in products"]);
+})->group('mysql');
+
 it('logs the refusal without the customer\'s address', function (): void {
     $logged = '';
     Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
@@ -227,6 +265,20 @@ it('stops the run on a deadlock or a lost connection, refusing no order', functi
     'lost connection' => ['HY000', 2006, 'MySQL server has gone away'],
 ]);
 
+it('does not take a failure that would pass for a bad value', function (string $state, int $code): void {
+    $error = new PDOException('Failed');
+    $error->errorInfo = [$state, $code, 'Failed'];
+
+    // Direct, because inside this suite's own transaction Laravel throws a
+    // deadlock as another exception, which the import never catches.
+    expect(UnstorableValue::caused(new QueryException('mysql', 'insert into `shipments`', [], $error)))->toBeFalse();
+})->with([
+    'deadlock' => ['40001', 1213],
+    'lock wait timeout' => ['HY000', 1205],
+    'lost connection' => ['HY000', 2006],
+    'foreign key' => ['23000', 1452],
+]);
+
 it('marks an order exported only once its write is committed', function (): void {
     $outside = DB::transactionLevel();
     $levels = [];
@@ -236,6 +288,15 @@ it('marks an order exported only once its write is committed', function (): void
     });
 
     expect($levels)->toBe([$outside]);
+});
+
+it('reports a source that fails with text that is not valid UTF-8', function (): void {
+    $admin = User::factory()->admin()->create();
+
+    $result = importUnstorable([], configurationError: "No access for Fr\xE9d");
+
+    expect($result->errors)->toBe(['No access for Fr?d'])
+        ->and($admin->notifications()->count())->toBe(1);
 });
 
 it('reports an error that is not valid UTF-8 as text that can be stored', function (): void {

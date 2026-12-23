@@ -38,6 +38,7 @@ class ImportRunRecorder
 
     public function configurationFailed(string $message, float $duration): ImportResult
     {
+        $message = mb_scrub($message, 'UTF-8');
         $this->log('error', 'Import configuration failed', ['error' => $message]);
 
         $this->notifyAdmins(new ImportCompletedNotification([], $this->sourceName, [$message]));

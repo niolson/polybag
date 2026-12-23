@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Exceptions\MathException;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -58,19 +59,24 @@ final class UnstorableValue
     }
 
     /**
-     * The cast's exception names no column, so find the value it refuses, and
-     * say what MySQL says of the same value on a new line or Product.
+     * The cast's exception names no column, so find the value it refuses, among
+     * the lines that are written and trimmed as they are, and say so as MySQL
+     * would.
      *
      * @param  Collection<int, covariant array<string, mixed>>  $items
      */
     private static function describeDecimal(Collection $items): string
     {
         foreach ($items as $item) {
+            if (blank($item['sku'] ?? null)) {
+                continue;
+            }
+
             foreach (['value' => new ShipmentItem, 'weight' => new Product] as $column => $model) {
-                $value = $item[$column] ?? null;
+                $value = is_string($item[$column] ?? null) ? trim($item[$column]) : ($item[$column] ?? null);
 
                 if (filled($value) && ! self::casts($model, $column, $value)) {
-                    return "Incorrect decimal value: '{$value}' for column '{$column}' in {$model->getTable()}";
+                    return "Incorrect decimal value: '".Str::limit((string) $value, 60)."' for column '{$column}' in {$model->getTable()}";
                 }
             }
         }

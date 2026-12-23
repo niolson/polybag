@@ -434,11 +434,11 @@ describe('a read Amazon throttles', function (): void {
         expect(runAmazonSyncImport($this->dataSource, [], [amazonSyncOrder(1)])['result']->shipmentsCreated)->toBe(1);
     });
 
-    it('does not move when a deadlock stops the run', function (): void {
+    it('does not move when a lost connection stops the run', function (): void {
         amazonSyncReadThrough($this->dataSource, minutesAgo: 5);
         $before = $this->dataSource->fresh()->import_updated_through;
         $fail = true;
-        failAmazonSyncWrites($fail, '40001', 1213, 'Deadlock found when trying to get lock');
+        failAmazonSyncWrites($fail, 'HY000', 2006, 'MySQL server has gone away');
 
         expect(fn (): array => runAmazonSyncImport($this->dataSource, [amazonSyncOrder(1)]))->toThrow(PDOException::class)
             ->and($this->dataSource->fresh()->import_updated_through->equalTo($before))->toBeTrue();

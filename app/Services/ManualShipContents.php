@@ -17,7 +17,8 @@ use Illuminate\Validation\ValidationException;
 class ManualShipContents
 {
     /**
-     * The most `shipments.value` holds.
+     * The most a Shipment's value may be here: the form's limit for one item,
+     * which is what `products.customs_value` holds for a typed-in one.
      */
     public const MAX_VALUE = 999999.99;
 

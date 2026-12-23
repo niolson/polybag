@@ -82,6 +82,11 @@ is not a boolean, and any text that is not valid UTF-8.
 - **2026-12-23**: Amazon's daily sweep retries a refused order, as Shopify's daily full read
   does, for as long as the order was updated within `lookback_days`.
 - **2026-12-23**: Left as it was: a mapped `location_id` that names no Location still stops the
-  run (a foreign key error, not a bad value); a `quantity` of `1.5` is still stored as 2, now
-  documented; and a padded `weight` such as `' 5.00 '` creates a Product, then refuses each
-  order that would change that Product's weight, where before it stopped the run.
+  run (a foreign key error, not a bad value), and a `quantity` of `1.5` is still stored as 2, now
+  documented.
+- **2026-12-23**: Reviewed. A padded `weight` such as `' 5.00 '` is trimmed, as a line's `value`
+  already was: MySQL stored it on a new Product, but the model's cast then refused every later
+  order for that SKU, and good orders in the same batch as a bad one. The cast also no longer
+  blames a value that is only padded. A connection that fails with text that is not valid UTF-8
+  is reported too. The review found an import can reopen a Shipment that ships during it, on
+  `main` as well: [`import-reopens-shipped`](../../import-reopens-shipped/issues/01-keep-a-shipment-that-ships-during-an-import-closed.md).
