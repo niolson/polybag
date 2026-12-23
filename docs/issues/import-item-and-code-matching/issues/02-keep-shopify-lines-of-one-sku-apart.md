@@ -1,6 +1,6 @@
 # Keep Shopify lines of one SKU apart
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -38,3 +38,5 @@ A Database connection that does not map `source_item_id` still merges such lines
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Built as sketched. The Pack fix also covers Amazon orders and Database
+  connections that map `source_item_id`.

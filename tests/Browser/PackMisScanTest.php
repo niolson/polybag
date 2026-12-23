@@ -128,3 +128,37 @@ it('says there is nothing to confirm when OK is scanned with no alert open', fun
     $page->assertSee('Nothing to Confirm')
         ->assertNoJavaScriptErrors();
 });
+
+it('fills every line of a product from one barcode before calling a unit extra', function (): void {
+    $this->actingAs(User::factory()->create(['role' => Role::Packer]));
+    $product = Product::factory()->create(['barcode' => '2000000000015']);
+    $shipment = Shipment::factory()->create();
+    foreach (['LINE-1' => 2, 'LINE-2' => 1] as $line => $quantity) {
+        ShipmentItem::factory()->create([
+            'shipment_id' => $shipment->id,
+            'product_id' => $product->id,
+            'source_item_id' => $line,
+            'quantity' => $quantity,
+            'transparency' => false,
+        ]);
+    }
+
+    $page = visit('/pack/'.$shipment->id);
+    $packed = fn (): array => $page->script(
+        'Alpine.$data(document.querySelector(\'input[x-ref="scanInput"]\')).packingItems.map(item => `${item.source_item_id}: ${item.packed} of ${item.quantity}`).sort()'
+    );
+
+    foreach (range(1, 3) as $scan) {
+        packScan($page, $product->barcode);
+    }
+
+    $page->assertMissing('[data-testid="mis-scan-alert"]');
+    expect($packed())->toBe(['LINE-1: 2 of 2', 'LINE-2: 1 of 1']);
+
+    packScan($page, $product->barcode);
+
+    $page->assertVisible('[data-testid="mis-scan-alert"]')
+        ->assertSee('Extra unit')
+        ->assertNoJavaScriptErrors();
+    expect($packed())->toBe(['LINE-1: 2 of 2', 'LINE-2: 1 of 1']);
+});

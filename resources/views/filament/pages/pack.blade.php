@@ -272,15 +272,16 @@
             },
 
             scanProduct(barcode) {
-                const idx = this.packingItems.findIndex(item => item.barcode === barcode || item.sku === barcode);
-                if (idx === -1) {
+                // An order can list one product on several lines.
+                const matches = item => item.barcode === barcode || item.sku === barcode;
+                const item = this.packingItems.find(matches);
+                if (!item) {
                     this.stopPacking('Wrong item', `${barcode} is not on this order.`, 'Take it out of the box.');
                     return;
                 }
 
-                const item = this.packingItems[idx];
-
-                if (item.packed >= item.quantity) {
+                const idx = this.packingItems.findIndex(item => matches(item) && item.packed < item.quantity);
+                if (idx === -1) {
                     this.stopPacking(
                         'Extra unit',
                         `Every ${item.name || barcode} on this order is already packed.`,
