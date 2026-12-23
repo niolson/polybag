@@ -1,6 +1,6 @@
 # Stop PostgreSQL bytea record IDs merging every order
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -18,8 +18,7 @@ PDO returns `bytea` as a stream resource. `DatabaseSource::streamToSpool()` seri
 mapped row, and `serialize()` turns a resource into the integer `0`, which is a valid ID.
 Any other mapped `bytea` column is also read as `0`.
 
-`docs/data-sources/database.md` gives the workaround: select the ID as
-`encode(id, 'hex')`.
+Until this was fixed, the workaround was to select the ID as `encode(id, 'hex')`.
 
 Order IDs are rarely `bytea`: it mostly appears in a database moved from MySQL or Oracle, or
 where the key is a hash. PostgreSQL's `uuid` type arrives as a string and is not affected.
@@ -62,3 +61,10 @@ Small enough to share a change with [`05`](05-compare-record-ids-exactly.md).
 - **2026-12-23**: Opened.
 - **2026-12-23**: Checked against PostgreSQL 16 and SQL Server 2022. Decided: import `bytea` as
   hex text. Ready for an agent.
+- **2026-12-23**: Built: `DatabaseSource::readable()` converts each raw row before it is mapped,
+  in all five places. Tested with a real import from PostgreSQL 16 into MySQL 8.4: preview, a
+  custom items query and the default items table, the status query and the mark-exported query
+  all match a `bytea` key bound as `\x` text, and a second import updates the same Shipments.
+- **2026-12-23**: An empty `bytea` value stays empty rather than becoming a bare `\x`, so an
+  empty ID is refused as blank ([`01`](01-refuse-blank-and-unstorable-record-ids.md)) instead of
+  being shared by every order that has one.

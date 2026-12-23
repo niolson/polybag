@@ -183,6 +183,11 @@ NULL, an empty string and only spaces all count as missing for a mapped `source_
 it does not fall back to `shipment_reference`. A `source_record_id` or `shipment_reference`
 that is longer than 255 characters or not valid UTF-8 also rejects the row.
 
+**A PostgreSQL `bytea` column imports as text**, in PostgreSQL's own form: `\xdeadbeef`. That
+works for an ID, and `WHERE order_id = :shipment_reference` matches a `bytea` column with no
+cast. A name or SKU stored as `bytea` shows as hex too, so select it as
+`convert_from(name, 'UTF8')`. **Preview Queries** shows the text an import would use.
+
 `value`, if present, must be numeric and non-negative or the row is rejected. `currency`,
 if present and not blank, must be a three-letter code or the row is rejected.
 
@@ -807,7 +812,8 @@ customer order data.
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
 | One order imported as two shipments | Its record ID came back spelled differently: another case, an accent, or added or dropped spaces. Cancel the extra shipment, and select the ID the same way every time. |
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
-| *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL, `encode(id, 'hex')` on PostgreSQL. A PostgreSQL `bytea` ID selected as is gives no error, and every order is taken for one. |
+| *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. A PostgreSQL `bytea` ID needs nothing, unless it is over 126 bytes. |
+| A name, SKU or other field shows as `\x41636d65` | The column is a PostgreSQL `bytea`. Select it as text: `convert_from(name, 'UTF8')`. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |
 | Everything lands under the wrong client | `client_column` value matched no `Client` **name**, so rows fell back to the source's default |
 | Tunnel will not open | Host key missing, or its hostname does not match the SSH Host field exactly |
