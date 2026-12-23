@@ -215,6 +215,16 @@ class BatchLabelService
         // up first would find no batch item, do nothing, and leave the batch
         // processing for good (the queue connection does not wait for commits).
         [$batch, $jobs] = DB::transaction(function () use ($shipments, $boxSize, $user, $labelFormat, $labelDpi, $hasReportPrinter, $skipped): array {
+            // All of them, in ID order, before anything else: an import locks its
+            // Shipments in that order, and drafting them in the order they were
+            // selected would deadlock with it (`import-reopens-shipped/01`).
+            Shipment::query()
+                ->forceIndex('PRIMARY')
+                ->whereKey($shipments->pluck('id'))
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->pluck('id');
+
             $batch = LabelBatch::create([
                 'user_id' => $user->id,
                 'box_size_id' => $boxSize->id,

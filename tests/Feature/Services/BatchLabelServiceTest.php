@@ -25,6 +25,7 @@ use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
 use App\Services\SettingsService;
 use Illuminate\Bus\Events\BatchDispatched;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -616,3 +617,24 @@ it('does not skip a held order closed after validation for its stale hold', func
     // Left to the purchase, which refuses it as cancelled.
     expect($result->skipped)->toBeEmpty();
 });
+
+it('locks the selected Shipments in ID order first, and keeps the batch in the selected order', function (): void {
+    Bus::fake();
+    $shipments = collect([batchableShipment(), batchableShipment(), batchableShipment()])->reverse()->values();
+    $boxSize = BoxSize::factory()->create();
+    $user = User::factory()->admin()->create();
+    $locking = [];
+    DB::listen(function (QueryExecuted $query) use (&$locking): void {
+        if (str_contains($query->sql, 'for update')) {
+            $locking[] = $query->sql;
+        }
+    });
+
+    $batch = $this->service->createBatch($shipments, $boxSize, $user, 'pdf', null)->batch;
+
+    $ids = $shipments->pluck('id')->implode(', ');
+
+    // An import locks in ID order too, so in any other order the two deadlock.
+    expect($locking[0])->toBe("select `id` from `shipments` force index (PRIMARY) where `shipments`.`id` in ({$ids}) order by `id` asc for update")
+        ->and($batch->items()->orderBy('id')->pluck('shipment_id')->all())->toBe($shipments->pluck('id')->all());
+})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite has no row locks')->group('mysql');
