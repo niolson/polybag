@@ -208,7 +208,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
                 {{partNumberSelection}}
               }
               lineItem {
-                quantity
+                id quantity
                 originalUnitPriceSet { presentmentMoney { amount currencyCode } }
                 discountAllocations { allocatedAmountSet { presentmentMoney { amount } } }
               }
@@ -395,7 +395,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
                   {{partNumberSelection}}
                 }
                 lineItem {
-                  quantity
+                  id quantity
                   originalUnitPriceSet { presentmentMoney { amount currencyCode } }
                   discountAllocations { allocatedAmountSet { presentmentMoney { amount } } }
                 }
@@ -1452,6 +1452,9 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
             // The same rule the goods fingerprint uses, so a fingerprint taken
             // from a raw Shopify node names these items by the same strings.
             'sku' => ShopifyGoodsFingerprint::skuFor($item),
+            // The order's line, so two lines of one SKU stay apart. Not the
+            // fulfillment order's line, whose ID changes when a void replaces it.
+            'source_item_id' => data_get($item, 'lineItem.id'),
             'name' => $item['productTitle'] ?? null,
             'quantity' => (int) ($item['remainingQuantity'] ?? 0),
             'value' => round(self::paidUnitValue($item), 2),

@@ -1008,6 +1008,42 @@ it('imports a fulfillment order for different goods as its own shipment with ite
     expect(Shipment::count())->toBe(2);
 });
 
+it('imports each line of an order that lists one SKU twice', function (): void {
+    mapShopifyLocation($this->dataSource);
+
+    // Shopify gives the fulfillment order and its lines new IDs after a void.
+    // The order's own line IDs stay the same.
+    $offered = function (string $id): array {
+        $fulfillmentOrder = replacementFulfillmentOrder($id, '1001', '1');
+        $line = $fulfillmentOrder['lineItems']['nodes'][0];
+        $fulfillmentOrder['lineItems']['nodes'] = array_map(fn (int $number, int $quantity): array => [
+            ...$line,
+            'id' => "gid://shopify/FulfillmentOrderLineItem/{$id}{$number}",
+            'remainingQuantity' => $quantity,
+            'lineItem' => ['id' => "gid://shopify/LineItem/{$number}", ...$line['lineItem']],
+        ], [1, 2], [3, 1]);
+
+        return $fulfillmentOrder;
+    };
+
+    importFulfillmentOrders($this->dataSource, [$offered('1001')]);
+
+    $items = Shipment::sole()->shipmentItems()->orderBy('source_item_id');
+    $itemIds = $items->pluck('id')->all();
+
+    expect($items->pluck('quantity', 'source_item_id')->all())->toBe([
+        'gid://shopify/LineItem/1' => 3,
+        'gid://shopify/LineItem/2' => 1,
+    ]);
+    Saloon::assertSent(fn (GraphQL $request): bool => preg_match('/lineItem \{\s+id quantity/', (string) $request->body()->get('query')) === 1);
+
+    importFulfillmentOrders($this->dataSource, [$offered('1002')]);
+
+    expect(Shipment::sole()->source_record_id)->toBe('gid://shopify/FulfillmentOrder/1002')
+        ->and($items->pluck('id')->all())->toBe($itemIds)
+        ->and($items->pluck('quantity')->all())->toBe([3, 1]);
+});
+
 it('imports an order in the currency the buyer paid in, and asks Shopify for it', function (): void {
     mapShopifyLocation($this->dataSource);
     $fulfillmentOrder = sampleFulfillmentOrder('1001', '1', quantity: 2);
