@@ -37,8 +37,9 @@ class ShipmentBatchWriter
      *    from the one stored at the previous import.
      *
      * @param  array<int, array<string, mixed>>  $preparedRows
+     * @param  Collection<string, Shipment>  $existingShipments  from {@see lockExisting()}, in the same transaction
      */
-    public function write(array $preparedRows, DataSource $importSource, ?Collection $existingShipments = null): ShipmentBatchWriteResult
+    public function write(array $preparedRows, DataSource $importSource, Collection $existingShipments): ShipmentBatchWriteResult
     {
         if ($preparedRows === []) {
             return new ShipmentBatchWriteResult(collect(), [], [], [], 0, 0, 0);
@@ -57,8 +58,6 @@ class ShipmentBatchWriter
         unset($preparedRow);
 
         $sourceRecordIds = array_column($preparedRows, 'source_record_id');
-
-        $existingShipments ??= $this->existingFor($importSource, $sourceRecordIds);
 
         $rowsToWrite = [];
         $readdressed = [];
@@ -233,15 +232,46 @@ class ShipmentBatchWriter
     }
 
     /**
-     * @param  array<int, string>  $sourceRecordIds
-     * @return Collection<string, Shipment>
+     * The IDs of the Shipments these records already have, for
+     * {@see lockExisting()}. Call it before the transaction opens.
+     *
+     * @param  list<string>  $sourceRecordIds
+     * @return list<int>
      */
-    public function existingFor(DataSource $importSource, array $sourceRecordIds): Collection
+    public function existingIds(DataSource $importSource, array $sourceRecordIds): array
     {
         return Shipment::where('data_source_id', $importSource->id)
             ->whereIn('source_record_id', $sourceRecordIds)
-            ->withExists('packages')
+            ->pluck('id')
+            ->all();
+    }
+
+    /**
+     * Lock the Shipments and read them as they are now, by record ID, so
+     * nothing changes them between this read and the write
+     * (`import-reopens-shipped/01`). It must be the transaction's first read:
+     * MySQL answers every later one from the moment of the first that takes no
+     * lock, which would be before any change this waited for.
+     *
+     * For the same reason, which have Packages is a second query. It takes no
+     * lock, since buying a Label locks the Package and then its Shipment, and
+     * needs none: a new Package waits for its Shipment's lock.
+     *
+     * Locked by primary key, because a record ID with no Shipment yet locks the
+     * gap that another connection's import inserts into, and the two deadlock.
+     * The index is forced, or MySQL scans a small table and locks all of it.
+     *
+     * @param  list<int>  $shipmentIds
+     * @return Collection<string, Shipment>
+     */
+    public function lockExisting(array $shipmentIds): Collection
+    {
+        return Shipment::query()
+            ->forceIndex('PRIMARY')
+            ->whereKey($shipmentIds)
+            ->lockForUpdate()
             ->get()
+            ->loadExists('packages')
             ->keyBy('source_record_id');
     }
 
