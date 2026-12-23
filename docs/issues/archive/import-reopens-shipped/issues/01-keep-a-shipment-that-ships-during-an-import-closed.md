@@ -68,3 +68,12 @@ The window is as long as a batch's item fetches: for a Database source, one quer
   `main` does too, but this lock makes it more likely (9 against 1 in a 40-second stress run; none
   in either with 5,000 Shipments). It takes a second import worker, or `shipments:import` during a
   queued import.
+- **2026-12-23**: Reviewed. The new lock deadlocked with creating a Batch Ship, which the stress
+  run had left out: it locked its Shipments newest first, and the import oldest first. In a
+  15-second loop, 46 of 58 imports of unchanged orders stopped. `BatchLabelService::createBatch()`
+  now locks its whole selection in ID order before it drafts anything, and none did. With changed
+  orders, where `main` already deadlocked and the Batch Ship failed, that is fixed too.
+- **2026-12-23**: Not fixed: shipping the last unpicked order of a pick batch updates every other
+  Shipment in the batch, whatever its ID, while holding its own, so it can still deadlock with an
+  import and stop it. It needs the others to have been marked picked one at a time, and the two to
+  overlap by a few milliseconds.

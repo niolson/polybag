@@ -14,8 +14,10 @@ use App\Models\Shipment;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -171,6 +173,31 @@ it('leaves it closed when a bad value in another order splits the batch', functi
         ->and($this->source->marked)->toBe(['Order 1', 'Order 3', 'Order 4']);
 });
 
+it('leaves it closed when it closes between a refused batch and its halves', function (): void {
+    $this->dataSource->update(['settings' => ['on_existing' => 'update']]);
+    importWhile([concurrentRow(1), concurrentRow(2)]);
+    $closed = false;
+    $outside = DB::transactionLevel();
+    Event::listen(TransactionRolledBack::class, function () use (&$closed, $outside): void {
+        // Not the items' own savepoint, whose batch is still to be rolled back.
+        if (! $closed && DB::transactionLevel() === $outside) {
+            $closed = true;
+            concurrentShipment(1)->update(['status' => ShipmentStatus::Shipped]);
+        }
+    });
+
+    $result = importWhile(
+        [concurrentRow(1, ['address1' => '500 Pine St']), concurrentRow(2)],
+        items: ['Order 2' => ['value' => '$12.50']],
+    );
+
+    expect($closed)->toBeTrue()
+        ->and(concurrentShipment(1)->status)->toBe(ShipmentStatus::Shipped)
+        ->and(concurrentShipment(1)->address1)->toBe('1 Main St')
+        ->and($result->shipmentsSkipped)->toBe(1)
+        ->and($result->errors)->toHaveCount(1);
+});
+
 it('leaves a Shipment open when a manager reopens it during the import that would close it', function (): void {
     $this->dataSource->update(['settings' => ['on_existing' => 'update']]);
     importWhile([concurrentRow(1)]);
@@ -252,6 +279,19 @@ it('keeps the location of a Shipment whose packing begins during the import', fu
         // Not marked, so the source offers it again.
         ->and($this->source->marked)->toBe(['Order 2']);
 })->with(['update', 'update_if_changed']);
+
+it('writes nothing when every order in the batch was reassigned after packing began', function (): void {
+    [$first, $second, $rowAt] = assignableLocations();
+    importWhile([$rowAt($first)]);
+    Package::factory()->for(concurrentShipment())->for($first)->create();
+
+    $result = importWhile([$rowAt($second)]);
+
+    expect(concurrentShipment()->location_id)->toBe($first->id)
+        ->and($result->errors)->toHaveCount(1)
+        ->and($result->shipmentsSkipped)->toBe(1)
+        ->and($this->source->marked)->toBe([]);
+});
 
 it('skips a reassigned Shipment that ships during the import, without an error', function (): void {
     [$first, $second, $rowAt] = assignableLocations();
