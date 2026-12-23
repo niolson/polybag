@@ -72,9 +72,7 @@ class ShipmentItemImporter
 
             if (filled($sourceItemId)) {
                 $shipmentItem = $existingItems->first(
-                    // Case-insensitive, as MySQL's collation compares the column.
-                    fn (ShipmentItem $item): bool => $item->source_item_id !== null
-                        && mb_strtolower((string) $item->source_item_id) === mb_strtolower($sourceItemId),
+                    fn (ShipmentItem $item): bool => $item->source_item_id === $sourceItemId,
                 ) ?? $existingItems->first(
                     fn (ShipmentItem $item): bool => $item->source_item_id === null
                         && (int) $item->product_id === (int) $productId

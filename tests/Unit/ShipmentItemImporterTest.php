@@ -188,20 +188,26 @@ test('reads the shipment\'s existing items once, not once per line', function ()
         ->and($shipment->shipmentItems()->pluck('quantity')->all())->toBe([2, 2, 2]);
 });
 
-test('a source item identifier matches its line whatever its case, as MySQL compares it', function (): void {
+test('lines whose identifiers are only similar stay separate, and each still finds its own', function (string $first, string $second): void {
     $source = DataSource::factory()->create();
     $shipment = Shipment::factory()->create(['data_source_id' => $source]);
-    $product = Product::factory()->create(['client_id' => $shipment->client_id, 'sku' => 'CASE-SKU']);
-    $existing = ShipmentItem::factory()->create(['shipment_id' => $shipment, 'product_id' => $product, 'source_item_id' => 'abc-1', 'quantity' => 1]);
-    $legacy = ShipmentItem::factory()->create(['shipment_id' => $shipment, 'product_id' => $product, 'source_item_id' => null, 'quantity' => 1]);
 
-    shipmentItemImporter()->import($shipment, collect([
-        ['sku' => 'CASE-SKU', 'source_item_id' => 'ABC-1', 'quantity' => 5],
-    ]), $source);
+    foreach ([1, 5] as $quantity) {
+        shipmentItemImporter()->import($shipment, collect([
+            ['sku' => 'WIDGET', 'source_item_id' => $first, 'quantity' => $quantity],
+            ['sku' => 'GADGET', 'source_item_id' => $second, 'quantity' => $quantity + 1],
+        ]), $source);
+    }
 
-    expect($existing->refresh()->quantity)->toBe(5)
-        ->and($legacy->refresh()->source_item_id)->toBeNull();
-});
+    expect($shipment->shipmentItems()->with('product')->orderBy('id')->get()
+        ->map(fn (ShipmentItem $item): array => [$item->source_item_id, $item->product->sku, $item->quantity])->all())
+        ->toBe([[$first, 'WIDGET', 5], [$second, 'GADGET', 6]]);
+})->with([
+    'case' => ['802A1x', '802A1X'],
+    'accents' => ['line-1', 'liné-1'],
+    'trailing spaces' => ['line-1', 'line-1  '],
+    'a control character' => ['line-1', "line-\x011"],
+])->group('mysql');
 
 test('a numeric source item identifier matches its line as text, not as a number', function (): void {
     $source = DataSource::factory()->create();

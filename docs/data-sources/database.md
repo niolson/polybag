@@ -223,12 +223,16 @@ Its value is the shipment's resolved source record ID: the mapped `source_record
 its column. With the default mapping,
 that is whatever your `id` column returned.
 
-**Record IDs must be unique ignoring case, accents and trailing spaces.** PolyBag treats
-`ORD-1` and `ord-1` as the same order, so one that comes back in another case still finds
-its shipment. If one batch holds both spellings, neither is imported and the run reports an
-error naming them. If they arrive in separate batches or runs, the second is taken for the
-first and gets no shipment of its own. Some systems do issue IDs that differ only by case:
-Salesforce's 15-character IDs, for example. Map its 18-character ID instead, which is safe.
+**An ID must keep its spelling.** PolyBag compares record IDs exactly, so `ORD-1` and
+`ord-1` are two orders, and an ID that comes back with different case, accents or trailing
+spaces imports as a second shipment. Select a column whose value does not change for the
+life of the order, and if you trim or re-case it in the query, do it the same way every
+time. Systems whose IDs differ only by case are safe to map as they are: Salesforce's
+15-character IDs, for example. Pick its 15-character or its 18-character ID and stay with
+it, since one order's two forms are two IDs here.
+
+The same applies to `source_item_id` within an order. SKUs are different: they match a
+Product ignoring case.
 
 Item rows are only imported when they resolve to a product, which means **`sku` is
 effectively required** — an item row without one is skipped silently. `quantity`
@@ -562,7 +566,7 @@ out of the box:
 | `currency` | shipment | The ISO 4217 code the order was paid in (`CAD`, `EUR`), any case. The shipment's `value` and every item's `value` are in it. Unmapped, NULL or blank means `USD`; any value that is not three letters rejects the row. PolyBag converts at the ECB reference rate only where a rule is stated in another currency, such as the $2,500 export filing threshold. |
 | `metadata` | shipment | JSON-encoded as stored |
 | `location_id` | shipment | PolyBag's numeric `Location` ID, not a name or the ERP's warehouse code |
-| `source_item_id` | item | A stable per-line key. Without it, re-imports match lines by product, so two lines of the same SKU collapse. |
+| `source_item_id` | item | A stable per-line key, compared exactly. Without it, re-imports match lines by product, so two lines of the same SKU collapse. |
 | `gtin` | item | Written to the Product. A UPC, EAN or GTIN-14 — the EU S-PID. Declared only when its check digit is valid; otherwise the `barcode` is used when that is a valid GTIN, and nothing when neither is. |
 | `is_media` | item | Written to the Product, like `weight`. Marks it as media, so a Package of only media items can be sold USPS Media Mail. Reads `1`/`0`, `true`/`false`, `t`/`f`, `yes`/`no`, `y`/`n` and `on`/`off`, in any case. A NULL or any other value leaves the flag unchanged, and other values log a warning. Unmapped, an import never clears a flag set by hand. |
 
@@ -801,7 +805,7 @@ customer order data.
 | *"The shipments query returned more than 250,000 rows…"* | The query has no filter on order status or date, so it returns the whole order history. Limit it to open orders. |
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
-| *"… were not imported: their record IDs differ only by case…"* | Two orders in one batch have IDs that PolyBag treats as one. Map `source_record_id` to an ID that is unique ignoring case. |
+| One order imported as two shipments | Its record ID came back spelled differently: another case, an accent, or added or dropped spaces. Cancel the extra shipment, and select the ID the same way every time. |
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
 | *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL, `encode(id, 'hex')` on PostgreSQL. A PostgreSQL `bytea` ID selected as is gives no error, and every order is taken for one. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |

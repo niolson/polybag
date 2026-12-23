@@ -91,3 +91,6 @@ imported.
 - **2026-12-22**: Review found that an ID of `0` was never looked up, so its Shipment was
   rewritten on every run; fixed here. Blank and unstorable IDs are
   [`import-bad-record-ids/01`](../../../import-bad-record-ids/issues/01-refuse-blank-and-unstorable-record-ids.md).
+- **2026-12-23**: Reversed by
+  [`import-bad-record-ids/05`](../../../import-bad-record-ids/issues/05-compare-record-ids-exactly.md):
+  both ID columns now compare exactly, and `SourceRecordIdMatcher` is deleted.

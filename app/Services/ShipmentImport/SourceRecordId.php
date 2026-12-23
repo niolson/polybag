@@ -54,8 +54,6 @@ final readonly class SourceRecordId
             }
         }
 
-        // Kept when only the reference is bad: the row still shows that the
-        // batch spells this ID two ways.
         return new self($idIsUsable ? $id : null, $errors);
     }
 
@@ -78,9 +76,8 @@ final readonly class SourceRecordId
     }
 
     /**
-     * Whether nothing readable is left. MySQL's collation also ignores Unicode
-     * spaces, invisible characters and combining marks, so an ID of only those
-     * equals an empty one.
+     * Whether nothing readable is left. An ID of only Unicode spaces, invisible
+     * characters or combining marks looks empty to a person reading it.
      */
     private static function isBlank(string $value): bool
     {

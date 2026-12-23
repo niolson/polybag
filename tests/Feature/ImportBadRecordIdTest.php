@@ -166,24 +166,6 @@ it('refuses a reference its column cannot store, with an error that can be store
     'not UTF-8, with a good ID' => ["Order \xFF1", ['source_record_id' => 'ord-1'], 'Validation errors for shipment Order ?1: Shipment reference is not valid UTF-8 text'],
 ])->group('mysql');
 
-it('still counts the ID of a row refused for its reference as a conflicting spelling', function (): void {
-    if (DB::getDriverName() !== 'mysql') {
-        $this->markTestSkipped('Only MySQL matches record IDs ignoring case.');
-    }
-
-    importBadRecordIdRows([badRecordIdRow('Order 1', ['source_record_id' => 'ord-1'])]);
-
-    $result = importBadRecordIdRows([
-        badRecordIdRow('', ['source_record_id' => 'ord-1']),
-        badRecordIdRow('Order 2', ['source_record_id' => 'ORD-1', 'address1' => '500 Pine St']),
-    ]);
-
-    expect(Shipment::sole()->address1)->toBe('123 Main St')
-        ->and(Shipment::sole()->shipment_reference)->toBe('Order 1')
-        ->and($result->errors)->toHaveCount(1)
-        ->and($result->errors[0])->toContain("'ord-1' and 'ORD-1'");
-})->group('mysql');
-
 it('accepts 0 as an ID, mapped or not', function (array $overrides): void {
     $result = importBadRecordIdRows([badRecordIdRow('0', $overrides)]);
 
