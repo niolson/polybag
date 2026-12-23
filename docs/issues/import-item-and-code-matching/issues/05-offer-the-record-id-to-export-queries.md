@@ -1,6 +1,6 @@
 # Offer the record ID to export queries
 
-Status: needs-triage
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -30,3 +30,11 @@ An export that changes no rows reports nothing either: only too many rows is che
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Decided: `:shipment_reference` keeps its meaning, the order number, and
+  `:source_record_id` is bound only when the destination is the Shipment's own connection. A
+  Global Export Destination gets null for the rest, since another connection's ID could match an
+  unrelated row there.
+- **2026-12-23**: Built. The guide's worked example now matches the order by
+  `:source_record_id`, and its advice for clients whose order numbers overlap covers the export
+  query. Reporting an export that changes no rows moved to
+  [`06`](06-report-an-export-that-changes-no-rows.md).

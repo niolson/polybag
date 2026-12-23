@@ -111,6 +111,7 @@ function shippedErpPackage(DataSource $source, string $orderNo): Package
 
     $shipment = Shipment::factory()->create([
         'data_source_id' => $source->id,
+        'source_record_id' => $orderNo,
         'shipment_reference' => $orderNo,
     ]);
 
@@ -139,6 +140,50 @@ it('binds cost and dimensions to a Database export with no field mapping', funct
         ->and((float) erpOrder('SO-1')->height)->toBe(4.5);
 });
 
+it('finds the order by the record ID it was imported with, not another order numbered like it', function (): void {
+    $source = erpConnection($this->erpPath, [
+        'export_query' => 'UPDATE orders SET tracking_no = :tracking_number WHERE order_no = :source_record_id',
+    ]);
+    DB::connection('erp_fixture')->table('orders')->insert(['order_no' => '1001']);
+    $package = shippedErpPackage($source, '7');
+    $package->shipment->update(['shipment_reference' => '1001']);
+
+    $result = app(PackageExportService::class)->exportPackage($package->fresh());
+
+    expect($result->success)->toBeTrue()
+        ->and(erpOrder('7')->tracking_no)->toBe('TRK-7')
+        ->and(erpOrder('1001')->tracking_no)->toBeNull();
+});
+
+it('gives a global destination no record ID for a shipment another connection imported', function (): void {
+    config()->set('features.multi_client_enabled', true);
+
+    $query = 'INSERT INTO orders (order_no, tracking_no) VALUES (:source_record_id, :shipment_reference)';
+    $own = erpConnection($this->erpPath, ['export_query' => $query]);
+    $global = erpConnection($this->erpPath, ['export_query' => $query]);
+    $global->update(['global_export' => true]);
+
+    $result = app(PackageExportService::class)->exportPackage(shippedErpPackage($own, '7'));
+
+    $written = DB::connection('erp_fixture')->table('orders')->where('tracking_no', '7')->pluck('order_no')->all();
+
+    expect($result->success)->toBeTrue()
+        ->and($written)->toBe(['7', null]);
+});
+
+it('gives a global destination the record ID of a shipment it imported itself', function (): void {
+    config()->set('features.multi_client_enabled', true);
+
+    $source = erpConnection($this->erpPath, [
+        'export_query' => 'UPDATE orders SET tracking_no = :tracking_number WHERE order_no = :source_record_id',
+    ]);
+    $source->update(['global_export' => true]);
+
+    app(PackageExportService::class)->exportPackage(shippedErpPackage($source, '7'));
+
+    expect(erpOrder('7')->tracking_no)->toBe('TRK-7');
+});
+
 it('fails an export query naming a parameter the export cannot supply, by name', function (): void {
     $source = erpConnection($this->erpPath, [
         'export_query' => 'UPDATE orders SET tracking_no = :tracking_number, postage_cost = :shipper_notes WHERE order_no = :shipment_reference',
@@ -162,6 +207,7 @@ it('refuses to save an export query naming a parameter the export cannot supply'
     );
 
     expect($validate('UPDATE orders SET postage_cost = :cost, width = :width WHERE order_no = :shipment_reference')->passes())->toBeTrue()
+        ->and($validate('UPDATE orders SET postage_cost = :cost WHERE id = :source_record_id')->passes())->toBeTrue()
         ->and($validate("UPDATE orders SET note = 'at 12:30', shipped = created_at::date WHERE order_no = :shipment_reference")->passes())->toBeTrue()
         ->and($validate("UPDATE orders SET tracking_no = :tracking_number -- was :old_tracking\n /* :legacy */ WHERE order_no = :shipment_reference")->passes())->toBeTrue()
         ->and($validate('UPDATE orders SET note = :notes, x = :other WHERE order_no = :shipment_reference')->errors()->first('export_query'))

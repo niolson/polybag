@@ -59,6 +59,7 @@ class PackageExportService
         'carrier',
         'service',
         'shipment_reference',
+        'source_record_id',
         'fulfillment_order_id',
         'amazon_order_id',
     ];
@@ -196,8 +197,8 @@ class PackageExportService
                 // A Database query binds what it names, from every value under
                 // its own name; it renames with a column alias, not a mapping.
                 $data = $source->source_type === DatabaseSource::class
-                    ? $this->availableExportData($package)
-                    : $this->buildExportData($package, $source->settings['export_field_mapping'] ?? [
+                    ? $this->availableExportData($package, $source)
+                    : $this->buildExportData($package, $source, $source->settings['export_field_mapping'] ?? [
                         'tracking_number' => 'tracking_number',
                         'carrier' => 'carrier',
                         'service' => 'service',
@@ -560,9 +561,9 @@ class PackageExportService
      * @param  array<string, string>  $fieldMapping
      * @return array<string, mixed>
      */
-    private function buildExportData(Package $package, array $fieldMapping): array
+    private function buildExportData(Package $package, DataSource $destination, array $fieldMapping): array
     {
-        $available = $this->availableExportData($package);
+        $available = $this->availableExportData($package, $destination);
         $mapped = [];
 
         foreach ($fieldMapping as $internalName => $parameterName) {
@@ -579,8 +580,10 @@ class PackageExportService
      *
      * @return array<string, mixed>
      */
-    private function availableExportData(Package $package): array
+    private function availableExportData(Package $package, DataSource $destination): array
     {
+        $shipment = $package->shipment;
+
         return [
             'tracking_number' => $package->tracking_number,
             'weight' => $package->weight,
@@ -593,10 +596,13 @@ class PackageExportService
             // decision 7 — a guess a channel receives becomes a fact we cannot
             // retract, and every destination here reports to someone.
             'service' => $package->confirmedService(),
-            'shipment_reference' => $package->shipment?->shipment_reference,
-            'fulfillment_order_id' => $package->shipment?->metadata['shopify_fulfillment_order_id']
+            'shipment_reference' => $shipment?->shipment_reference,
+            // Only the connection that gave the ID knows what it names; to a
+            // global destination it could match an unrelated row.
+            'source_record_id' => $shipment?->data_source_id === $destination->id ? $shipment->source_record_id : null,
+            'fulfillment_order_id' => $shipment?->metadata['shopify_fulfillment_order_id']
                 ?? null,
-            'amazon_order_id' => $package->shipment?->metadata['amazon_order_id'] ?? null,
+            'amazon_order_id' => $shipment?->metadata['amazon_order_id'] ?? null,
         ];
     }
 
