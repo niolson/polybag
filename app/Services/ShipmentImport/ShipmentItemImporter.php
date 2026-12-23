@@ -58,7 +58,8 @@ class ShipmentItemImporter
                 continue;
             }
 
-            $sourceItemId = $itemData['source_item_id'] ?? null;
+            // As text: looked up as a number, MySQL would match line 12 to "12-A".
+            $sourceItemId = (string) ($itemData['source_item_id'] ?? '');
             // A Database source can pad its values, and the model's decimal
             // cast refuses anything but a clean number.
             $value = is_string($itemData['value'] ?? null) ? trim($itemData['value']) : ($itemData['value'] ?? null);
@@ -73,7 +74,7 @@ class ShipmentItemImporter
                 $shipmentItem = $existingItems->first(
                     // Case-insensitive, as MySQL's collation compares the column.
                     fn (ShipmentItem $item): bool => $item->source_item_id !== null
-                        && mb_strtolower((string) $item->source_item_id) === mb_strtolower((string) $sourceItemId),
+                        && mb_strtolower((string) $item->source_item_id) === mb_strtolower($sourceItemId),
                 ) ?? $existingItems->first(
                     fn (ShipmentItem $item): bool => $item->source_item_id === null
                         && (int) $item->product_id === (int) $productId

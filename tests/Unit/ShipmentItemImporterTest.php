@@ -202,3 +202,18 @@ test('a source item identifier matches its line whatever its case, as MySQL comp
     expect($existing->refresh()->quantity)->toBe(5)
         ->and($legacy->refresh()->source_item_id)->toBeNull();
 });
+
+test('a numeric source item identifier matches its line as text, not as a number', function (): void {
+    $source = DataSource::factory()->create();
+    $shipment = Shipment::factory()->create(['data_source_id' => $source]);
+    $other = ShipmentItem::factory()->create(['shipment_id' => $shipment, 'source_item_id' => '12-A', 'quantity' => 1]);
+
+    foreach ([5, 6] as $quantity) {
+        shipmentItemImporter()->import($shipment, collect([
+            ['sku' => 'LINE-SKU', 'source_item_id' => 12, 'quantity' => $quantity],
+        ]), $source);
+    }
+
+    expect($other->refresh()->only(['source_item_id', 'quantity']))->toBe(['source_item_id' => '12-A', 'quantity' => 1])
+        ->and($shipment->shipmentItems()->where('source_item_id', '12')->sole()->quantity)->toBe(6);
+})->group('mysql');

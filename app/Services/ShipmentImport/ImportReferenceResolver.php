@@ -147,6 +147,9 @@ class ImportReferenceResolver
             return ['id' => null, 'created' => false, 'updated' => false];
         }
 
+        // Looked up as a number, MySQL would match 12345 to a SKU of "12345-RED".
+        $sku = (string) $sku;
+
         if (config('shipment-import.behavior.auto_update_products', true)) {
             // A blank is "no value", whichever source sent it: an empty column
             // (many ERP schemas, and SQL Server's NOT NULL DEFAULT '') must leave
