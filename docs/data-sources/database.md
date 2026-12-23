@@ -379,10 +379,11 @@ The last two are read from the shipment's metadata, so they are null for a shipm
 source imported itself — but *not* for one that came from a Shopify or Amazon source,
 which is exactly what a **Global Export Destination** receives.
 
-**Match the order by `:source_record_id`.** In this query, and only here,
+**Match this connection's own orders by `:source_record_id`.** In this query, and only here,
 `:shipment_reference` is the order number. The two differ when your mapping has a
-`source_record_id`, and then `WHERE id = :shipment_reference` finds nothing, or finds another
-order whose ID happens to be that number and writes the tracking there.
+`source_record_id`, or when someone edits the reference in PolyBag. Then
+`WHERE id = :shipment_reference` finds nothing, or finds another order whose ID happens to be
+that number and writes the tracking there.
 
 Only the parameters your query names are bound, so you can use any subset, and a value
 your query does not name never reaches your database. To write one under another name, use
@@ -400,7 +401,9 @@ the destination for *every* shipped package, including manual shipments that cam
 source at all. `:source_record_id` is null for every shipment this source did not import, since
 another connection's ID could match an unrelated row here. Match those by
 `:shipment_reference`, or write them with an `INSERT`. For a manual shipment, that is whatever
-was typed as its reference, or null.
+was typed as its reference, or null. An `UPDATE` that matches only by `:source_record_id`
+changes nothing for any shipment this source did not import, and the export still counts as
+sent.
 
 ### What the guard allows
 
@@ -831,8 +834,9 @@ customer order data.
 | *"Cannot connect to import database. Check connection settings."* | Generic by design — the real driver error is in the import log. On SQL Server, suspect TLS before credentials. |
 | *"must be a single SELECT statement…"* | `RawSqlGuard`. A `WITH` clause trips this too. |
 | *"must be a single SQL statement (remove the extra `;`)"* | Two statements in one field |
-| `SQLSTATE[HY093]: Invalid parameter number` | The query names a parameter that is not supplied — `:cost` in an export query, or a `:name` that is not `:shipment_reference` in an items query |
-| *"Query affected N rows, exceeding the configured limit…"* | `max_affected_rows`. The `WHERE` is not narrowing to one row — check it keys on the order number, not a customer or batch reference. |
+| `SQLSTATE[HY093]: Invalid parameter number` | The items, status or mark-exported query names a parameter other than `:shipment_reference` |
+| *"Export query names :x, which the export does not supply."* | The export query names a parameter that is not on [its list](#export_query) |
+| *"Query affected N rows, exceeding the configured limit…"* | `max_affected_rows`. The `WHERE` is not narrowing to one row — check it keys on the record ID (`:source_record_id` in the export query), not a customer or batch reference, or an order number two clients share. |
 | *"The shipments query returned more than 250,000 rows…"* | The query has no filter on order status or date, so it returns the whole order history. Limit it to open orders. |
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |

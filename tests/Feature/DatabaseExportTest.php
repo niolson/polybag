@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\DemoProvision;
 use App\Enums\PackageExportStatus;
 use App\Models\DataSource;
 use App\Models\Package;
@@ -153,6 +154,19 @@ it('finds the order by the record ID it was imported with, not another order num
     expect($result->success)->toBeTrue()
         ->and(erpOrder('7')->tracking_no)->toBe('TRK-7')
         ->and(erpOrder('1001')->tracking_no)->toBeNull();
+});
+
+it('sends the demo export to its own order after someone edits the reference', function (): void {
+    DB::connection('erp_fixture')->statement('CREATE TABLE shipments (id INTEGER, exported TEXT, tracking_number TEXT, carrier TEXT, service TEXT, cost REAL, weight REAL, height REAL, width REAL, length REAL, exported_at TEXT)');
+    DB::connection('erp_fixture')->table('shipments')->insert([['id' => 1], ['id' => 2]]);
+    $source = erpConnection($this->erpPath, ['export_query' => DemoProvision::IMPORT_DATABASE_EXPORT_QUERY]);
+    $package = shippedErpPackage($source, '1');
+    $package->shipment->update(['shipment_reference' => '2']);
+
+    $result = app(PackageExportService::class)->exportPackage($package->fresh());
+
+    expect($result->success)->toBeTrue()
+        ->and(DB::connection('erp_fixture')->table('shipments')->pluck('tracking_number', 'id')->all())->toBe([1 => 'TRK-1', 2 => null]);
 });
 
 it('gives a global destination no record ID for a shipment another connection imported', function (): void {

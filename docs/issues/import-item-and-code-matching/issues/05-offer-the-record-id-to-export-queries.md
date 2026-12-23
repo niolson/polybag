@@ -38,3 +38,6 @@ An export that changes no rows reports nothing either: only too many rows is che
   `:source_record_id`, and its advice for clients whose order numbers overlap covers the export
   query. Reporting an export that changes no rows moved to
   [`06`](06-report-an-export-that-changes-no-rows.md).
+- **2026-12-23**: Reviewed. The order number and record ID also differ, with no mapping, once
+  someone edits a Shipment's reference in PolyBag; the guide now says so. The demo's own export
+  query matched its ID column by the order number, and now uses `:source_record_id`.
