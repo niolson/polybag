@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use App\Services\ShipmentImport\UnstorableValue;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Illuminate\Database\QueryException;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Collection;
@@ -264,6 +265,49 @@ it('stops the run on a deadlock or a lost connection, refusing no order', functi
     'deadlock' => ['40001', 1213, 'Deadlock found when trying to get lock; try restarting transaction'],
     'lost connection' => ['HY000', 2006, 'MySQL server has gone away'],
 ]);
+
+it('writes a batch again when it deadlocks, and stops the run at the third deadlock', function (int $deadlocks): void {
+    // Out of the suite's own transaction, since Laravel never retries one inside
+    // another, and with the manager the app runs with: the suite's expects that
+    // transaction. RefreshDatabase migrates afresh for the next test.
+    DB::commit();
+    DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
+    $attempts = 0;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$attempts, $deadlocks): void {
+        // The batch's last write, so each attempt has everything else to undo.
+        if (in_array(AuditAction::ShipmentImported->value, $bindings, true) && ++$attempts <= $deadlocks) {
+            $error = new PDOException('SQLSTATE[40001]: Deadlock found when trying to get lock; try restarting transaction');
+            $error->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock; try restarting transaction'];
+
+            throw new QueryException('mysql', $query, $bindings, $error);
+        }
+    });
+    $import = fn (): ImportResult => importUnstorable([unstorableRow(1), unstorableRow(2)]);
+
+    if ($deadlocks === 3) {
+        expect($import)->toThrow(QueryException::class, 'Deadlock found')
+            ->and($attempts)->toBe(3)
+            ->and(Shipment::count())->toBe(0)
+            ->and($this->source->marked)->toBe([]);
+
+        return;
+    }
+
+    $result = $import();
+
+    expect($attempts)->toBe(3)
+        ->and($result->errors)->toBe([])
+        ->and($result->shipmentsCreated)->toBe(2)
+        ->and($result->itemsCreated)->toBe(2)
+        ->and($result->productsCreated)->toBe(1)
+        ->and(Shipment::pluck('shipment_reference')->all())->toBe(['Order 1', 'Order 2'])
+        ->and(ShipmentItem::count())->toBe(2)
+        ->and(Product::sole()->sku)->toBe('WIDGET')
+        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(2)
+        ->and($this->source->itemsFetched)->toBe(['Order 1', 'Order 2'])
+        ->and($this->source->marked)->toBe(['Order 1', 'Order 2']);
+    Queue::assertPushed(ValidateImportedShipmentsJob::class, 1);
+})->with(['two deadlocks' => [2], 'three' => [3]]);
 
 it('does not take a failure that would pass for a bad value', function (string $state, int $code): void {
     $error = new PDOException('Failed');

@@ -439,8 +439,9 @@ class ShipmentImportService
     /**
      * Write the orders in one transaction. If a value cannot be stored, write
      * each half on its own, until the order that has it is alone and refused.
-     * Any other failure stops the run, so a source's read position never moves
-     * past orders that could have been written.
+     * A deadlock or lock timeout is tried three times. Any other failure, and
+     * the third of those, stops the run, so a source's read position never
+     * moves past orders that could have been written.
      *
      * What a rollback would not undo waits until the write has committed.
      *
@@ -451,7 +452,10 @@ class ShipmentImportService
         $existingIds = $this->batchWriter->existingIds($this->importSource, array_map(strval(...), array_keys($orders)));
 
         try {
-            [$writeResult, $itemStats, $reassigned] = DB::transaction(fn (): array => $this->writeBatch($orders, $existingIds));
+            [$writeResult, $itemStats, $reassigned] = DB::transaction(
+                fn (): array => $this->writeBatch($orders, $existingIds),
+                attempts: 3,
+            );
         } catch (QueryException|MathException $e) {
             if (! UnstorableValue::caused($e)) {
                 throw $e;

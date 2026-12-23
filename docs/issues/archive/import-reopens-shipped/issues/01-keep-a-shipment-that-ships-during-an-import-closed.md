@@ -63,17 +63,18 @@ The window is as long as a batch's item fetches: for a Database source, one quer
   any of them, and nothing reopened, where `main` reopened Shipments. A changed batch of 100
   orders holds its locks for 0.7 seconds with one line each and 2.1 with five, about 0.1 more than
   before. An unchanged batch, which took no locks, holds them for 0.03.
-- **2026-12-23**: Not fixed: two connections importing at the same moment can deadlock while there
-  are only a few hundred Shipments, because the writer's updates by ID then scan the whole table.
-  `main` does too, but this lock makes it more likely (9 against 1 in a 40-second stress run; none
-  in either with 5,000 Shipments). It takes a second import worker, or `shipments:import` during a
-  queued import.
 - **2026-12-23**: Reviewed. The new lock deadlocked with creating a Batch Ship, which the stress
   run had left out: it locked its Shipments newest first, and the import oldest first. In a
   15-second loop, 46 of 58 imports of unchanged orders stopped. `BatchLabelService::createBatch()`
   now locks its whole selection in ID order before it drafts anything, and none did. With changed
   orders, where `main` already deadlocked and the Batch Ship failed, that is fixed too.
-- **2026-12-23**: Not fixed: shipping the last unpicked order of a pick batch updates every other
-  Shipment in the batch, whatever its ID, while holding its own, so it can still deadlock with an
-  import and stop it. It needs the others to have been marked picked one at a time, and the two to
-  overlap by a few milliseconds.
+- **2026-12-23**: A batch that deadlocks, or times out waiting for a lock, is now tried three times
+  before it stops the run, so the source's read position still never passes unwritten orders. It
+  covers two deadlocks the lock order cannot prevent. Shipping the last unpicked order of a pick
+  batch updates the others whatever their IDs: 181 deadlocks in a 20-second loop stopped no import,
+  where 240 of 248 stopped without the retry. And two connections importing at the same moment can
+  deadlock while there are only a few hundred Shipments, because the writer's updates by ID then
+  scan the whole table: five deadlocks, none stopped.
+- **2026-12-23**: Not fixed, and the same on `main`: changing a line's quantity by hand while an
+  import changes that line can fail the edit. The edit locks the line and then its Shipment, and
+  the import the reverse.

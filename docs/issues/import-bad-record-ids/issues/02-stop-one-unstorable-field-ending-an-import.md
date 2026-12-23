@@ -90,3 +90,5 @@ is not a boolean, and any text that is not valid UTF-8.
   blames a value that is only padded. A connection that fails with text that is not valid UTF-8
   is reported too. The review found an import can reopen a Shipment that ships during it, on
   `main` as well: [`import-reopens-shipped`](../../archive/import-reopens-shipped/issues/01-keep-a-shipment-that-ships-during-an-import-closed.md).
+- **2026-12-23**: A deadlock is now tried three times before it stops the run
+  (`import-reopens-shipped/01`).
