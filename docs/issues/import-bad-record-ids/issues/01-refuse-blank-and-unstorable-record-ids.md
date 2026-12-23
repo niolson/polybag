@@ -1,6 +1,6 @@
 # Refuse blank and unstorable record IDs one row at a time
 
-Status: needs-triage
+Status: ready-for-agent
 Category: bug
 Repo: `polybag`
 
@@ -23,24 +23,46 @@ not valid UTF-8, makes the upsert throw. The batch rolls back and the exception 
 `ShipmentImportService::import()`, so the good orders in that batch and every later one are
 not imported. Until the source row is fixed, each run stops at the same place.
 
+## Decisions
+
+- **A mapped ID that is blank is refused.** Blank means `NULL`, empty or only whitespace.
+  Falling back to `shipment_reference` was rejected: if the ID is filled in later, the order
+  imports as a second Shipment and could ship twice. A refused order imports once its ID is
+  fixed at the source.
+- **An ID that is not mapped still falls back to `shipment_reference`.** `FieldMapper` sets
+  `source_record_id` only when the column is mapped and the query returned it, so whether
+  the key is present tells the two cases apart. `0` is a valid ID.
+- **An ID or `shipment_reference` the column cannot store is refused.** That is one over 255
+  characters (not bytes), or not valid UTF-8. The reference is included because it is also
+  the ID when none is mapped.
+- **Each is a validation error on its own row**, so the rest of the batch and the run
+  still import.
+- **Other fields are out of scope**: [`02`](02-stop-one-unstorable-field-ending-an-import.md).
+
 ## Sketch
 
-Resolve the ID in one place, treating a blank one as missing. Refuse an unstorable ID as a
-validation error on its own row, so the rest of the batch still imports.
-
-## To decide
-
-- **Should a blank ID fall back to `shipment_reference`, or be refused?** Falling back
-  matches how `null` is handled. Refusing is stricter: a mapped ID column that is
-  sometimes blank may be a mapping mistake, and a row whose ID is filled in later would
-  import as a second Shipment.
+- Resolve the ID in one place, used by `ShipmentImportService`, `ShipmentRowPreparer` and
+  `DatabaseSource::sourceRecordIdFor()`, so Preview Queries agrees with the import.
+- Check the ID before it reaches `SourceRecordIdMatcher` or the items query.
+- An error about invalid UTF-8 must itself be safe to log and store: do not repeat the raw
+  bytes.
+- Update `docs/data-sources/database.md`: the `source_record_id` field, the value bound as
+  `:shipment_reference`, and the troubleshooting table.
 
 ## Tests
 
-- Two orders with blank IDs and different references never share a Shipment.
+- Two orders with blank IDs and different references are both refused, and neither creates
+  or changes a Shipment. Cover `NULL`, empty and whitespace.
+- With no ID mapped, an order still imports under its reference.
+- An ID of `0` still imports.
 - An over-long ID and an invalid UTF-8 ID each report an error naming the order, and the
-  rest of the batch imports. In the `mysql` group, since SQLite does not enforce either.
+  rest of the batch imports. The same for `shipment_reference`, with an error that can be
+  stored when the reference itself is the bad value. In the `mysql` group, since SQLite
+  does not enforce either.
+- Preview Queries does not look up items for a refused ID.
 
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Decided: refuse a mapped ID that is blank, `NULL` included, and limit this
+  issue to the ID and the reference. Other fields split out to `02`. Ready for an agent.
