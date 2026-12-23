@@ -814,6 +814,7 @@ customer order data.
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
 | *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. A PostgreSQL `bytea` ID needs nothing, unless it is over 126 bytes. |
 | A name, SKU or other field shows as `\x41636d65` | The column is a PostgreSQL `bytea`. Select it as text: `convert_from(name, 'UTF8')`. |
+| *"Error importing shipment …: Malformed UTF-8 characters…"* | A column of that order or one of its lines is not valid UTF-8, often Latin-1 text in an old schema. Convert it in the query, or correct the value at the source. Only that order is refused. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |
 | Everything lands under the wrong client | `client_column` value matched no `Client` **name**, so rows fell back to the source's default |
 | Tunnel will not open | Host key missing, or its hostname does not match the SSH Host field exactly |

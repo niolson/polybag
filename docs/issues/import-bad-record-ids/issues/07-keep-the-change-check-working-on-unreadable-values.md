@@ -1,6 +1,6 @@
 # Keep the change check working on unreadable values
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -31,3 +31,7 @@ with an error. `ShipmentRowPreparer` encodes `metadata` the same way and needs t
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-23**: Built as sketched. Since [`03`](03-read-postgresql-bytea-record-ids.md), a
+  mapped `bytea` item column is readable text, so what is left is text that is not valid UTF-8.
+  An order field that is not valid UTF-8 is refused the same way, before the batch write; other
+  values a column cannot store are still [`02`](02-stop-one-unstorable-field-ending-an-import.md).

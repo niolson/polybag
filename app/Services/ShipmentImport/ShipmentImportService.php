@@ -484,6 +484,9 @@ class ShipmentImportService
      * Stable fingerprint of a shipment's source data (row + items), used to
      * detect whether the remote record changed since the last import.
      *
+     * Throws on a value it cannot encode, which refuses the order: without its
+     * fingerprint, every later change would look like no change.
+     *
      * @param  array<string, mixed>  $attributes
      * @param  Collection<int, array<string, mixed>>  $items
      */
@@ -491,7 +494,7 @@ class ShipmentImportService
     {
         unset($attributes['source_checksum'], $attributes['_preserve_existing_fields'], $attributes['_customs_warnings']);
 
-        return hash('sha256', json_encode([$attributes, $items->values()->all()]));
+        return hash('sha256', json_encode([$attributes, $items->values()->all()], JSON_THROW_ON_ERROR));
     }
 
     /**
