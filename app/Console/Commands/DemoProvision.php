@@ -65,7 +65,7 @@ class DemoProvision extends Command
      * table when a package ships. That schema is the demo data tools', which
      * fill the database; `demo:reset` reads the same columns.
      */
-    public const IMPORT_DATABASE_EXPORT_QUERY = "update shipments set exported = 'y', tracking_number = :tracking_number, carrier = :carrier, service = :service, cost = :cost, weight = :weight, height = :height, width = :width, length = :length, exported_at = CURRENT_TIMESTAMP where id = :shipment_reference";
+    public const IMPORT_DATABASE_EXPORT_QUERY = "update shipments set exported = 'y', tracking_number = :tracking_number, carrier = :carrier, service = :service, cost = :cost, weight = :weight, height = :height, width = :width, length = :length, exported_at = CURRENT_TIMESTAMP where id = :source_record_id";
 
     /** The example shipping rules, found again by these names ({@see ExampleShippingRules}). */
     public const RULE_INTERNATIONAL_REVIEW = ExampleShippingRules::INTERNATIONAL_REVIEW;

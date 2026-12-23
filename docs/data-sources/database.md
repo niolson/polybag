@@ -376,13 +376,20 @@ Available bound parameters:
 | `:weight` | Package weight |
 | `:height`, `:width`, `:length` | Package dimensions |
 | `:cost` | What the Label cost |
-| `:shipment_reference` | The originating shipment's reference |
+| `:source_record_id` | The record ID the shipment was imported with: what the items, status and mark-exported queries bind as `:shipment_reference`. Null for a shipment another connection imported |
+| `:shipment_reference` | The shipment's order number |
 | `:fulfillment_order_id` | The shipment's Shopify fulfillment order ID |
 | `:amazon_order_id` | The shipment's Amazon order ID |
 
 The last two are read from the shipment's metadata, so they are null for a shipment this
 source imported itself — but *not* for one that came from a Shopify or Amazon source,
 which is exactly what a **Global Export Destination** receives.
+
+**Match this connection's own orders by `:source_record_id`.** In this query, and only here,
+`:shipment_reference` is the order number. The two differ when your mapping has a
+`source_record_id`, or when someone edits the reference in PolyBag. Then
+`WHERE id = :shipment_reference` finds nothing, or finds another order whose ID happens to be
+that number and writes the tracking there.
 
 Only the parameters your query names are bound, so you can use any subset, and a value
 your query does not name never reaches your database. To write one under another name, use
@@ -397,7 +404,12 @@ retried.
 
 Turning on **Global Export Destination** (multi-client installs only) makes this source
 the destination for *every* shipped package, including manual shipments that came from no
-source at all. `:shipment_reference` will be null for those.
+source at all. `:source_record_id` is null for every shipment this source did not import, since
+another connection's ID could match an unrelated row here. Match those by
+`:shipment_reference`, or write them with an `INSERT`. For a manual shipment, that is whatever
+was typed as its reference, or null. An `UPDATE` that matches only by `:source_record_id`
+changes nothing for any shipment this source did not import, and the export still counts as
+sent.
 
 ### What the guard allows
 
@@ -578,7 +590,7 @@ out of the box:
 
 | Internal field | On | Notes |
 | --- | --- | --- |
-| `source_record_id` | shipment | The key used for dedupe and bound as `:shipment_reference`. Defaults to `shipment_reference` when not mapped. Map it separately when the ERP's stable internal ID differs from the human-facing order number. Once mapped, it must have a value on every row: a NULL or blank one rejects the row. |
+| `source_record_id` | shipment | The key used for dedupe and bound as `:shipment_reference`, or as `:source_record_id` in the export query. Defaults to `shipment_reference` when not mapped. Map it separately when the ERP's stable internal ID differs from the human-facing order number. Once mapped, it must have a value on every row: a NULL or blank one rejects the row. |
 | `phone_extension` | shipment | Otherwise parsed out of `phone` |
 | `deliver_by` | shipment | The date the order must arrive by |
 | `ordered_at` | shipment | When the customer placed the order. Printed on the pack slip, which otherwise shows the date PolyBag imported the order. A value without a UTC offset is read in the default location's timezone. |
@@ -656,7 +668,9 @@ them, and check the preview's `client_name` column after adding a brand.
 ID, not its client, so two brands that both number an order `1001` cannot share a connection
 as they are: both orders are refused. Select an ID that includes the brand, such as
 `CONCAT(o.brand_id, '-', o.order_no) AS record_id`, map it to `source_record_id`, and compare
-against the same expression in the items, status and mark-exported queries.
+against the same expression in every other query: with `:shipment_reference` in the items,
+status and mark-exported queries, and with `:source_record_id` in the export query. There
+`:shipment_reference` is the order number, which both brands have.
 
 The column is read from the **raw** row, so it needs no mapping entry — but it does need
 to be in the query's `SELECT` list.
@@ -826,8 +840,9 @@ customer order data.
 | *"Cannot connect to import database. Check connection settings."* | Generic by design — the real driver error is in the import log. On SQL Server, suspect TLS before credentials. |
 | *"must be a single SELECT statement…"* | `RawSqlGuard`. A `WITH` clause trips this too. |
 | *"must be a single SQL statement (remove the extra `;`)"* | Two statements in one field |
-| `SQLSTATE[HY093]: Invalid parameter number` | The query names a parameter that is not supplied — `:cost` in an export query, or a `:name` that is not `:shipment_reference` in an items query |
-| *"Query affected N rows, exceeding the configured limit…"* | `max_affected_rows`. The `WHERE` is not narrowing to one row — check it keys on the order number, not a customer or batch reference. |
+| `SQLSTATE[HY093]: Invalid parameter number` | The items, status or mark-exported query names a parameter other than `:shipment_reference` |
+| *"Export query names :x, which the export does not supply."* | The export query names a parameter that is not on [its list](#export_query) |
+| *"Query affected N rows, exceeding the configured limit…"* | `max_affected_rows`. The `WHERE` is not narrowing to one row — check it keys on the record ID (`:source_record_id` in the export query), not a customer or batch reference, or an order number two clients share. |
 | *"The shipments query returned more than 250,000 rows…"* | The query has no filter on order status or date, so it returns the whole order history. Limit it to open orders. |
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
@@ -842,6 +857,7 @@ customer order data.
 | *"Error importing shipment …: Data too long for column 'name' in products"*, or *"Incorrect … value"*, *"Out of range value"* or *"Data truncated"* | That order, or one of its lines, has a value PolyBag cannot store. The error names PolyBag's column and table: `shipments` is the order, `shipment_items` its lines, and `products` the Product a line names. Correct it at the source, or convert it in the query: `LEFT(name, 255)`, `REPLACE(qty, ',', '')`. Only that order is refused, and it imports on the next run. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |
 | Everything lands under the wrong client | `client_column` value matched no `Client` **name**, so rows fell back to the source's default |
+| Tracking written to the wrong order, or to none | The export query matches the record ID column with `:shipment_reference`, which is the order number there. Use `:source_record_id`. |
 | Tunnel will not open | Host key missing, or its hostname does not match the SSH Host field exactly |
 
 `Preview Queries` answers most of these faster than the log does, because it shows the
@@ -992,7 +1008,7 @@ UPDATE orders
        service_name  = :service,
        actual_weight = :weight,
        shipped_at    = NOW()
- WHERE order_no = :shipment_reference
+ WHERE order_no = :source_record_id
 ```
 
 With a column for it, add `postage_cost = :cost` to write what the Label cost — see the

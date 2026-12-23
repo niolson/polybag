@@ -763,7 +763,7 @@ class DataSourceForm
                         // PackageExportService::ExportValues. The last two are
                         // null unless the package came from a Shopify/Amazon
                         // source, which a global export destination does receive.
-                        ->helperText('Available parameters: :tracking_number, :carrier, :service, :weight, :height, :width, :length, :cost, :shipment_reference, :fulfillment_order_id (Shopify), :amazon_order_id. ⚠️ Runs automatically for every shipped package against the configured database — must be a single INSERT or UPDATE statement.')
+                        ->helperText('Available parameters: :tracking_number, :carrier, :service, :weight, :height, :width, :length, :cost, :source_record_id (the ID the order was imported with; empty for manual shipments and orders from other connections), :shipment_reference (the order number), :fulfillment_order_id (Shopify), :amazon_order_id. Match this connection\'s own orders by :source_record_id. ⚠️ Runs automatically for every shipped package against the configured database — must be a single INSERT or UPDATE statement.')
                         ->dehydrateStateUsing(fn (?string $state): ?string => $state ? str_replace("\u{00A0}", ' ', $state) : $state)
                         ->columnSpanFull()
                         ->visible(fn (Get $get): bool => (bool) $get('settings.export_enabled')),
