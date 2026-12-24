@@ -606,6 +606,73 @@ it('prefers the order shipping address province code over the destination provin
     expect($source->fetchShipments()->first()['state_or_province'])->toBe('AE');
 });
 
+/**
+ * A fulfillment order as Shopify gives one whose order was created with no
+ * email or phone: no destination, and a complete shipping address.
+ */
+function shopifyNodeWithNoDestination(string $methodType): array
+{
+    return shopifyFulfillmentOrderNode([
+        'deliveryMethod' => ['methodType' => $methodType],
+        'order' => [
+            'id' => 'gid://shopify/Order/1001',
+            'name' => '#1001',
+            'email' => null,
+            'shippingAddress' => [
+                'firstName' => 'Jane',
+                'lastName' => 'Smith',
+                'company' => 'Example Co',
+                'address1' => '456 Oak Ave',
+                'address2' => 'Unit 2',
+                'city' => 'Toronto',
+                'provinceCode' => 'ON',
+                'zip' => 'M5V 2T6',
+                'countryCodeV2' => 'CA',
+                'phone' => null,
+            ],
+        ],
+        'destination' => null,
+    ]);
+}
+
+it('ships to the order shipping address when the fulfillment order has no destination', function (): void {
+    Saloon::fake([
+        GraphQL::class => answeringShopifyScopes(mockShopifyFulfillmentOrders([shopifyNodeWithNoDestination('SHIPPING')])),
+    ]);
+
+    expect((new ShopifySource(shopifyConfig()))->fetchShipments()->first())->toMatchArray([
+        'first_name' => 'Jane',
+        'last_name' => 'Smith',
+        'company' => 'Example Co',
+        'address1' => '456 Oak Ave',
+        'address2' => 'Unit 2',
+        'city' => 'Toronto',
+        'state_or_province' => 'ON',
+        'postal_code' => 'M5V 2T6',
+        'country' => 'CA',
+        'phone' => null,
+    ]);
+});
+
+it('does not ship a pickup order to the order shipping address', function (string $methodType): void {
+    Saloon::fake([
+        GraphQL::class => answeringShopifyScopes(mockShopifyFulfillmentOrders([shopifyNodeWithNoDestination($methodType)])),
+    ]);
+
+    expect((new ShopifySource(shopifyConfig()))->fetchShipments()->first())
+        ->toMatchArray(['address1' => null, 'city' => null, 'postal_code' => null]);
+})->with(['PICK_UP', 'PICKUP_POINT']);
+
+it('never fills a gap in a destination from the order shipping address', function (): void {
+    $node = shopifyNodeWithNoDestination('SHIPPING');
+    $node['destination'] = ['firstName' => 'Sam', 'address1' => '1 Other St', 'city' => 'Toronto', 'zip' => 'M4B 1B3', 'countryCode' => 'CA'];
+
+    Saloon::fake([GraphQL::class => answeringShopifyScopes(mockShopifyFulfillmentOrders([$node]))]);
+
+    expect((new ShopifySource(shopifyConfig()))->fetchShipments()->first())
+        ->toMatchArray(['first_name' => 'Sam', 'last_name' => null, 'company' => null, 'address1' => '1 Other St', 'address2' => null]);
+});
+
 it('keeps the destination province when the fulfillment order ships somewhere else', function (): void {
     // A fulfillment order can be routed to a different address than the order's,
     // so the order-level province code must not be applied blindly.
