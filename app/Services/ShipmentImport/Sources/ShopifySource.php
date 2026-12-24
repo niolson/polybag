@@ -182,7 +182,10 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
           deliveryMethod { methodType presentedName maxDeliveryDateTime }
           order {
             id name email processedAt
-            shippingAddress { provinceCode zip }
+            shippingAddress {
+              firstName lastName company address1 address2
+              city provinceCode zip countryCodeV2 phone
+            }
             originalTotalDutiesSet { shopMoney { amount } }
             localizedFields(first: 10) { nodes { key value } }
           }
@@ -363,6 +366,9 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
      * in-store sale.
      */
     private const UNSHIPPED_METHOD_TYPES = ['NONE', 'RETAIL'];
+
+    /** Delivery methods whose goods do not go to the order's shipping address. */
+    private const PICKUP_METHOD_TYPES = ['PICK_UP', 'PICKUP_POINT'];
 
     /** How often a scheduled import reads every open fulfillment order, not only what changed. */
     public const FULL_READ_HOURS = 24;
@@ -1235,6 +1241,37 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
     }
 
     /**
+     * Where a fulfillment order ships. On an order created with no email or
+     * phone, Shopify leaves `destination` null until the address is saved
+     * again (`import-item-and-code-matching/07`), so the order's own shipping
+     * address is used. A destination Shopify does give is never mixed with it.
+     *
+     * @param  array<string, mixed>  $fulfillmentOrder
+     * @return array<string, mixed>
+     */
+    private function destinationOf(array $fulfillmentOrder): array
+    {
+        $destination = $fulfillmentOrder['destination'] ?? null;
+
+        if (is_array($destination)) {
+            return $destination;
+        }
+
+        $shippingAddress = data_get($fulfillmentOrder, 'order.shippingAddress');
+
+        if (! is_array($shippingAddress)
+            || in_array(data_get($fulfillmentOrder, 'deliveryMethod.methodType'), self::PICKUP_METHOD_TYPES, true)) {
+            return [];
+        }
+
+        return [
+            ...$shippingAddress,
+            'province' => $shippingAddress['provinceCode'] ?? null,
+            'countryCode' => $shippingAddress['countryCodeV2'] ?? null,
+        ];
+    }
+
+    /**
      * Resolve the destination's state as a code rather than a full name.
      *
      * `FulfillmentOrderDestination` exposes only `province`, which is the full
@@ -1246,7 +1283,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
      */
     private function destinationProvince(array $fulfillmentOrder): ?string
     {
-        $destination = $fulfillmentOrder['destination'] ?? [];
+        $destination = $this->destinationOf($fulfillmentOrder);
         $shippingAddress = data_get($fulfillmentOrder, 'order.shippingAddress') ?? [];
 
         $sameDestination = filled($destination['zip'] ?? null)
@@ -1264,7 +1301,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
     private function mapFulfillmentOrderToShipment(array $fulfillmentOrder): array
     {
         $order = $fulfillmentOrder['order'] ?? [];
-        $destination = $fulfillmentOrder['destination'] ?? [];
+        $destination = $this->destinationOf($fulfillmentOrder);
         $assigned = $fulfillmentOrder['assignedLocation'] ?? [];
         $shopifyLocation = $assigned['location'] ?? [];
         $lineItems = collect($fulfillmentOrder['lineItems'] ?? [])
