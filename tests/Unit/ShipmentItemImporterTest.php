@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\DataSource;
+use App\Models\Package;
 use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
@@ -29,8 +30,8 @@ test('unresolvable authoritative source rows do not delete existing shipment ite
     expect($shipment->shipmentItems()->count())->toBe(2);
 });
 
-test('a resolved authoritative source snapshot removes stale unpacked items', function (): void {
-    [$shipment, $source] = authoritativeShipmentWithItems(2);
+test('a line the source no longer sends is removed, from every kind of connection', function (Closure $connection): void {
+    [$shipment, $source] = authoritativeShipmentWithItems(2, $connection());
     $retained = $shipment->shipmentItems()->with('product')->firstOrFail();
 
     shipmentItemImporter()->import($shipment, collect([
@@ -39,6 +40,37 @@ test('a resolved authoritative source snapshot removes stale unpacked items', fu
 
     expect($shipment->shipmentItems()->count())->toBe(1)
         ->and($retained->refresh()->quantity)->toBe(4);
+})->with([
+    'Database' => [fn (): DataSource => DataSource::factory()->create()],
+    'Shopify' => [fn (): DataSource => DataSource::factory()->shopify()->create()],
+    'Amazon' => [fn (): DataSource => DataSource::factory()->amazon()->create()],
+]);
+
+test('a comment line does not keep a line the source no longer sends', function (array $comment): void {
+    [$shipment, $source] = authoritativeShipmentWithItems(2);
+    $retained = $shipment->shipmentItems()->with('product')->firstOrFail();
+
+    shipmentItemImporter()->import($shipment, collect([
+        ['sku' => $retained->product->sku, 'quantity' => 4],
+        $comment,
+    ]), $source);
+
+    expect($shipment->shipmentItems()->pluck('id')->all())->toBe([$retained->id]);
+})->with([
+    'no quantity' => [['sku' => '', 'name' => 'Leave at the dock', 'quantity' => null]],
+    'a quantity of zero' => [['sku' => null, 'name' => 'Leave at the dock', 'quantity' => '0.0000']],
+]);
+
+test('a line the source no longer sends stays once the shipment has a package', function (): void {
+    [$shipment, $source] = authoritativeShipmentWithItems(2);
+    $retained = $shipment->shipmentItems()->with('product')->firstOrFail();
+    Package::factory()->create(['shipment_id' => $shipment]);
+
+    shipmentItemImporter()->import($shipment, collect([
+        ['sku' => $retained->product->sku, 'quantity' => 4],
+    ]), $source);
+
+    expect($shipment->shipmentItems()->count())->toBe(2);
 });
 
 test('a partially unresolvable authoritative snapshot preserves potentially unmatched items', function (): void {
@@ -136,9 +168,9 @@ test('re-importing a source item updates the uniquely identified row', function 
 });
 
 /** @return array{Shipment, DataSource} */
-function authoritativeShipmentWithItems(int $count): array
+function authoritativeShipmentWithItems(int $count, ?DataSource $source = null): array
 {
-    $source = DataSource::factory()->shopify()->create();
+    $source ??= DataSource::factory()->create();
     $shipment = Shipment::factory()->create(['data_source_id' => $source]);
 
     Product::factory()->count($count)->create()->each(function (Product $product) use ($shipment): void {
@@ -213,6 +245,8 @@ test('a numeric source item identifier matches its line as text, not as a number
     $source = DataSource::factory()->create();
     $shipment = Shipment::factory()->create(['data_source_id' => $source]);
     $other = ShipmentItem::factory()->create(['shipment_id' => $shipment, 'source_item_id' => '12-A', 'quantity' => 1]);
+    // With a package, the line this import leaves out is not removed.
+    Package::factory()->create(['shipment_id' => $shipment]);
 
     foreach ([5, 6] as $quantity) {
         shipmentItemImporter()->import($shipment, collect([

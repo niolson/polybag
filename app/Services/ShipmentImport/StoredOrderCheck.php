@@ -63,8 +63,7 @@ class StoredOrderCheck
 
         foreach ($lines as $item) {
             if (blank($item['sku'] ?? null)) {
-                // With no quantity either, it is a comment, not goods.
-                if ((float) ($item['quantity'] ?? 0) > 0) {
+                if (! ShipmentItemImporter::isComment($item)) {
                     $unidentified[] = $item['quantity'].' × '.Str::limit((string) ($item['name'] ?? 'unnamed item'), 60);
                 }
 

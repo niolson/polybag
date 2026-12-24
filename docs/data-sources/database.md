@@ -254,6 +254,12 @@ Product ignoring case. If lines of one order share a `source_item_id` but differ
 quantity, value or transparency, the order is refused: a query that lists a kit's components
 or a line's lots needs an ID for each row it returns.
 
+**Every other text value is trimmed.** A fixed-width column (`CHAR(20)`) returns its values
+padded with spaces, and a SKU stored with them never matches one typed or scanned at Pack.
+You do not need `RTRIM` in the query. IDs are the exception: a padded record ID keeps its
+padding, also when it is the `shipment_reference` of a mapping with no `source_record_id`,
+so your queries are given back the value your database sent.
+
 **Select a line ID if an order can list one SKU twice**, as `l.id AS source_item_id`.
 Without one, lines are matched by product, so an order with two lines of one SKU is refused
 rather than shipped short. A line repeated only for its product's barcodes is one line and
@@ -264,6 +270,11 @@ effectively required**. An item row without one is left out: the order still imp
 the run reports the row if it has a quantity. A row with neither is taken for a comment.
 `quantity` defaults to 1. Products are created or updated from item rows automatically unless
 `SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS=false`.
+
+**Return every line still to ship, every time.** When an order changes, a line the query no
+longer returns is removed from the Shipment. Nothing is removed once the Shipment has a
+Package, when the query returns no products at all, or when a row has a quantity but no
+product, since that row could be the missing line.
 
 Note that this query runs per shipment, not per batch. A shipments query returning 2,000
 rows means 2,000 executions of the items query, so it wants an index on the join column.
@@ -383,7 +394,7 @@ Available bound parameters:
 | `:height`, `:width`, `:length` | Package dimensions |
 | `:cost` | What the Label cost |
 | `:source_record_id` | The record ID the shipment was imported with: what the items, status and mark-exported queries bind as `:shipment_reference`. Null for a shipment another connection imported |
-| `:shipment_reference` | The shipment's order number |
+| `:shipment_reference` | The shipment's order number, trimmed |
 | `:fulfillment_order_id` | The shipment's Shopify fulfillment order ID |
 | `:amazon_order_id` | The shipment's Amazon order ID |
 
@@ -517,9 +528,10 @@ so a broken one still lets you see the shipment rows.
 
 `field_mapping` translates the column names your query returns into PolyBag's internal
 field names. It is applied by
-[`FieldMapper`](../../app/Services/ShipmentImport/FieldMapper.php), which does exactly
-one thing: for each `external => internal` pair, if the row has a key named `external`,
-copy its value to `internal`. No type coercion, no fallbacks, no case-insensitivity.
+[`FieldMapper`](../../app/Services/ShipmentImport/FieldMapper.php): for each
+`external => internal` pair, if the row has a key named `external`, copy its value to
+`internal`, [trimmed unless it is an ID](#shipment_items_query). No type coercion, no
+fallbacks, no case-insensitivity.
 A column the mapping does not name is dropped.
 
 ### Defaults
@@ -852,6 +864,7 @@ customer order data.
 | *"The shipments query returned more than 250,000 rows…"* | The query has no filter on order status or date, so it returns the whole order history. Limit it to open orders. |
 | Same orders imported every run | `mark_exported_query` is off, failing, or does not set the flag the shipments query filters on |
 | Import reports rows but writes no shipments | Rows failing validation. Check the log for *"Validation errors for shipment …"* — usually a missing `address1` or `city` alias. |
+| A line disappeared from a shipment | The items query no longer returns it, so [the next change to the order removed it](#shipment_items_query). |
 | One order imported as two shipments | Its record ID came back spelled differently: another case, an accent, or added or dropped spaces. Cancel the extra shipment, and select the ID the same way every time. |
 | *"Different orders share the record ID…"* | Two clients number their orders alike, or the query's ID is not the order's: in `SELECT o.*, c.*`, the customer's `id` replaces the order's. Name the columns you need, and map `source_record_id` to an ID only one order has. |
 | *"Different lines share the source_item_id…"* | The items query returns several different rows for one line, such as kit components or lots. Select an ID for each row. |
