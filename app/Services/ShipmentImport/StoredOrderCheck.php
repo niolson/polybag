@@ -2,63 +2,54 @@
 
 namespace App\Services\ShipmentImport;
 
+use App\Models\Shipment;
 use App\Models\ShipmentItem;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 /**
- * Compares what an import stored with what the source sent, so an order or a
- * unit that went missing is reported whatever the cause.
+ * Compares what an import stored for one written order with what the source
+ * sent, so a missing reference or dropped/rounded unit is reported.
  */
 class StoredOrderCheck
 {
     /**
-     * One message for each written order that is not stored as the source has
-     * it. Reads the lines back rather than trusting the writer, so call it in
-     * the write's own transaction. A skipped Shipment was not written, and a
-     * line the source did not send is not compared.
+     * Messages for one written order if what is stored differs from what the
+     * source sent. Reads the lines back inside the write's own transaction.
      *
-     * @param  array<array-key, array{rows: list<array<string, mixed>>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>  $orders
+     * When the Shipment already has Packages, `ShipmentItemImporter` keeps
+     * existing lines rather than deleting removed ones, so stored unit totals
+     * are not compared against the source (SKU-less lines are still reported).
+     *
+     * @param  array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}  $order
      * @return list<string>
      */
-    public function differences(array $orders, ShipmentBatchWriteResult $writeResult, bool $itemsEnabled): array
+    public function differencesFor(?Shipment $shipment, array $order, bool $itemsEnabled, bool $hasPackages = false): array
     {
-        $written = array_filter(
-            $orders,
-            fn (int|string $sourceRecordId): bool => ! $writeResult->wasSkipped((string) $sourceRecordId),
-            ARRAY_FILTER_USE_KEY,
-        );
-        $shipments = $writeResult->shipmentsBySourceRecord;
-        $storedUnits = $itemsEnabled ? $this->storedUnits(array_column(array_intersect_key($shipments->all(), $written), 'id')) : [];
-        $messages = [];
+        $label = SourceRecordId::labelFor($order['data']);
 
-        foreach ($written as $sourceRecordId => $order) {
-            $label = SourceRecordId::labelFor($order['data']);
-            $shipment = $shipments->get($sourceRecordId);
-
-            if ($shipment === null || $shipment->shipment_reference !== (string) Arr::last($order['rows'])['shipment_reference']) {
-                $messages[] = "Shipment {$label} was read from the source but is not stored under its own reference. Check its record ID.";
-
-                continue;
-            }
-
-            $differences = $itemsEnabled ? $this->lineDifferences($order['items'], $storedUnits[$shipment->id] ?? []) : [];
-
-            if ($differences !== []) {
-                $messages[] = "Shipment {$label} was imported, but its items differ from the source: ".implode('; ', $differences).'.';
-            }
+        if ($shipment === null || $shipment->shipment_reference !== (string) $order['row']['shipment_reference']) {
+            return ["Shipment {$label} was read from the source but is not stored under its own reference. Check its record ID."];
         }
 
-        return $messages;
+        if (! $itemsEnabled) {
+            return [];
+        }
+
+        $stored = $hasPackages ? null : $this->storedUnits($shipment->id);
+        $differences = $this->lineDifferences($order['items'], $stored);
+
+        return $differences === []
+            ? []
+            : ["Shipment {$label} was imported, but its items differ from the source: ".implode('; ', $differences).'.'];
     }
 
     /**
      * @param  Collection<int, array<string, mixed>>  $items
-     * @param  array<string, float>  $stored  units by folded SKU
+     * @param  array<string, float>|null  $stored  units by folded SKU, or null when stored totals should not be compared
      * @return list<string>
      */
-    private function lineDifferences(Collection $items, array $stored): array
+    private function lineDifferences(Collection $items, ?array $stored): array
     {
         $sent = [];
         $names = [];
@@ -87,6 +78,10 @@ class StoredOrderCheck
 
         $differences = $unidentified === [] ? [] : ['left out for having no SKU: '.implode(', ', $unidentified)];
 
+        if ($stored === null) {
+            return $differences;
+        }
+
         foreach ($sent as $key => $units) {
             $storedUnits = $stored[$key] ?? 0.0;
 
@@ -99,22 +94,21 @@ class StoredOrderCheck
     }
 
     /**
-     * @param  list<int>  $shipmentIds
-     * @return array<int, array<string, float>> units by folded SKU, by Shipment ID
+     * @return array<string, float> units by folded SKU
      */
-    private function storedUnits(array $shipmentIds): array
+    private function storedUnits(int $shipmentId): array
     {
         $units = [];
 
         $rows = ShipmentItem::query()
             ->join('products', 'products.id', '=', 'shipment_items.product_id')
-            ->whereIn('shipment_items.shipment_id', $shipmentIds)
+            ->where('shipment_items.shipment_id', $shipmentId)
             ->toBase()
-            ->get(['shipment_items.shipment_id', 'shipment_items.quantity', 'products.sku']);
+            ->get(['shipment_items.quantity', 'products.sku']);
 
         foreach ($rows as $row) {
             $key = self::fold((string) $row->sku);
-            $units[$row->shipment_id][$key] = ($units[$row->shipment_id][$key] ?? 0.0) + (float) $row->quantity;
+            $units[$key] = ($units[$key] ?? 0.0) + (float) $row->quantity;
         }
 
         return $units;

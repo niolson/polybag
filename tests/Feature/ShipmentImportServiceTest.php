@@ -1676,3 +1676,55 @@ it('logs the peak memory of the run, not of earlier work in the same worker', fu
         ini_set('memory_limit', $testLimit);
     }
 });
+
+it('imports an order without a city when the destination country does not require one', function (): void {
+    $source = new class implements DataSourceInterface
+    {
+        public function fetchShipments(): Collection
+        {
+            return collect([
+                [
+                    'shipment_reference' => 'HK-1001',
+                    'first_name' => 'Mei',
+                    'address1' => '18 Harbour Rd',
+                    'city' => null,
+                    'state_or_province' => 'Hong Kong Island',
+                    'country' => 'HK',
+                ],
+                [
+                    'shipment_reference' => 'US-1002',
+                    'first_name' => 'Pat',
+                    'address1' => '123 Main St',
+                    'city' => null,
+                    'state_or_province' => 'WA',
+                    'postal_code' => '98101',
+                    'country' => 'US',
+                ],
+            ]);
+        }
+
+        public function fetchShipmentItems(string $sourceRecordId): Collection
+        {
+            return collect();
+        }
+
+        public function validateConfiguration(): void {}
+
+        public function getFieldMapping(): array
+        {
+            return [];
+        }
+
+        public function markExported(string $sourceRecordId): bool
+        {
+            return false;
+        }
+    };
+
+    $result = ShipmentImportService::forSource($source, $this->dataSource)->import();
+
+    expect($result->shipmentsCreated)->toBe(1)
+        ->and(Shipment::where('shipment_reference', 'HK-1001')->exists())->toBeTrue()
+        ->and(Shipment::where('shipment_reference', 'US-1002')->exists())->toBeFalse()
+        ->and($result->errors)->toBe(['Validation errors for shipment US-1002: Missing city']);
+});

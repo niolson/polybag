@@ -1,11 +1,13 @@
 <?php
 
+use App\Jobs\Middleware\PreventOverlappingImports;
 use App\Models\DataSource;
 use App\Models\Shipment;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule as ConsoleSchedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schedule;
 use Saloon\Laravel\Facades\Saloon;
 
@@ -121,4 +123,22 @@ it('schedules imports only for active connections with import turned on', functi
 
     // Exactly the importing connection: neither $importOff nor $inactive.
     expect($scheduledIds)->toBe([$importing->id]);
+});
+
+it('skips a connection whose overlap lock is already held by another import', function (): void {
+    $source = DataSource::factory()->shopify()->create(['name' => 'Busy Shopify']);
+    $lock = Cache::lock(PreventOverlappingImports::dataSourceLockKey($source->id), 60);
+    expect($lock->get())->toBeTrue();
+
+    try {
+        Saloon::fake([]);
+
+        $this->artisan('shipments:import', ['--source-id' => $source->id])
+            ->expectsOutputToContain("Another import of 'Busy Shopify' is already running.")
+            ->assertSuccessful();
+
+        Saloon::assertNothingSent();
+    } finally {
+        $lock->release();
+    }
 });

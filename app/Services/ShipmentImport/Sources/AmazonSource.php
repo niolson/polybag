@@ -928,10 +928,13 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
         $unitPrice = $qtyOrdered > 0 ? $itemTotal / $qtyOrdered : 0;
         $asin = $item['product']['asin'] ?? null;
         $catalog = is_string($asin) ? ($this->catalogIdentifiers[$asin] ?? null) : null;
+        $title = trim((string) ($item['product']['title'] ?? ''));
 
         return [
             'sku' => $item['product']['sellerSku'] ?? null,
-            'name' => $item['product']['title'] ?? null,
+            // Match the catalog sync's 255-char cap so long Amazon listing titles
+            // never cause MySQL to refuse the whole order.
+            'name' => $title === '' ? null : rtrim(mb_substr($title, 0, 255)),
             'source_item_id' => $item['orderItemId'] ?? null,
             'quantity' => $qtyRemaining,
             'value' => round($unitPrice, 2),

@@ -266,16 +266,17 @@ it('stops the run on a deadlock or a lost connection, refusing no order', functi
     'lost connection' => ['HY000', 2006, 'MySQL server has gone away'],
 ]);
 
-it('writes a batch again when it deadlocks, and stops the run at the third deadlock', function (int $deadlocks): void {
+it('writes an order again when it deadlocks, and stops the run at the third deadlock', function (int $deadlocks): void {
     // Out of the suite's own transaction, since Laravel never retries one inside
     // another, and with the manager the app runs with: the suite's expects that
     // transaction. RefreshDatabase migrates afresh for the next test.
     DB::commit();
     DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
-    $attempts = 0;
-    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$attempts, $deadlocks): void {
-        // The batch's last write, so each attempt has everything else to undo.
-        if (in_array(AuditAction::ShipmentImported->value, $bindings, true) && ++$attempts <= $deadlocks) {
+    $deadlocked = 0;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$deadlocked, $deadlocks): void {
+        // The order's last write, so each attempt has everything else to undo.
+        if (in_array(AuditAction::ShipmentImported->value, $bindings, true) && $deadlocked < $deadlocks) {
+            $deadlocked++;
             $error = new PDOException('SQLSTATE[40001]: Deadlock found when trying to get lock; try restarting transaction');
             $error->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock; try restarting transaction'];
 
@@ -286,7 +287,7 @@ it('writes a batch again when it deadlocks, and stops the run at the third deadl
 
     if ($deadlocks === 3) {
         expect($import)->toThrow(QueryException::class, 'Deadlock found')
-            ->and($attempts)->toBe(3)
+            ->and($deadlocked)->toBe(3)
             ->and(Shipment::count())->toBe(0)
             ->and($this->source->marked)->toBe([]);
 
@@ -295,7 +296,7 @@ it('writes a batch again when it deadlocks, and stops the run at the third deadl
 
     $result = $import();
 
-    expect($attempts)->toBe(3)
+    expect($deadlocked)->toBe(2)
         ->and($result->errors)->toBe([])
         ->and($result->shipmentsCreated)->toBe(2)
         ->and($result->itemsCreated)->toBe(2)
@@ -308,6 +309,25 @@ it('writes a batch again when it deadlocks, and stops the run at the third deadl
         ->and($this->source->marked)->toBe(['Order 1', 'Order 2']);
     Queue::assertPushed(ValidateImportedShipmentsJob::class, 1);
 })->with(['two deadlocks' => [2], 'three' => [3]]);
+
+it('still dispatches validation for committed orders when a later order stops the run', function (): void {
+    DB::commit();
+    DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
+    $inserts = 0;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$inserts): void {
+        if (str_starts_with($query, 'insert into') && str_contains($query, 'shipments') && ++$inserts >= 2) {
+            $error = new PDOException('SQLSTATE[HY000]: MySQL server has gone away');
+            $error->errorInfo = ['HY000', 2006, 'MySQL server has gone away'];
+
+            throw new QueryException('mysql', $query, $bindings, $error);
+        }
+    });
+
+    expect(fn (): ImportResult => importUnstorable([unstorableRow(1), unstorableRow(2)]))->toThrow(QueryException::class);
+
+    $committed = Shipment::where('shipment_reference', 'Order 1')->sole();
+    Queue::assertPushed(ValidateImportedShipmentsJob::class, fn (ValidateImportedShipmentsJob $job): bool => $job->shipmentIds === [$committed->id]);
+});
 
 it('does not take a failure that would pass for a bad value', function (string $state, int $code): void {
     $error = new PDOException('Failed');

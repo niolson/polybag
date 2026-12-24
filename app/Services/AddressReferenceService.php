@@ -199,6 +199,18 @@ class AddressReferenceService
         return in_array(AddressField::ADMINISTRATIVE_AREA, $this->addressFormatRepository->get($countryCode)->getRequiredFields(), true);
     }
 
+    public function isLocalityRequired(?string $countryCode): bool
+    {
+        $countryCode = $this->normalizeCountry($countryCode);
+
+        if (! $countryCode) {
+            return true;
+        }
+
+        // @phpstan-ignore function.impossibleType (upstream AddressFormat::getRequiredFields() PHPDoc lists AddressField objects instead of string constants)
+        return in_array(AddressField::LOCALITY, $this->addressFormatRepository->get($countryCode)->getRequiredFields(), true);
+    }
+
     public function getAdministrativeAreaLabel(?string $countryCode): string
     {
         $countryCode = $this->normalizeCountry($countryCode);
