@@ -205,14 +205,14 @@ it('matches a SKU to its Product whatever its case, accents or padding', functio
     expect(importSentOrders([sentOrder('Order 1', [['sku' => $sku, 'quantity' => 2]])])->errors)->toBe([]);
 })->with(['cafe-1', 'CAFÉ-1', 'CAFE-1  ']);
 
-it('leaves items a manager added alone, and does not report them', function (): void {
+it('removes a line the source does not send, and does not report it', function (): void {
     importSentOrders([sentOrder('Order 1', [['sku' => 'A', 'quantity' => 1]])]);
     ShipmentItem::factory()->create(['shipment_id' => Shipment::sole()->id]);
 
     $result = importSentOrders([sentOrder('Order 1', [['sku' => 'A', 'quantity' => 3]])]);
 
     expect($result->errors)->toBe([])
-        ->and(Shipment::sole()->shipmentItems()->count())->toBe(2);
+        ->and(Shipment::sole()->shipmentItems()->sole()->quantity)->toBe(3);
 });
 
 it('does not compare a Shipment it did not write', function (): void {

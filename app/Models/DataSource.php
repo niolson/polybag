@@ -548,18 +548,6 @@ class DataSource extends Model
     }
 
     /**
-     * Whether a re-import removes the lines the source no longer sends, while
-     * the Shipment has no Package. Shopify and Amazon always do: a Shopify
-     * fulfillment order and an Amazon order (its ordered less fulfilled, a
-     * line that reaches zero dropped — `order-reconciliation/07`) each send
-     * every line still to ship.
-     */
-    public function hasAuthoritativeShipmentItems(): bool
-    {
-        return $this->isAmazon() || $this->isShopify();
-    }
-
-    /**
      * Whether this connection may sell Amazon Shipping for orders from other
      * channels: an active Amazon connection with the opt-in on. Its scope rows
      * decide which packages; an opted-out connection keeps them, ignored.

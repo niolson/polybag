@@ -31,7 +31,7 @@ class ShipmentItemImporter
             return new ShipmentItemImportResult($this->emptyStats(), itemsChanged: false);
         }
 
-        return DB::transaction(fn (): ShipmentItemImportResult => $this->importItems($shipment, $items, $record));
+        return DB::transaction(fn (): ShipmentItemImportResult => $this->importItems($shipment, $items));
     }
 
     /**
@@ -95,7 +95,7 @@ class ShipmentItemImporter
     /**
      * @param  Collection<int, covariant array<string, mixed>>  $items
      */
-    private function importItems(Shipment $shipment, Collection $items, DataSource $record): ShipmentItemImportResult
+    private function importItems(Shipment $shipment, Collection $items): ShipmentItemImportResult
     {
         $stats = $this->emptyStats();
         $importedShipmentItemIds = [];
@@ -112,7 +112,7 @@ class ShipmentItemImporter
             $productId = $product['id'];
 
             if (! $productId) {
-                $hasUnresolvedItems = true;
+                $hasUnresolvedItems = $hasUnresolvedItems || ! self::isComment($itemData);
 
                 continue;
             }
@@ -178,9 +178,10 @@ class ShipmentItemImporter
         // it away from its value and back.
         $itemsChanged = $this->trackedValues($existingItems) !== $before;
 
-        if ($record->hasAuthoritativeShipmentItems()
-            && $items->isNotEmpty()
-            && $importedShipmentItemIds !== []
+        // Every source sends all the lines still to ship, so one it leaves out
+        // is gone. With a line that could not be identified, there is no
+        // telling which stored line it is, so none is removed.
+        if ($importedShipmentItemIds !== []
             && ! $hasUnresolvedItems
             && ! $shipment->packages()->exists()) {
             $removed = $shipment->shipmentItems()
@@ -195,6 +196,17 @@ class ShipmentItemImporter
         }
 
         return new ShipmentItemImportResult($stats, $itemsChanged);
+    }
+
+    /**
+     * Whether a source line is a comment rather than goods: it has neither a
+     * SKU nor a quantity.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    public static function isComment(array $item): bool
+    {
+        return blank($item['sku'] ?? null) && (float) ($item['quantity'] ?? 0) <= 0;
     }
 
     /**
