@@ -193,9 +193,9 @@ class ProductCatalogSync
      */
     private function writePage(DataSource $dataSource, string $runId, ProductCatalogPage $page, SyncsProductCatalog $source): array
     {
-        // Product rows are locked before the connection's row, the reverse of
-        // an order import; with more than one import worker the two can
-        // deadlock. The page is idempotent, so a deadlock retries it.
+        // With more than one import worker, a catalog page and a concurrent
+        // order import can still contend on overlapping Product rows. The page
+        // is idempotent, so a deadlock retries it.
         return DB::transaction(function () use ($dataSource, $runId, $page, $source): array {
             [$productIds, $created, $updated, $unchanged] = Product::withoutSyncingToSearch(
                 fn (): array => $this->writeItems($page, $dataSource->client),

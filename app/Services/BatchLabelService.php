@@ -209,32 +209,13 @@ class BatchLabelService
         ?int $labelDpi,
         bool $hasReportPrinter = false,
     ): BatchCreationResult {
-        $skipped = collect();
-
         // The rows commit before any job is queued: a worker that picked a job
         // up first would find no batch item, do nothing, and leave the batch
         // processing for good (the queue connection does not wait for commits).
-        [$batch, $jobs] = DB::transaction(function () use ($shipments, $boxSize, $user, $labelFormat, $labelDpi, $hasReportPrinter, $skipped): array {
-            // All of them, in ID order, before anything else: an import locks its
-            // Shipments in that order, and drafting them in the order they were
-            // selected would deadlock with it (`import-reopens-shipped/01`).
-            Shipment::query()
-                ->forceIndex('PRIMARY')
-                ->whereKey($shipments->pluck('id'))
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->pluck('id');
-
-            $batch = LabelBatch::create([
-                'user_id' => $user->id,
-                'box_size_id' => $boxSize->id,
-                'label_format' => $labelFormat,
-                'label_dpi' => $labelDpi,
-                'status' => LabelBatchStatus::Pending,
-                'total_shipments' => $shipments->count(),
-            ]);
-
-            $jobs = [];
+        // Retried on deadlock against a concurrent import or overlapping batch.
+        [$batch, $jobs, $skipped] = DB::transaction(function () use ($shipments, $boxSize, $user, $labelFormat, $labelDpi, $hasReportPrinter): array {
+            $skipped = collect();
+            $drafts = [];
 
             foreach ($shipments as $shipment) {
                 // Validation ran before the Shipment was locked, so an
@@ -242,16 +223,31 @@ class BatchLabelService
                 // Shipment is skipped, as validation would have skipped it,
                 // and the rest of the batch carries on (`release-polish/06`).
                 try {
-                    $readyDraft = app(PackageDraftWorkflow::class)->createBatchReadyDraft(
+                    $drafts[] = [$shipment, app(PackageDraftWorkflow::class)->createBatchReadyDraft(
                         $shipment,
                         new BatchPackageDraftInput($boxSize),
-                    );
+                    )];
                 } catch (PackageDraftInvalidException $exception) {
                     $skipped->push(['shipment' => $shipment, 'reason' => $exception->getMessage()]);
-
-                    continue;
                 }
+            }
 
+            if ($drafts === []) {
+                return [null, [], $skipped];
+            }
+
+            $batch = LabelBatch::create([
+                'user_id' => $user->id,
+                'box_size_id' => $boxSize->id,
+                'label_format' => $labelFormat,
+                'label_dpi' => $labelDpi,
+                'status' => LabelBatchStatus::Pending,
+                'total_shipments' => count($drafts),
+            ]);
+
+            $jobs = [];
+
+            foreach ($drafts as [$shipment, $readyDraft]) {
                 $batchItem = LabelBatchItem::create([
                     'label_batch_id' => $batch->id,
                     'shipment_id' => $shipment->id,
@@ -262,16 +258,8 @@ class BatchLabelService
                 $jobs[] = new GenerateLabelJob($batchItem->id, $labelFormat, $labelDpi, $hasReportPrinter);
             }
 
-            if ($jobs === []) {
-                $batch->delete();
-
-                return [null, []];
-            }
-
-            $batch->update(['total_shipments' => count($jobs)]);
-
-            return [$batch, $jobs];
-        });
+            return [$batch, $jobs, $skipped];
+        }, attempts: 3);
 
         if ($batch === null) {
             return new BatchCreationResult(null, $skipped);

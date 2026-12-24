@@ -22,6 +22,7 @@ use App\Models\Package;
 use App\Models\Product;
 use App\Models\Shipment;
 use App\Services\SettingsService;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\DB;
 
 class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
@@ -115,12 +116,9 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
         Shipment $shipment,
         BatchPackageDraftInput $input,
     ): ReadyPackageDraft {
-        $shipment->loadMissing('shipmentItems.product');
-
-        $draftInput = $this->batchDraftInput($shipment, $input);
         $options = new PackageDraftOptions(requireCompletePackedItems: true);
 
-        return DB::transaction(function () use ($shipment, $draftInput, $options): ReadyPackageDraft {
+        return DB::transaction(function () use ($shipment, $input, $options): ReadyPackageDraft {
             $lockedShipment = $this->lockShipment($shipment);
 
             // Batch Ship validated before the lock: a person or address
@@ -142,6 +140,15 @@ class EloquentPackageDraftWorkflow implements PackageDraftWorkflow
             if (Package::where('shipment_id', $lockedShipment->id)->where('status', PackageStatus::Shipped)->exists()) {
                 throw new PackageDraftInvalidException('Shipment is partly shipped; finish it on Scan & Pack.');
             }
+
+            // Read after the lock, and with locks of their own: an import may have
+            // changed the lines while this waited for the Shipment, and a plain
+            // read would answer from before that (`simplification-audit/01`).
+            $lockedShipment->setRelation('shipmentItems', $lockedShipment->shipmentItems()
+                ->with(['product' => fn (Relation $query): Relation => $query->sharedLock()])
+                ->sharedLock()
+                ->get());
+            $draftInput = $this->batchDraftInput($lockedShipment, $input);
 
             $package = $existingDraft ?? $this->createDraft($lockedShipment);
 
