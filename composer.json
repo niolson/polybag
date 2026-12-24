@@ -125,7 +125,7 @@
         },
         "audit": {
             "ignore": {
-                "GHSA-84qc-g7hh-cwgg": "openspout reading crafted ODS/XLSX files. PolyBag reads no spreadsheets, and Filament requires 4.x, which gets no fix. Remove once Filament allows 5.x."
+                "GHSA-84qc-g7hh-cwgg": "openspout reading crafted ODS/XLSX files. Fixed for 4.x in 4.33.1 (openspout/openspout#485), which the advisory still lists as affected. Remove once it does not."
             }
         }
     },
