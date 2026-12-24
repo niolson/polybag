@@ -40,16 +40,26 @@ class ShipmentItemImporter
      * anything stored on a line differs; one repeated for each of a Product's
      * barcodes is still one line. Lines with no SKU are never written.
      *
+     * Without a line ID, lines are matched by Product, so two of one SKU are
+     * refused too, unless only their barcodes differ.
+     *
      * @param  Collection<int, covariant array<string, mixed>>  $items
      */
     public function refuseSharedLineIds(Collection $items): void
     {
         $firsts = [];
+        $withoutId = [];
 
         foreach ($items as $item) {
             $id = (string) ($item['source_item_id'] ?? '');
 
-            if (blank($id) || blank($item['sku'] ?? null)) {
+            if (blank($item['sku'] ?? null)) {
+                continue;
+            }
+
+            if (blank($id)) {
+                $withoutId[mb_strtolower(trim((string) $item['sku']))][] = $item;
+
                 continue;
             }
 
@@ -64,6 +74,18 @@ class ShipmentItemImporter
             if ($first !== $line) {
                 throw new InvalidArgumentException(mb_scrub(
                     "Different lines share the source_item_id '{$id}' ({$first[1]}, {$line[1]}). Map source_item_id to an ID that is different for every line.",
+                    'UTF-8',
+                ));
+            }
+        }
+
+        foreach ($withoutId as $lines) {
+            $lines = collect($lines);
+            $stored = $lines->unique(fn (array $line): string => serialize([$line['quantity'] ?? null, $line['value'] ?? null, $line['transparency'] ?? null]));
+
+            if ($stored->count() > 1 || $lines->unique(fn (array $line): string => serialize($line['barcode'] ?? null))->count() < $lines->count()) {
+                throw new InvalidArgumentException(mb_scrub(
+                    "More than one line has the SKU '{$lines[0]['sku']}' and no line ID, so they cannot be told apart. Select an ID that is different for every line AS source_item_id in the items query.",
                     'UTF-8',
                 ));
             }

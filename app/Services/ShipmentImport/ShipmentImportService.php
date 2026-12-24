@@ -49,6 +49,7 @@ class ShipmentImportService
         private readonly ImportRunRecorder $runRecorder,
         private readonly DataSource $importSource,
         private readonly DataSourceLocationResolver $locationResolver,
+        private readonly StoredOrderCheck $storedOrders,
     ) {}
 
     /**
@@ -68,6 +69,7 @@ class ShipmentImportService
             runRecorder: ImportRunRecorder::forRecord($record),
             importSource: $record,
             locationResolver: app(DataSourceLocationResolver::class),
+            storedOrders: app(StoredOrderCheck::class),
         );
     }
 
@@ -91,6 +93,7 @@ class ShipmentImportService
             runRecorder: ImportRunRecorder::forRecord($record),
             importSource: $record,
             locationResolver: app(DataSourceLocationResolver::class),
+            storedOrders: app(StoredOrderCheck::class),
         );
     }
 
@@ -452,7 +455,7 @@ class ShipmentImportService
         $existingIds = $this->batchWriter->existingIds($this->importSource, array_map(strval(...), array_keys($orders)));
 
         try {
-            [$writeResult, $itemStats, $reassigned] = DB::transaction(
+            [$writeResult, $itemStats, $reassigned, $differences] = DB::transaction(
                 fn (): array => $this->writeBatch($orders, $existingIds),
                 attempts: 3,
             );
@@ -495,6 +498,10 @@ class ShipmentImportService
             );
         }
 
+        foreach ($differences as $difference) {
+            $this->runRecorder->addError($difference);
+        }
+
         // A source told an order is exported may never offer it again, so this
         // follows the commit. Skipped shipments are marked too, so they stop
         // re-fetching.
@@ -515,7 +522,7 @@ class ShipmentImportService
      *
      * @param  non-empty-array<array-key, array{rows: list<array<string, mixed>>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>  $orders
      * @param  list<int>  $existingIds  the Shipments the orders already have
-     * @return array{ShipmentBatchWriteResult, list<array<string, int>>, list<Shipment>} what was written, each Shipment's item counts, and the Shipments left alone because their order moved to another location after packing began
+     * @return array{ShipmentBatchWriteResult, list<array<string, int>>, list<Shipment>, list<string>} what was written, each Shipment's item counts, the Shipments left alone because their order moved to another location after packing began, and how what is stored differs from the source
      */
     private function writeBatch(array $orders, array $existingIds): array
     {
@@ -560,7 +567,9 @@ class ShipmentImportService
 
         $this->auditBatch($writeResult, array_keys($orders), $changedItems);
 
-        return [$writeResult, $itemStats, $reassigned];
+        $differences = $this->storedOrders->differences($orders, $writeResult, $this->itemImporter->isEnabledFor($this->importSource));
+
+        return [$writeResult, $itemStats, $reassigned, $differences];
     }
 
     /**

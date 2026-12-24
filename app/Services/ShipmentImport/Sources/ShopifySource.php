@@ -38,6 +38,7 @@ use Generator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -1451,7 +1452,8 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
         return [
             // The same rule the goods fingerprint uses, so a fingerprint taken
             // from a raw Shopify node names these items by the same strings.
-            'sku' => ShopifyGoodsFingerprint::skuFor($item),
+            // A custom item has no variant, and a fingerprint leaves it out.
+            'sku' => ShopifyGoodsFingerprint::skuFor($item) ?? self::customItemSku($item),
             // The order's line, so two lines of one SKU stay apart. Not the
             // fulfillment order's line, whose ID changes when a void replaces it.
             'source_item_id' => data_get($item, 'lineItem.id'),
@@ -1465,6 +1467,21 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
             'hs_tariff_number' => $fields['hs_tariff_number'],
             'country_of_origin' => $fields['country_of_origin'],
         ];
+    }
+
+    /**
+     * A SKU for a custom item, one typed into an order rather than picked from
+     * the catalog, so it is packed instead of left out. Items with one title
+     * share a Product. Readable, because a packer with no barcode types it.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private static function customItemSku(array $item): string
+    {
+        $title = trim((string) ($item['productTitle'] ?? ''));
+        $slug = Str::slug($title);
+
+        return 'SHOPIFY-CUSTOM-'.Str::upper(Str::limit($slug !== '' ? $slug : substr(sha1($title), 0, 10), 200, ''));
     }
 
     /**

@@ -136,6 +136,7 @@ class DataSourceFactory
                     'export_itn' => 'export_itn',
                 ],
                 'shipment_item' => [
+                    'source_item_id' => 'source_item_id',
                     'sku' => 'sku',
                     'name' => 'name',
                     'description' => 'description',

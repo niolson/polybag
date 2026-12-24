@@ -1,6 +1,6 @@
 # Report order lines that have no SKU
 
-Status: needs-triage
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -14,10 +14,14 @@ On Shopify this is a custom line item, from a draft order or custom sale: it has
 variant to derive one from. Reproduced with a Shopify line of 5 units. The Database docs say
 such lines are skipped; nothing says it for Shopify.
 
-## To decide
+## Decisions
 
-- **Report it, or import it?** At least the run should report an error naming the order.
-  Importing it needs a Product with no SKU, or a line with no Product.
+- **Import Shopify's custom items**, under a SKU made from the title
+  (`SHOPIFY-CUSTOM-GIFT-WRAP`), as a variant with no SKU already gets one from its ID.
+- **Report the line from any other source**, and import the rest of the order. An ERP's comment
+  lines have no SKU either, so a line with no quantity is not reported.
+- **Check the result, not only this cause.** After each write the import compares the units it
+  stored with the units the source sent, by SKU, and names any order that differs.
 
 ## Tests
 
@@ -26,3 +30,11 @@ such lines are skipped; nothing says it for Shopify.
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-24**: Built. `StoredOrderCheck` does the comparison, inside the write's transaction,
+  for the Shipments that write created or changed. It reports and does not refuse, so a
+  difference is reported when an order is written, not again while it is unchanged.
+- **2026-12-24**: The check also found that two lines of one SKU with no line ID, from a Database
+  connection, became one: 3 and 1 were stored as 1. Such an order is now refused. Adding the
+  quantities was rejected, because a query that joins another table repeats lines, and would ship
+  double. `source_item_id` was missing from the default field mapping, so selecting it did
+  nothing; it is mapped now.
