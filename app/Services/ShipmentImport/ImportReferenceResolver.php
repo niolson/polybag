@@ -55,13 +55,13 @@ class ImportReferenceResolver
         // would send an ERP's "1" to whichever method PolyBag numbered 1, over
         // the alias the client set for it, and hide it from the unmapped pages.
         ChannelAlias::where('client_id', $client->id)->get()->each(function (ChannelAlias $alias): void {
-            $this->channelCache[$alias->reference] = $alias->channel_id;
+            $this->channelCache[self::codeKey($alias->reference)] = $alias->channel_id;
         });
 
         $this->channelIds = array_fill_keys(Channel::pluck('id')->all(), true);
 
         ShippingMethodAlias::where('client_id', $client->id)->get()->each(function (ShippingMethodAlias $alias): void {
-            $this->shippingMethodCache[$alias->reference] = $alias->shipping_method_id;
+            $this->shippingMethodCache[self::codeKey($alias->reference)] = $alias->shipping_method_id;
         });
 
         $this->shippingMethodIds = array_fill_keys(ShippingMethod::pluck('id')->all(), true);
@@ -75,15 +75,15 @@ class ImportReferenceResolver
 
     public function shippingMethodIdFor(array $data, ?Client $client = null): ?int
     {
-        $reference = $data['shipping_method_id'] ?? null;
+        $code = self::codeKey($data['shipping_method_id'] ?? null);
 
-        if (! $reference) {
+        if ($code === '') {
             return null;
         }
 
         $this->ensureWarm($client);
 
-        return $this->shippingMethodCache[(string) $reference] ?? null;
+        return $this->shippingMethodCache[$code] ?? null;
     }
 
     /**
@@ -122,15 +122,26 @@ class ImportReferenceResolver
 
     public function channelIdFor(array $data, ?Client $client = null): ?int
     {
-        $reference = $data['channel_id'] ?? null;
+        $code = self::codeKey($data['channel_id'] ?? null);
 
-        if (! $reference) {
+        if ($code === '') {
             return null;
         }
 
         $this->ensureWarm($client);
 
-        return $this->channelCache[(string) $reference] ?? null;
+        return $this->channelCache[$code] ?? null;
+    }
+
+    /**
+     * A method or channel code as it is matched to an alias. The Unmapped pages
+     * and the aliases' unique index use MySQL's comparison, which ignores case
+     * and trailing spaces; an exact match here would leave an order unmapped
+     * and off those pages.
+     */
+    private static function codeKey(mixed $code): string
+    {
+        return mb_strtolower(trim((string) $code));
     }
 
     /**

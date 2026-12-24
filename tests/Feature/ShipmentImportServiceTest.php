@@ -6,6 +6,8 @@ use App\Enums\Deliverability;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
+use App\Filament\Pages\UnmappedChannelReferences;
+use App\Filament\Pages\UnmappedShippingReferences;
 use App\Models\AddressValidationAnswer;
 use App\Models\Channel;
 use App\Models\ChannelAlias;
@@ -535,6 +537,53 @@ it('resolves a numeric reference through its alias even when it equals another I
     expect($shipment->shipping_method_id)->toBe($upsGround->id)
         ->and($shipment->channel_id)->toBe($erpChannel->id);
 });
+
+it('resolves a code that differs from its alias by case or padding', function (string $method, string $channel): void {
+    // In the `mysql` group because the Unmapped pages compare with MySQL's
+    // collation, which would hide such an order if the import left it unmapped.
+    $ground = ShippingMethod::factory()->create();
+    ShippingMethodAlias::create(['reference' => 'Ground', 'shipping_method_id' => $ground->id]);
+    $web = Channel::factory()->create();
+    ChannelAlias::create(['reference' => 'Web Store', 'channel_id' => $web->id]);
+
+    $source = fakeSource(collect([referenceRow('ORD-LOOSE-001', [
+        'shipping_method_id' => $method,
+        'channel_id' => $channel,
+    ])]));
+
+    ShipmentImportService::forSource($source, $this->dataSource)->import();
+
+    $shipment = Shipment::where('shipment_reference', 'ORD-LOOSE-001')->sole();
+    expect($shipment->shipping_method_id)->toBe($ground->id)
+        ->and($shipment->channel_id)->toBe($web->id);
+})->with([
+    'case' => ['GROUND', 'web store'],
+    'trailing spaces' => ['Ground    ', 'Web Store    '],
+])->group('mysql');
+
+it('resolves a code of 0 through its alias', function (string|int $code): void {
+    $method = ShippingMethod::factory()->create();
+    ShippingMethodAlias::create(['reference' => '0', 'shipping_method_id' => $method->id]);
+    $channel = Channel::factory()->create();
+    ChannelAlias::create(['reference' => '0', 'channel_id' => $channel->id]);
+
+    $source = fakeSource(collect([referenceRow('ORD-ZERO-001', ['shipping_method_id' => $code, 'channel_id' => $code])]));
+
+    ShipmentImportService::forSource($source, $this->dataSource)->import();
+
+    $shipment = Shipment::where('shipment_reference', 'ORD-ZERO-001')->sole();
+    expect($shipment->shipping_method_id)->toBe($method->id)
+        ->and($shipment->channel_id)->toBe($channel->id);
+})->with(['text' => '0', 'integer' => 0]);
+
+it('lists a code of 0 as unmapped when it has no alias', function (): void {
+    $source = fakeSource(collect([referenceRow('ORD-ZERO-002', ['shipping_method_id' => '0', 'channel_id' => '0'])]));
+
+    ShipmentImportService::forSource($source, $this->dataSource)->import();
+
+    expect(UnmappedShippingReferences::unmappedReferences()->pluck('shipping_method_reference')->all())->toBe(['0'])
+        ->and(UnmappedChannelReferences::unmappedReferences()->pluck('channel_reference')->all())->toBe(['0']);
+})->group('mysql');
 
 it('assigns the channel and default shipping method a connection is configured with by ID', function (): void {
     // Shopify and Amazon store real PolyBag IDs in their settings.

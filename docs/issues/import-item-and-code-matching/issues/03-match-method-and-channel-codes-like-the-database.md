@@ -1,6 +1,6 @@
 # Match shipping method and channel codes the way the database does
 
-Status: ready-for-agent
+Status: done
 Category: bug
 Repo: `polybag`
 
@@ -37,3 +37,10 @@ codes are typed by people, so loose matching suits them.
 ## Comments
 
 - **2026-12-23**: Opened.
+- **2026-12-24**: Built more simply than the sketch: `ImportReferenceResolver` trims and
+  lowercases both the alias and the incoming code, and treats only a blank code as missing. A
+  code of `0` already reached the Shipment and the Unmapped pages correctly.
+- **2026-12-24**: Left out on purpose: accents. MySQL ignores those too, so an order that sends
+  `Cafe` still misses an alias for `Café` and is still not listed as unmapped.
+- **2026-12-24**: Orders imported before this keep no method or channel until they change at the
+  source. There is no backfill.
