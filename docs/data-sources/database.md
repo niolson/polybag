@@ -254,9 +254,15 @@ Product ignoring case. If lines of one order share a `source_item_id` but differ
 quantity, value or transparency, the order is refused: a query that lists a kit's components
 or a line's lots needs an ID for each row it returns.
 
+**Select a line ID if an order can list one SKU twice**, as `l.id AS source_item_id`.
+Without one, lines are matched by product, so an order with two lines of one SKU is refused
+rather than shipped short. A line repeated only for its product's barcodes is one line and
+still imports.
+
 Item rows are only imported when they resolve to a product, which means **`sku` is
-effectively required** — an item row without one is skipped silently. `quantity`
-defaults to 1. Products are created or updated from item rows automatically unless
+effectively required**. An item row without one is left out: the order still imports, and
+the run reports the row if it has a quantity. A row with neither is taken for a comment.
+`quantity` defaults to 1. Products are created or updated from item rows automatically unless
 `SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS=false`.
 
 Note that this query runs per shipment, not per batch. A shipments query returning 2,000
@@ -571,11 +577,12 @@ out of the query, not to return as NULL.
 
 | Source column | Internal field | |
 | --- | --- | --- |
-| `sku` | `sku` | required in practice — no SKU, no product, row skipped |
+| `source_item_id` | `source_item_id` | A stable key, different for every line of an order and compared exactly. Needed when an order can list one SKU on two lines; without it, such an order is refused. |
+| `sku` | `sku` | required in practice — no SKU, no product, row left out |
 | `name` | `name` | falls back to the SKU when absent |
 | `description` | `description` | |
 | `barcode` | `barcode` | |
-| `quantity` | `quantity` | defaults to 1. A whole number: `1.5` is rounded to 2, with no error |
+| `quantity` | `quantity` | defaults to 1. A whole number: `1.5` is stored as 2, and the run reports it |
 | `weight` | `weight` | written to the Product, not the item |
 | `value` | `value` | the **unit** price, not the line total — declared per unit on customs forms, times the quantity |
 | `transparency` | `transparency` | Amazon Transparency code |
@@ -598,7 +605,6 @@ out of the box:
 | `currency` | shipment | The ISO 4217 code the order was paid in (`CAD`, `EUR`), any case. The shipment's `value` and every item's `value` are in it. Unmapped, NULL or blank means `USD`; any value that is not three letters rejects the row. PolyBag converts at the ECB reference rate only where a rule is stated in another currency, such as the $2,500 export filing threshold. |
 | `metadata` | shipment | JSON-encoded as stored |
 | `location_id` | shipment | PolyBag's numeric `Location` ID, not a name or the ERP's warehouse code |
-| `source_item_id` | item | A stable key, different for every line of an order and compared exactly. Without it, re-imports match lines by product, so two lines of the same SKU collapse. |
 | `gtin` | item | Written to the Product. A UPC, EAN or GTIN-14 — the EU S-PID. Declared only when its check digit is valid; otherwise the `barcode` is used when that is a valid GTIN, and nothing when neither is. |
 | `is_media` | item | Written to the Product, like `weight`. Marks it as media, so a Package of only media items can be sold USPS Media Mail. Reads `1`/`0`, `true`/`false`, `t`/`f`, `yes`/`no`, `y`/`n` and `on`/`off`, in any case. A NULL or any other value leaves the flag unchanged, and other values log a warning. Unmapped, an import never clears a flag set by hand. |
 
@@ -849,6 +855,8 @@ customer order data.
 | One order imported as two shipments | Its record ID came back spelled differently: another case, an accent, or added or dropped spaces. Cancel the extra shipment, and select the ID the same way every time. |
 | *"Different orders share the record ID…"* | Two clients number their orders alike, or the query's ID is not the order's: in `SELECT o.*, c.*`, the customer's `id` replaces the order's. Name the columns you need, and map `source_record_id` to an ID only one order has. |
 | *"Different lines share the source_item_id…"* | The items query returns several different rows for one line, such as kit components or lots. Select an ID for each row. |
+| *"More than one line has the SKU … and no line ID"* | The order lists one SKU on two lines and the items query returns no `source_item_id`. Add the line's own ID: `l.id AS source_item_id`. A connection that overrides `field_mapping` must map it there too. |
+| *"Shipment … was imported, but its items differ from the source"* | The order is imported, but not whole: a line has no SKU, a quantity is not a whole number, or a SKU has no Product while `SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS=false`. The message names the lines. Check the order before it ships. |
 | *"… is a floating-point number too long to read exactly"* | The ID column is a `DOUBLE` or `FLOAT`. Select `CAST(id AS DECIMAL(20, 0))`. |
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
 | *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. A PostgreSQL `bytea` ID needs nothing, unless it is over 126 bytes. |

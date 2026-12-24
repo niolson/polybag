@@ -3,6 +3,7 @@
 use App\Models\Channel;
 use App\Models\ChannelAlias;
 use App\Models\DataSource;
+use App\Models\Product;
 use App\Models\Setting;
 use App\Models\Shipment;
 use App\Services\SettingsService;
@@ -38,6 +39,7 @@ beforeEach(function (): void {
     ));
 
     config(['shipment-import.behavior.auto_update_products' => false]);
+    Product::factory()->count(10)->sequence(fn ($sequence): array => ['sku' => "SKU-{$sequence->index}"])->create();
 });
 
 /**

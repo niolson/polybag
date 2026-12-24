@@ -16,6 +16,7 @@ use App\Models\Package;
 use App\Models\PackageExport;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
+use App\Models\ShipmentItem;
 use App\Models\User;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\PackageExportService;
@@ -1042,6 +1043,33 @@ it('imports each line of an order that lists one SKU twice', function (): void {
     expect(Shipment::sole()->source_record_id)->toBe('gid://shopify/FulfillmentOrder/1002')
         ->and($items->pluck('id')->all())->toBe($itemIds)
         ->and($items->pluck('quantity')->all())->toBe([3, 1]);
+});
+
+it('imports a custom item, which has no SKU or variant, so it is packed', function (): void {
+    mapShopifyLocation($this->dataSource);
+    $fulfillmentOrder = replacementFulfillmentOrder('1001', '1001', '1');
+    $line = $fulfillmentOrder['lineItems']['nodes'][0];
+    $custom = fn (int $number, string $title, int $quantity): array => [
+        ...$line,
+        'id' => "gid://shopify/FulfillmentOrderLineItem/{$number}",
+        'sku' => null,
+        'variant' => null,
+        'productTitle' => $title,
+        'remainingQuantity' => $quantity,
+        'lineItem' => [...$line['lineItem'], 'id' => "gid://shopify/LineItem/{$number}"],
+    ];
+    $fulfillmentOrder['lineItems']['nodes'] = [$line, $custom(2, 'Gift wrap', 5), $custom(3, 'Gift wrap', 1), $custom(4, '★★', 2)];
+
+    $result = importFulfillmentOrders($this->dataSource, [$fulfillmentOrder]);
+
+    $items = Shipment::sole()->shipmentItems()->with('product')->whereRelation('product', 'sku', 'like', 'SHOPIFY-CUSTOM-%')->orderBy('id')->get();
+
+    expect($result->errors)->toBe([])
+        ->and($items->map(fn (ShipmentItem $item): array => [$item->product->sku, $item->product->name, $item->quantity])->all())->toBe([
+            ['SHOPIFY-CUSTOM-GIFT-WRAP', 'Gift wrap', 5],
+            ['SHOPIFY-CUSTOM-GIFT-WRAP', 'Gift wrap', 1],
+            ['SHOPIFY-CUSTOM-'.strtoupper(substr(sha1('★★'), 0, 10)), '★★', 2],
+        ]);
 });
 
 it('imports an order in the currency the buyer paid in, and asks Shopify for it', function (): void {

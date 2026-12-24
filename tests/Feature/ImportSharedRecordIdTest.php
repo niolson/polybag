@@ -212,7 +212,7 @@ it('still imports a line repeated for each of its barcodes as one line', functio
     sharedIdOrder('ord-1', 'Order 1');
     sharedIdLine('L1', 'WIDGET', 2, barcode: '111');
     sharedIdLine('L1', 'WIDGET', 2, barcode: '222');
-    sharedIdLine('L1', null);
+    sharedIdLine('L1', null, 0);
 
     $result = importSharedIdOrders();
 
