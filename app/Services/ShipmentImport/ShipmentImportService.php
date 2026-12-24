@@ -7,7 +7,6 @@ use App\Contracts\DataSourceInterface;
 use App\Contracts\ReadsInPages;
 use App\Contracts\ReconcilesSupersededRecords;
 use App\Enums\AuditAction;
-use App\Enums\ShipmentStatus;
 use App\Jobs\ValidateImportedShipmentsJob;
 use App\Models\AuditLog;
 use App\Models\Client;
@@ -17,6 +16,7 @@ use App\Services\AddressReferenceService;
 use App\Services\Audit\ShipmentAuditDiff;
 use Generator;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Exceptions\MathException;
 use Illuminate\Support\Facades\DB;
@@ -134,16 +134,18 @@ class ShipmentImportService
             $this->reconcileSupersededRecords($this->source, $fetched);
         }
 
-        $readCompleted = Shipment::withoutSyncingToSearch(fn (): bool => $this->writePages($pages));
+        try {
+            $readCompleted = Shipment::withoutSyncingToSearch(fn (): bool => $this->writePages($pages));
 
-        if ($readCompleted && $this->source instanceof ClosesRecordsClosedAtSource) {
-            $this->closeRecordsClosedAtSource($this->source, $fetched);
+            if ($readCompleted && $this->source instanceof ClosesRecordsClosedAtSource) {
+                $this->closeRecordsClosedAtSource($this->source, $fetched);
+            }
+        } finally {
+            // Even if a later batch aborts the run, any Shipments already
+            // committed still get queued for immediate validation.
+            ValidateImportedShipmentsJob::dispatchFor($this->awaitingValidationIds);
+            $this->awaitingValidationIds = [];
         }
-
-        // Validated now, on the default queue, rather than at the next scheduled
-        // run; a Shipment closed meanwhile is skipped there.
-        ValidateImportedShipmentsJob::dispatchFor($this->awaitingValidationIds);
-        $this->awaitingValidationIds = [];
 
         return $this->runRecorder->completed(microtime(true) - $startTime);
     }
@@ -318,8 +320,9 @@ class ShipmentImportService
     }
 
     /**
-     * Prepare a batch once, then write it, in smaller parts if a bad value
-     * makes the database refuse it.
+     * Prepare a batch once, fast-skip unchanged or closed orders with one
+     * read-only lookup, and write each new or changed order in its own short
+     * transaction.
      *
      * @param  Collection<int, array<string, mixed>>  $batch
      */
@@ -339,13 +342,11 @@ class ShipmentImportService
      * imported is reported here and left out. Runs once for each batch, since
      * it reads the items from the source and reports its errors as it goes.
      *
-     * Reads nothing of the Shipments it may update: they can change until
-     * {@see writeBatch()} locks them.
-     *
-     * A row the source repeats is one order with two rows.
+     * A row the source repeats for the same order collapses to its last row,
+     * so the order is written and counted once.
      *
      * @param  Collection<int, array<string, mixed>>  $batch
-     * @return array<array-key, array{rows: list<array<string, mixed>>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>
+     * @return array<array-key, array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>
      */
     private function prepareOrders(Collection $batch): array
     {
@@ -427,7 +428,7 @@ class ShipmentImportService
                 $attributes['source_checksum'] = $this->sourceChecksum($attributes, $items);
 
                 $orders[$recordId] = [
-                    'rows' => [...($orders[$recordId]['rows'] ?? []), $attributes],
+                    'row' => $attributes,
                     'data' => $data,
                     'items' => $items,
                 ];
@@ -440,62 +441,101 @@ class ShipmentImportService
     }
 
     /**
-     * Write the orders in one transaction. If a value cannot be stored, write
-     * each half on its own, until the order that has it is alone and refused.
-     * A deadlock or lock timeout is tried three times. Any other failure, and
-     * the third of those, stops the run, so a source's read position never
-     * moves past orders that could have been written.
+     * Fast-skip unchanged/closed orders with one read-only lookup, then write
+     * each remaining order in its own short transaction.
      *
-     * What a rollback would not undo waits until the write has committed.
-     *
-     * @param  non-empty-array<array-key, array{rows: list<array<string, mixed>>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>  $orders
+     * @param  non-empty-array<array-key, array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>  $orders
      */
     private function writeOrders(array $orders): void
     {
-        $existingIds = $this->batchWriter->existingIds($this->importSource, array_map(strval(...), array_keys($orders)));
+        $summaries = $this->batchWriter->existingSummaries(
+            $this->importSource,
+            array_map(strval(...), array_keys($orders)),
+        );
 
+        foreach ($orders as $sourceRecordId => $order) {
+            $sourceRecordId = (string) $sourceRecordId;
+            $summary = $summaries[$sourceRecordId] ?? null;
+
+            if ($summary !== null && $this->batchWriter->shouldFastSkip($summary, $order['row'], $this->importSource)) {
+                $this->runRecorder->increment('shipments_skipped');
+                $this->markSourceRecordExported($sourceRecordId, $order['data']);
+
+                continue;
+            }
+
+            $this->writeOrder($sourceRecordId, $order, $summary['id'] ?? null);
+        }
+    }
+
+    /**
+     * Write one order in its own short transaction. An unstorable value refuses
+     * only this order. A deadlock or lock timeout is tried three times before
+     * stopping the run, so a source's read position never moves past orders
+     * that could have been written.
+     *
+     * @param  array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}  $order
+     */
+    private function writeOrder(string $sourceRecordId, array $order, ?int $existingId): void
+    {
         try {
-            [$writeResult, $itemStats, $reassigned, $differences] = DB::transaction(
-                fn (): array => $this->writeBatch($orders, $existingIds),
-                attempts: 3,
-            );
+            [$outcome, $itemStats, $differences] = $this->runOrderTransaction($order, $existingId);
+        } catch (UniqueConstraintViolationException $e) {
+            // Another writer inserted this record between our read-only
+            // prefetch and the insert; lock and update that row instead.
+            if ($existingId !== null) {
+                throw $e;
+            }
+
+            $resolvedId = $this->batchWriter->existingIdFor($this->importSource, $sourceRecordId);
+
+            if ($resolvedId === null) {
+                throw $e;
+            }
+
+            try {
+                [$outcome, $itemStats, $differences] = $this->runOrderTransaction($order, $resolvedId);
+            } catch (QueryException|MathException $retryException) {
+                if (! UnstorableValue::caused($retryException)) {
+                    throw $retryException;
+                }
+
+                $this->runRecorder->recordUnstorableOrder($order['data'], UnstorableValue::describe($retryException, $order['items']));
+
+                return;
+            }
         } catch (QueryException|MathException $e) {
             if (! UnstorableValue::caused($e)) {
                 throw $e;
             }
 
-            if (count($orders) === 1) {
-                $order = array_first($orders);
-                $this->runRecorder->recordUnstorableOrder($order['data'], UnstorableValue::describe($e, $order['items']));
-
-                return;
-            }
-
-            foreach (array_chunk($orders, intdiv(count($orders) + 1, 2), preserve_keys: true) as $half) {
-                $this->writeOrders($half);
-            }
+            $this->runRecorder->recordUnstorableOrder($order['data'], UnstorableValue::describe($e, $order['items']));
 
             return;
         }
 
-        array_push($this->awaitingValidationIds, ...$writeResult->awaitingValidationIds);
-
-        $this->runRecorder->addStats([
-            'shipments_created' => $writeResult->shipmentsCreated,
-            'shipments_updated' => $writeResult->shipmentsUpdated,
-            'shipments_skipped' => $writeResult->shipmentsSkipped,
-        ]);
-
-        foreach ($itemStats as $stats) {
-            $this->runRecorder->addStats($stats);
+        if ($outcome->awaitingValidationId !== null) {
+            $this->awaitingValidationIds[] = $outcome->awaitingValidationId;
         }
 
-        foreach ($reassigned as $shipment) {
+        if ($outcome->isReassigned() && $outcome->shipment !== null) {
             $this->runRecorder->increment('shipments_skipped');
             $this->runRecorder->addError(
-                "Shipment {$shipment->shipment_reference} was reassigned after packing began; its existing Package location was preserved.",
-                ['shipment_id' => $shipment->id],
+                "Shipment {$outcome->shipment->shipment_reference} was reassigned after packing began; its existing Package location was preserved.",
+                ['shipment_id' => $outcome->shipment->id],
             );
+
+            return;
+        }
+
+        $this->runRecorder->increment(match ($outcome->action) {
+            ShipmentWriteOutcome::CREATED => 'shipments_created',
+            ShipmentWriteOutcome::UPDATED => 'shipments_updated',
+            default => 'shipments_skipped',
+        });
+
+        if ($itemStats !== []) {
+            $this->runRecorder->addStats($itemStats);
         }
 
         foreach ($differences as $difference) {
@@ -505,130 +545,91 @@ class ShipmentImportService
         // A source told an order is exported may never offer it again, so this
         // follows the commit. Skipped shipments are marked too, so they stop
         // re-fetching.
-        foreach ($orders as $sourceRecordId => $order) {
-            if (isset($writeResult->shipmentsBySourceRecord[$sourceRecordId])) {
-                $this->markSourceRecordExported($sourceRecordId, $order['data']);
-            }
+        if ($outcome->shipment !== null) {
+            $this->markSourceRecordExported($sourceRecordId, $order['data']);
         }
     }
 
     /**
-     * Write the orders' Shipments, items and Audit Log rows. Changes nothing
-     * outside the database, so a rollback undoes all of it.
+     * Persist one Shipment, its items, its Audit Log entry, and its stored-order
+     * check in one atomic transaction. Changes nothing outside the database, so
+     * a rollback or retry undoes all of it cleanly.
      *
-     * The Shipments are locked and read here, after the items were fetched, so
-     * one that shipped, or was changed by hand, during the fetches is not
-     * undone. Each half of a split batch reads its own.
-     *
-     * @param  non-empty-array<array-key, array{rows: list<array<string, mixed>>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}>  $orders
-     * @param  list<int>  $existingIds  the Shipments the orders already have
-     * @return array{ShipmentBatchWriteResult, list<array<string, int>>, list<Shipment>, list<string>} what was written, each Shipment's item counts, the Shipments left alone because their order moved to another location after packing began, and how what is stored differs from the source
+     * @param  array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}  $order
+     * @return array{ShipmentWriteOutcome, array<string, int>, list<string>}
      */
-    private function writeBatch(array $orders, array $existingIds): array
+    private function runOrderTransaction(array $order, ?int $existingId): array
     {
-        $existingShipments = $this->batchWriter->lockExisting($existingIds);
-        $reassigned = [];
+        $itemsEnabled = $this->itemImporter->isEnabledFor($this->importSource);
 
-        foreach ($orders as $sourceRecordId => $order) {
-            $existing = $existingShipments->get($sourceRecordId);
+        return DB::transaction(function () use ($order, $existingId, $itemsEnabled): array {
+            $outcome = $this->batchWriter->persistOrder($order['row'], $order['data'], $this->importSource, $existingId);
 
-            if (isset($order['data']['source_location'])
-                && $existing?->status === ShipmentStatus::Open
-                && $existing->location_id !== $order['data']['location_id']
-                && (bool) $existing->getAttribute('packages_exists')) {
-                $reassigned[] = $existing;
-                unset($orders[$sourceRecordId]);
-            }
-        }
-
-        $writeResult = $this->batchWriter->write(
-            array_merge(...array_column($orders, 'rows')),
-            $this->importSource,
-            $existingShipments,
-        );
-        $itemStats = [];
-        $changedItems = [];
-
-        foreach ($orders as $sourceRecordId => $order) {
-            $shipment = $writeResult->shipmentsBySourceRecord[$sourceRecordId] ?? null;
-
-            // Skipped shipments keep their local state untouched.
-            if (! $shipment || $writeResult->wasSkipped($sourceRecordId)) {
-                continue;
+            if (! $outcome->wasWritten() || $outcome->shipment === null) {
+                return [$outcome, [], []];
             }
 
-            $items = $this->itemImporter->import($shipment, $order['items'], $this->importSource);
-            $itemStats[] = $items->stats;
+            $items = $this->itemImporter->import($outcome->shipment, $order['items'], $this->importSource);
 
-            if ($items->itemsChanged) {
-                $changedItems[$shipment->id] = true;
-            }
-        }
+            $this->auditOrder($outcome, $items->itemsChanged);
 
-        $this->auditBatch($writeResult, array_keys($orders), $changedItems);
+            $differences = $this->storedOrders->differencesFor(
+                $outcome->shipment,
+                $order,
+                $itemsEnabled,
+                $outcome->hasPackages,
+            );
 
-        $differences = $this->storedOrders->differences($orders, $writeResult, $this->itemImporter->isEnabledFor($this->importSource));
-
-        return [$writeResult, $itemStats, $reassigned, $differences];
+            return [$outcome, $items->stats, $differences];
+        }, attempts: 3);
     }
 
     /**
-     * One Audit Log row for each Shipment the batch imported or changed
-     * (`audit-log-coverage/02`), in one insert inside the batch's transaction.
-     * An existing Shipment read again with no change gets none. Address and
-     * contact fields are named, not valued.
-     *
-     * @param  list<int|string>  $sourceRecordIds  the records the source sent
-     * @param  array<int, true>  $changedItems  the Shipments whose items changed, by ID
+     * Record one Audit Log row for a Shipment this order transaction imported
+     * or changed (`audit-log-coverage/02`). An existing Shipment read again
+     * with no change gets none. Address and contact fields are named, not valued.
      */
-    private function auditBatch(ShipmentBatchWriteResult $writeResult, array $sourceRecordIds, array $changedItems): void
+    private function auditOrder(ShipmentWriteOutcome $outcome, bool $itemsChanged): void
     {
+        $shipment = $outcome->shipment;
+
+        if ($shipment === null) {
+            return;
+        }
+
         $connection = $this->importSource->importAuditMetadata();
-        $entries = [];
 
-        foreach ($sourceRecordIds as $sourceRecordId) {
-            $shipment = $writeResult->shipmentsBySourceRecord[$sourceRecordId] ?? null;
-            $wasExisting = $writeResult->wasExisting((string) $sourceRecordId);
+        if ($outcome->isCreated()) {
+            AuditLog::record(
+                AuditAction::ShipmentImported,
+                $shipment,
+                newValues: ['shipment_reference' => $shipment->shipment_reference],
+                metadata: [...$connection, 'reason' => "Imported from {$this->importSource->name}"],
+                system: true,
+            );
 
-            // Two rows for one record can be both: the first is written, and
-            // the second skipped because it matches the stored checksum.
-            if (! $shipment || ($writeResult->wasSkipped((string) $sourceRecordId) && ! $wasExisting)) {
-                continue;
-            }
-
-            if (! $wasExisting) {
-                $entries[] = [
-                    'action' => AuditAction::ShipmentImported,
-                    'auditable' => $shipment,
-                    'newValues' => ['shipment_reference' => $shipment->shipment_reference],
-                    'metadata' => [...$connection, 'reason' => "Imported from {$this->importSource->name}"],
-                ];
-
-                continue;
-            }
-
-            $diff = $writeResult->auditDiffs[$shipment->id];
-            $itemsChanged = isset($changedItems[$shipment->id]);
-
-            if (ShipmentAuditDiff::isEmpty($diff) && ! $itemsChanged) {
-                continue;
-            }
-
-            $entries[] = [
-                'action' => AuditAction::ShipmentUpdated,
-                'auditable' => $shipment,
-                'oldValues' => $diff['old'],
-                'newValues' => $diff['new'],
-                'metadata' => array_filter([
-                    ...$connection,
-                    'reason' => "Updated by import from {$this->importSource->name}",
-                    'pii_fields_changed' => $diff['pii_fields_changed'],
-                    'items_changed' => $itemsChanged,
-                ]),
-            ];
+            return;
         }
 
-        AuditLog::recordMany($entries, system: true);
+        $diff = $outcome->auditDiff;
+
+        if ($diff === null || (ShipmentAuditDiff::isEmpty($diff) && ! $itemsChanged)) {
+            return;
+        }
+
+        AuditLog::record(
+            AuditAction::ShipmentUpdated,
+            $shipment,
+            oldValues: $diff['old'],
+            newValues: $diff['new'],
+            metadata: array_filter([
+                ...$connection,
+                'reason' => "Updated by import from {$this->importSource->name}",
+                'pii_fields_changed' => $diff['pii_fields_changed'],
+                'items_changed' => $itemsChanged,
+            ]),
+            system: true,
+        );
     }
 
     /**

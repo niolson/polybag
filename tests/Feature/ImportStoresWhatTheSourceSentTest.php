@@ -2,12 +2,12 @@
 
 use App\Contracts\DataSourceInterface;
 use App\Models\DataSource;
+use App\Models\Package;
 use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Services\ShipmentImport\DataSourceFactory;
 use App\Services\ShipmentImport\ImportResult;
-use App\Services\ShipmentImport\ShipmentBatchWriteResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use App\Services\ShipmentImport\StoredOrderCheck;
 use Illuminate\Support\Arr;
@@ -155,12 +155,31 @@ it('reports a SKU with no Product when imports do not create them', function ():
 });
 
 it('reports an order whose Shipment is missing after the write, or holds another order', function (?string $storedReference): void {
-    $shipments = $storedReference === null ? [] : ['id-1' => Shipment::factory()->create(['shipment_reference' => $storedReference])];
-    $order = ['rows' => [['shipment_reference' => 'Order 1']], 'data' => ['shipment_reference' => 'Order 1'], 'items' => collect()];
+    $shipment = $storedReference === null ? null : Shipment::factory()->create(['shipment_reference' => $storedReference]);
+    $order = ['row' => ['shipment_reference' => 'Order 1'], 'data' => ['shipment_reference' => 'Order 1'], 'items' => collect()];
 
-    expect((new StoredOrderCheck)->differences(['id-1' => $order], new ShipmentBatchWriteResult(collect($shipments), ['id-1'], [], [], 1, 0, 0), true))
+    expect((new StoredOrderCheck)->differencesFor($shipment, $order, true))
         ->toBe(['Shipment Order 1 was read from the source but is not stored under its own reference. Check its record ID.']);
 })->with(['missing' => null, 'another order' => 'Order 2']);
+
+it('does not report a false item mismatch when packing has already begun on the Shipment', function (): void {
+    $this->dataSource = DataSource::factory()->shopify()->create(['settings' => ['on_existing' => 'update']]);
+
+    importSentOrders([sentOrder('Order 1', [
+        ['sku' => 'A', 'source_item_id' => 'L1', 'quantity' => 1],
+        ['sku' => 'A', 'source_item_id' => 'L2', 'quantity' => 2],
+    ])]);
+
+    Package::factory()->for(Shipment::sole())->create();
+
+    // Source drops L2, but ShipmentItemImporter keeps it because packing began.
+    $result = importSentOrders([sentOrder('Order 1', [
+        ['sku' => 'A', 'source_item_id' => 'L1', 'quantity' => 1],
+    ])]);
+
+    expect($result->errors)->toBe([])
+        ->and(Shipment::sole()->shipmentItems()->count())->toBe(2);
+});
 
 it('reports nothing for an order stored as it was sent', function (array $items): void {
     foreach (['1 Main St', '2 Main St'] as $address) {

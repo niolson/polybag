@@ -1485,6 +1485,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
 
         $variant = $item['variant'] ?? [];
         $fields = $this->variantFields(is_array($variant) ? $variant : []);
+        $title = trim((string) ($item['productTitle'] ?? ''));
 
         return [
             // The same rule the goods fingerprint uses, so a fingerprint taken
@@ -1494,7 +1495,8 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
             // The order's line, so two lines of one SKU stay apart. Not the
             // fulfillment order's line, whose ID changes when a void replaces it.
             'source_item_id' => data_get($item, 'lineItem.id'),
-            'name' => $item['productTitle'] ?? null,
+            // Match the catalog sync's 255-char cap so long titles never refuse the order.
+            'name' => $title === '' ? null : rtrim(mb_substr($title, 0, 255)),
             'quantity' => (int) ($item['remainingQuantity'] ?? 0),
             'value' => round(self::paidUnitValue($item), 2),
             'barcode' => $fields['barcode'],

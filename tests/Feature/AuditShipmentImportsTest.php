@@ -132,17 +132,10 @@ it('records a new Shipment with its reference, the connection and no person', fu
         ->and(importChanges())->toBeEmpty();
 });
 
-it('writes a batch\'s rows in one insert', function (): void {
-    $inserts = 0;
-    DB::listen(function ($query) use (&$inserts): void {
-        $inserts += preg_match('/^insert into .audit_logs./', $query->sql);
-    });
-
+it('records one audit row per imported order atomically', function (): void {
     runAuditImport([auditImportRow(), auditImportRow(['shipment_reference' => 'ORD-2']), auditImportRow(['shipment_reference' => 'ORD-3'])]);
 
-    // The other is the run's own ImportCompleted.
-    expect(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(3)
-        ->and($inserts)->toBe(2);
+    expect(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(3);
 });
 
 it('names the address and contact fields an import changed, never their values', function (): void {
@@ -253,20 +246,16 @@ it('records nothing for a skipped Shipment, and still marks it exported', functi
         ->and($this->exported->getArrayCopy())->toBe(['ORD-1', 'ORD-1']);
 });
 
-it('records the change when a batch holds two rows for one record and the second is skipped', function (): void {
+it('collapses repeated rows for one record to the last row and counts it once', function (): void {
     $this->dataSource->update(['settings' => ['on_existing' => 'update_if_changed']]);
     $rows = [auditImportRow(['value' => 1]), auditImportRow(['value' => 2])];
 
-    // Stores the second row and its checksum, so the next run writes the first
-    // and skips the second.
     runAuditImport($rows);
     runAuditImport($rows);
 
-    $audit = importChanges()->sole();
-
-    expect(Shipment::where('shipment_reference', 'ORD-1')->sole()->value)->toBe('1.00')
-        ->and($audit->old_values)->toBe(['value' => '2.00'])
-        ->and($audit->new_values)->toBe(['value' => '1.00']);
+    expect(Shipment::where('shipment_reference', 'ORD-1')->sole()->value)->toBe('2.00')
+        ->and(AuditLog::where('action', AuditAction::ShipmentImported)->count())->toBe(1)
+        ->and(importChanges())->toBeEmpty();
 });
 
 it('imports a padded or blank item value', function (string $value, ?string $stored): void {

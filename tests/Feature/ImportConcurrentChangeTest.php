@@ -173,27 +173,27 @@ it('leaves it closed when a bad value in another order splits the batch', functi
         ->and($this->source->marked)->toBe(['Order 1', 'Order 3', 'Order 4']);
 });
 
-it('leaves it closed when it closes between a refused batch and its halves', function (): void {
+it('leaves a later order closed when it ships while an earlier bad order rolls back', function (): void {
     $this->dataSource->update(['settings' => ['on_existing' => 'update']]);
     importWhile([concurrentRow(1), concurrentRow(2)]);
     $closed = false;
     $outside = DB::transactionLevel();
     Event::listen(TransactionRolledBack::class, function () use (&$closed, $outside): void {
-        // Not the items' own savepoint, whose batch is still to be rolled back.
+        // Order 1 rolls back on its bad line; Order 2 ships before its own transaction runs.
         if (! $closed && DB::transactionLevel() === $outside) {
             $closed = true;
-            concurrentShipment(1)->update(['status' => ShipmentStatus::Shipped]);
+            concurrentShipment(2)->update(['status' => ShipmentStatus::Shipped]);
         }
     });
 
     $result = importWhile(
-        [concurrentRow(1, ['address1' => '500 Pine St']), concurrentRow(2)],
-        items: ['Order 2' => ['value' => '$12.50']],
+        [concurrentRow(1), concurrentRow(2, ['address1' => '500 Pine St'])],
+        items: ['Order 1' => ['value' => '$12.50']],
     );
 
     expect($closed)->toBeTrue()
-        ->and(concurrentShipment(1)->status)->toBe(ShipmentStatus::Shipped)
-        ->and(concurrentShipment(1)->address1)->toBe('1 Main St')
+        ->and(concurrentShipment(2)->status)->toBe(ShipmentStatus::Shipped)
+        ->and(concurrentShipment(2)->address1)->toBe('2 Main St')
         ->and($result->shipmentsSkipped)->toBe(1)
         ->and($result->errors)->toHaveCount(1);
 });
@@ -309,21 +309,34 @@ it('skips a reassigned Shipment that ships during the import, without an error',
         ->and($this->source->marked)->toBe(['Order 1']);
 });
 
-it('locks the Shipments by primary key, then asks which have Packages', function (): void {
+it('skips unchanged orders without taking locks, and locks changed orders by primary key before checking packages', function (): void {
     importWhile([concurrentRow(1)]);
-    $queries = [];
-    DB::listen(function (QueryExecuted $query) use (&$queries): void {
-        $queries[] = $query->sql;
+    /** @var ArrayObject<int, string> $queries */
+    $queries = new ArrayObject;
+    DB::listen(function (QueryExecuted $query) use ($queries): void {
+        $queries->append($query->sql);
     });
 
+    // Unchanged Order 1 is fast-skipped with no row lock; new Order 2 inserts without locking gaps.
     importWhile([concurrentRow(1), concurrentRow(2)]);
 
-    $locking = array_values(array_filter($queries, fn (string $sql): bool => str_contains($sql, 'for update') && str_contains($sql, '`shipments`')));
-    $asking = array_search(true, array_map(fn (string $sql): bool => str_contains($sql, '`packages`'), $queries), true);
+    $locksOnUnchanged = array_values(array_filter(
+        $queries->getArrayCopy(),
+        fn (string $sql): bool => str_contains($sql, 'for update') && str_contains($sql, '`shipments`'),
+    ));
+    expect($locksOnUnchanged)->toBe([]);
 
-    // Asked in the locking query, or before it, MySQL can answer from before a
-    // change that query waited for. Locked by record ID, an order with no
-    // Shipment yet locks a gap that another connection's import inserts into.
-    expect($locking)->toBe(['select * from `shipments` force index (PRIMARY) where `shipments`.`id` in ('.Shipment::min('id').') for update'])
-        ->and($asking)->toBeGreaterThan(array_search($locking[0], $queries, true));
+    // Changed Order 1 locks only its own primary key, then checks `packages`.
+    $queries->exchangeArray([]);
+    importWhile([concurrentRow(1, ['address1' => '500 Pine St'])]);
+
+    $changedQueries = $queries->getArrayCopy();
+    $locking = array_values(array_filter(
+        $changedQueries,
+        fn (string $sql): bool => str_contains($sql, 'for update') && str_contains($sql, '`shipments`'),
+    ));
+    $asking = array_search(true, array_map(fn (string $sql): bool => str_contains($sql, '`packages`'), $changedQueries), true);
+
+    expect($locking)->toBe(['select * from `shipments` where `shipments`.`id` = ? limit 1 for update'])
+        ->and($asking)->toBeGreaterThan(array_search($locking[0], $changedQueries, true));
 })->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite has no row locks');

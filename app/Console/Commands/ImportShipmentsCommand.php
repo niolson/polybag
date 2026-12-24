@@ -2,10 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Jobs\Middleware\PreventOverlappingImports;
 use App\Models\DataSource;
 use App\Services\ShipmentImport\DataSourceFactory;
 use App\Services\ShipmentImport\ShipmentImportService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 
 class ImportShipmentsCommand extends Command
 {
@@ -100,8 +102,22 @@ class ImportShipmentsCommand extends Command
             return $this->dryRunRecord($record);
         }
 
-        $service = ShipmentImportService::forRecord($record);
-        $result = $service->import();
+        // Share the queue worker's per-connection lock so a CLI import cannot
+        // overlap a queued import of the same connection.
+        $lock = Cache::lock(PreventOverlappingImports::dataSourceLockKey($record->id), 1860);
+
+        if (! $lock->get()) {
+            $this->warn("Another import of '{$record->name}' is already running.");
+
+            return Command::SUCCESS;
+        }
+
+        try {
+            $service = ShipmentImportService::forRecord($record);
+            $result = $service->import();
+        } finally {
+            $lock->release();
+        }
 
         $this->table(
             ['Metric', 'Count'],

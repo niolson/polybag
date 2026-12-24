@@ -311,15 +311,15 @@ class ShipmentRowPreparer
         $errors = [];
         $warnings = [];
 
+        $country = $this->addressReference->normalizeCountry($data['country'] ?? 'US') ?? ($data['country'] ?? 'US');
+
         if (empty($data['address1'])) {
             $errors[] = 'Missing address line 1';
         }
 
-        if (empty($data['city'])) {
+        if (empty($data['city']) && $this->addressReference->isLocalityRequired($country)) {
             $errors[] = 'Missing city';
         }
-
-        $country = $this->addressReference->normalizeCountry($data['country'] ?? 'US') ?? ($data['country'] ?? 'US');
 
         if (empty($data['postal_code'])) {
             if ($country === 'US') {

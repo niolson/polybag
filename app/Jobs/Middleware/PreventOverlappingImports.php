@@ -42,9 +42,14 @@ class PreventOverlappingImports
         public int $expiresAfter,
     ) {}
 
+    public static function dataSourceLockKey(int $dataSourceId): string
+    {
+        return "data-source-import:{$dataSourceId}";
+    }
+
     public static function forDataSource(int $dataSourceId, int $expiresAfter): self
     {
-        return new self("data-source-import:{$dataSourceId}", releaseAfter: 60, expiresAfter: $expiresAfter);
+        return new self(self::dataSourceLockKey($dataSourceId), releaseAfter: 60, expiresAfter: $expiresAfter);
     }
 
     public static function forProductCatalogSync(int $dataSourceId, int $expiresAfter): self

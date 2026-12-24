@@ -2341,3 +2341,14 @@ it('fails the row of an order whose items are priced in more than one currency, 
         ->and($result->errors[0])->toContain('more than one currency (CAD, USD)')
         ->and(Shipment::where('shipment_reference', '111-2222222-3333333')->exists())->toBeFalse();
 });
+
+it('truncates product titles longer than 255 characters on order import', function (): void {
+    $order = sampleAmazonOrder();
+    $order['orderItems'][0]['product']['title'] = str_repeat('A', 300);
+    Saloon::fake([SearchOrders::class => amazonOrdersResponse([$order])]);
+
+    $result = ShipmentImportService::forSource(amazonSourceForTest(), $this->dataSource)->import();
+
+    expect($result->errors)->toBeEmpty()
+        ->and(mb_strlen((string) Product::where('sku', 'SKU-100')->sole()->name))->toBe(255);
+});

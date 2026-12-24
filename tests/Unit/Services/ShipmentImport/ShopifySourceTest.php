@@ -700,3 +700,17 @@ it('keeps the destination province when the fulfillment order ships somewhere el
 
     expect($source->fetchShipments()->first()['state_or_province'])->toBe('OR');
 });
+
+it('truncates product titles longer than 255 characters on order import', function (): void {
+    $node = shopifyFulfillmentOrderNode();
+    $node['lineItems']['nodes'][0]['productTitle'] = str_repeat('B', 300);
+
+    Saloon::fake([
+        GraphQL::class => answeringShopifyScopes(mockShopifyFulfillmentOrders([$node])),
+    ]);
+
+    $source = new ShopifySource(shopifyConfig());
+    $source->fetchShipments();
+
+    expect(mb_strlen((string) $source->fetchShipmentItems($node['id'])->first()['name']))->toBe(255);
+});
