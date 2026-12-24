@@ -1,0 +1,57 @@
+# Simplification audit
+
+Status: reference
+
+Follow-up to the 2026-12-24 import write-path simplification (`00cfc28a`) and the review
+guardrails in `AGENTS.md`. Tracks concrete areas that look overengineered, carry leftover
+workarounds, or hold dead/experimental code — one bounded slice at a time, so each area
+can be judged on its real-world value and either simplified or explicitly closed as
+justified.
+
+## Guardrails
+
+- **Keep what earns its keep.** If an inspection shows complexity is justified by a real
+  production failure mode or deployment constraint, document why and close the issue as
+  `wontfix` rather than forcing a rewrite.
+- **Keep `SourceEnvironment` offer checks.** Checking whether sandbox mode changed between
+  quoting and buying is useful during development and cheap to keep.
+- **No spirals.** Audit only the bounded area named in each issue; file anything unrelated
+  at `needs-triage`.
+
+## Lock/unlock baseline (audited 2026-12-24)
+
+Every `lockForUpdate` and `Cache::lock` in `app/` was reviewed. Most are short,
+single-purpose, and worth keeping as-is:
+
+- `PurchaseLock` and `withBlindPurchaseLock` (fail-fast Redis locks; prevent double-buys,
+  cannot deadlock)
+- OAuth token refresh locks (`OAuthService`, `FedexConnector`, `USPSConnector`, `UpsConnector`)
+- `ScheduledAddressValidation`, `PickBatchService`, `ManifestService`
+- Single-package label projection updates (`Package::clearShipping`, `markLabelPrinted`,
+  `recordInferredService`, `ShopifyLabelCostRecorder::write`)
+
+Only `BatchLabelService` and `ProductCatalogSync` warranted follow-up in `01`.
+
+## Issues
+
+1. `01-batch-ship-and-catalog-sync-locking.md` (`done`) — Batch Ship's `forceIndex('PRIMARY')`
+   pre-lock replaced with `DB::transaction(..., attempts: 3)`, and its drafts
+   read their items after the lock; Product Catalog Sync verified and stale comments
+   cleaned up
+2. `02-dead-and-shadow-address-validation.md` (`needs-triage`, next up) — Unused UPS
+   validator and FedEx shadow A/B validation scaffolding (~790 app lines + 900+ test lines)
+3. `03-purchase-recovery-and-offer-guards.md` (`needs-triage`) — Parallel
+   unanswered-purchase recovery paths between `OfferStore`/`UnresolvedPurchaseResolver`
+   and `ShopifyShippingLabelService`
+4. `04-pack-slip-receipts-and-staged-runs.md` (`wontfix`) — 220 self-contained lines;
+   signed receipts preserve late-ack timestamp ordering
+5. `05-shopify-service-inference.md` (`needs-triage`, parked) — Wait for real Shopify
+   label volume before trimming inference rungs
+6. `06-single-impl-contracts-and-rule-trace.md` (`needs-triage`) — Single-implementation
+   contracts (excluding `PackageShippingWorkflow` and `AddressValidationPlan`, which
+   tests replace) and `RuleTrace` / refusal-copy weight
+7. `07-fedex-test-cases-in-app.md` (`needs-triage`) — `FedexTestCases` certification
+   runner (~780 lines in `app/`) once FedEx certification is finished
+8. `08-import-code-leftovers.md` (`needs-triage`) — Leftover defensive import code
+   (`bytea`/`DOUBLE` ID handling, `StoredOrderCheck` re-reads, unused outcome helpers,
+   duplicated factory setup, redundant inner transaction)

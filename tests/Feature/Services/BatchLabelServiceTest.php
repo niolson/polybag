@@ -25,7 +25,8 @@ use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FakeCarrierAdapter;
 use App\Services\SettingsService;
 use Illuminate\Bus\Events\BatchDispatched;
-use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\DatabaseTransactionsManager;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -618,23 +619,59 @@ it('does not skip a held order closed after validation for its stale hold', func
     expect($result->skipped)->toBeEmpty();
 });
 
-it('locks the selected Shipments in ID order first, and keeps the batch in the selected order', function (): void {
+it('keeps the batch in the selected order', function (): void {
     Bus::fake();
     $shipments = collect([batchableShipment(), batchableShipment(), batchableShipment()])->reverse()->values();
     $boxSize = BoxSize::factory()->create();
     $user = User::factory()->admin()->create();
-    $locking = [];
-    DB::listen(function (QueryExecuted $query) use (&$locking): void {
-        if (str_contains($query->sql, 'for update')) {
-            $locking[] = $query->sql;
-        }
-    });
 
     $batch = $this->service->createBatch($shipments, $boxSize, $user, 'pdf', null)->batch;
 
-    $ids = $shipments->pluck('id')->implode(', ');
+    expect($batch->items()->orderBy('id')->pluck('shipment_id')->all())->toBe($shipments->pluck('id')->all());
+});
 
-    // An import locks in ID order too, so in any other order the two deadlock.
-    expect($locking[0])->toBe("select `id` from `shipments` force index (PRIMARY) where `shipments`.`id` in ({$ids}) order by `id` asc for update")
-        ->and($batch->items()->orderBy('id')->pluck('shipment_id')->all())->toBe($shipments->pluck('id')->all());
-})->skip(fn (): bool => DB::getDriverName() !== 'mysql', 'SQLite has no row locks')->group('mysql');
+it('drafts the items a Shipment has now, not those it was loaded with', function (): void {
+    Bus::fake();
+    $shipment = batchableShipment();
+    $added = ShipmentItem::factory()->create(['shipment_id' => $shipment->id, 'quantity' => 3]);
+
+    $result = $this->service->createBatch(collect([$shipment]), BoxSize::factory()->create(), User::factory()->admin()->create(), 'pdf', null);
+
+    $packed = $result->batch->items()->sole()->package->packageItems;
+    expect($packed)->toHaveCount(2)
+        ->and($packed->firstWhere('shipment_item_id', $added->id)->quantity)->toBe(3);
+});
+
+it('creates the batch again when it deadlocks, listing a skipped Shipment once', function (): void {
+    Bus::fake();
+    $user = User::factory()->admin()->create();
+    $boxSize = BoxSize::factory()->create();
+    $taken = batchableShipment();
+    $other = batchableShipment();
+    $this->service->createBatch(collect([$taken]), $boxSize, $user, 'pdf', null);
+
+    // Out of the suite's own transaction, since Laravel never retries one inside
+    // another, and with the manager the app runs with: the suite's expects that
+    // transaction. RefreshDatabase migrates afresh for the next test.
+    DB::commit();
+    DB::connection()->setTransactionManager(new DatabaseTransactionsManager);
+    $deadlocked = 0;
+    DB::connection()->beforeExecuting(function (string $query, array $bindings) use (&$deadlocked): void {
+        // One of the batch's last writes, so there are drafts and a skip to undo.
+        if ($deadlocked === 0 && str_starts_with($query, 'insert into') && str_contains($query, 'label_batch_items')) {
+            $deadlocked++;
+            $error = new PDOException('SQLSTATE[40001]: Deadlock found when trying to get lock; try restarting transaction');
+            $error->errorInfo = ['40001', 1213, 'Deadlock found when trying to get lock; try restarting transaction'];
+
+            throw new QueryException('mysql', $query, $bindings, $error);
+        }
+    });
+
+    $result = $this->service->createBatch(collect([$taken, $other]), $boxSize, $user, 'pdf', null);
+
+    expect($deadlocked)->toBe(1)
+        ->and($result->skipped)->toHaveCount(1)
+        ->and($result->batch->total_shipments)->toBe(1)
+        ->and(LabelBatch::count())->toBe(2)
+        ->and(Package::where('shipment_id', $other->id)->count())->toBe(1);
+});
