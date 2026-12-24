@@ -744,3 +744,23 @@ than anything a reporter needs to see.
 ### Domain docs
 
 Single-context layout — `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Reviews, triage, and avoiding audit spirals
+
+- **Real-world trigger gate:** A bug filed from a code review must name the concrete
+  real-world source that produces it (a Shopify/Amazon/carrier behavior or normal ERP
+  schema/workflow). Being reproducible in a synthetic test is not enough to add runtime
+  code. Pathological inputs (e.g., `DOUBLE` or `bytea` order IDs, invisible-Unicode IDs)
+  belong as a one-line requirement in docs (such as `docs/data-sources/database.md`), not
+  defensive code.
+- **One-hop review cap:** Reviewing a fix checks only whether that fix met its goal or
+  introduced a regression. Do not launch a broader subsystem audit from a review unless
+  asked. File out-of-scope findings as `Status: needs-triage` for human prioritization;
+  never auto-promote review findings straight to `ready-for-agent` or chain fixes.
+- **Two-workaround stop:** When a fix forces a second workaround to survive an existing
+  design (index hints, cross-service lock ordering, custom batch-splitting), stop and ask
+  the user whether simplifying the underlying mechanism is cleaner than stacking another
+  layer.
+- **Real sandboxes over repeat static reviews:** On external integrations (Shopify, Amazon,
+  carriers, Database), prefer probing a real dev store, sandbox, or messy fixture over
+  running a second static code-review pass.

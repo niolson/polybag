@@ -55,6 +55,19 @@ captures that carry customer addresses.
   there is how you get that view. It searches `archive/` too, so a stray open status in an
   archived directory still shows up
 
+## Filing from a code review
+
+- **Name a real-world trigger.** Every bug filed from a review must identify the concrete
+  external behavior or normal tenant setup that produces it — not just a synthetic test.
+  If a failure only occurs under a pathological schema or input, document the constraint
+  in the relevant guide (e.g., `docs/data-sources/database.md`) rather than filing code work.
+- **Always start at `Status: needs-triage`.** An agent reviewing a PR or fix must not
+  auto-promote its own out-of-scope findings to `ready-for-agent` or start a new fix chain
+  without human sign-off.
+- **Keep reviews one hop deep.** Review the change in front of you for regressions and
+  missed requirements; do not open a new subsystem-wide audit from a fix review unless
+  explicitly asked.
+
 ## This is a public repository
 
 Everything written here is published, and stays published in git history even if a later
