@@ -42,7 +42,7 @@ final readonly class SourceRecordId
         $reference = (string) ($data['shipment_reference'] ?? '');
         $rawId = $hasOwnId ? $data['source_record_id'] : ($data['shipment_reference'] ?? null);
         $id = (string) $rawId;
-        $idProblem = self::losesDigits($rawId) ? 'is a floating-point number too long to read exactly' : self::storageProblem($id);
+        $idProblem = self::storageProblem($id);
         $errors = [];
         $idIsUsable = ! self::isBlank($id) && $idProblem === null;
 
@@ -107,15 +107,6 @@ final readonly class SourceRecordId
     private static function isBlank(string $value): bool
     {
         return preg_match('/^[\s\p{Z}\p{C}\p{M}]*$/u', $value) === 1;
-    }
-
-    /**
-     * A DOUBLE column's 15th digit and beyond are rounded away as text, so
-     * 1000000000000011 and 1000000000000012 are both `1.0E+15`.
-     */
-    private static function losesDigits(mixed $value): bool
-    {
-        return is_float($value) && (float) (string) $value !== $value;
     }
 
     private static function storageProblem(string $value): ?string

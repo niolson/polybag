@@ -24,7 +24,6 @@ final readonly class ShipmentWriteOutcome
     public function __construct(
         public string $action,
         public ?Shipment $shipment,
-        public bool $hasPackages = false,
         public ?int $awaitingValidationId = null,
         public ?array $auditDiff = null,
     ) {}
@@ -37,16 +36,6 @@ final readonly class ShipmentWriteOutcome
     public function isCreated(): bool
     {
         return $this->action === self::CREATED;
-    }
-
-    public function isUpdated(): bool
-    {
-        return $this->action === self::UPDATED;
-    }
-
-    public function isSkipped(): bool
-    {
-        return $this->action === self::SKIPPED;
     }
 
     public function isReassigned(): bool

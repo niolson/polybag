@@ -146,7 +146,6 @@ class ShipmentBatchWriter
         return new ShipmentWriteOutcome(
             action: ShipmentWriteOutcome::CREATED,
             shipment: $shipment,
-            hasPackages: false,
             awaitingValidationId: $awaiting[0] ?? null,
         );
     }
@@ -177,7 +176,7 @@ class ShipmentBatchWriter
         if (isset($data['source_location'])
             && $existing->location_id !== ($data['location_id'] ?? null)
             && $hasPackages) {
-            return new ShipmentWriteOutcome(ShipmentWriteOutcome::REASSIGNED, $existing, hasPackages: true);
+            return new ShipmentWriteOutcome(ShipmentWriteOutcome::REASSIGNED, $existing);
         }
 
         // A manager's status change wins (`order-reconciliation` decision 7):
@@ -188,7 +187,7 @@ class ShipmentBatchWriter
         }
 
         if (! $this->shouldUpdate($existing, $row, $this->existingBehavior($importSource), $hasPackages)) {
-            return new ShipmentWriteOutcome(ShipmentWriteOutcome::SKIPPED, $existing, hasPackages: $hasPackages);
+            return new ShipmentWriteOutcome(ShipmentWriteOutcome::SKIPPED, $existing);
         }
 
         foreach ($preserveExistingFields as $field) {
@@ -244,7 +243,6 @@ class ShipmentBatchWriter
         return new ShipmentWriteOutcome(
             action: ShipmentWriteOutcome::UPDATED,
             shipment: $shipment,
-            hasPackages: $hasPackages,
             awaitingValidationId: $awaiting[0] ?? null,
             auditDiff: $auditDiff,
         );

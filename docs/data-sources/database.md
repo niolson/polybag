@@ -181,19 +181,17 @@ these are missing after mapping:
 
 NULL, an empty string and only spaces all count as missing for a mapped `source_record_id`;
 it does not fall back to `shipment_reference`. A `source_record_id` or `shipment_reference`
-that is longer than 255 characters or not valid UTF-8 also rejects the row. So does an ID
-from a floating-point column (`DOUBLE`, `FLOAT`) with 15 digits or more, since the last digits
-are lost: select it as `CAST(id AS DECIMAL(20, 0))`.
+that is longer than 255 characters or not valid UTF-8 also rejects the row.
 
 **Every order needs its own ID.** If two rows in a run have one record ID but a different
 reference or client, none of the orders with that ID are imported, and the run reports one
 error naming them. A row repeated with the same reference and client is still one order. The
 check covers one run: an ID used again in a later run updates the shipment that has it.
 
-**A PostgreSQL `bytea` column imports as text**, in PostgreSQL's own form: `\xdeadbeef`. That
-works for an ID, and `WHERE order_id = :shipment_reference` matches a `bytea` column with no
-cast. A name or SKU stored as `bytea` shows as hex too, so select it as
-`convert_from(name, 'UTF8')`. **Preview Queries** shows the text an import would use.
+**IDs and text columns must be integer or text types.** Do not select floating-point columns
+(`DOUBLE`, `FLOAT`) with 15+ digits or PostgreSQL `bytea` columns directly — cast them in
+SQL (for example `CAST(id AS DECIMAL(20, 0))`, `encode(id, 'hex')`, or
+`convert_from(name, 'UTF8')`).
 
 **A value PolyBag cannot store refuses its order**, on the order or any of its lines: a name
 over 255 characters, a `deliver_by` that is not a date, a line `value` of `$12.50` or a
@@ -594,7 +592,7 @@ out of the query, not to return as NULL.
 | `name` | `name` | falls back to the SKU when absent |
 | `description` | `description` | |
 | `barcode` | `barcode` | |
-| `quantity` | `quantity` | defaults to 1. A whole number: `1.5` is stored as 2, and the run reports it |
+| `quantity` | `quantity` | defaults to 1. Must be a whole number (decimals are rounded when stored) |
 | `weight` | `weight` | written to the Product, not the item |
 | `value` | `value` | the **unit** price, not the line total — declared per unit on customs forms, times the quantity |
 | `transparency` | `transparency` | Amazon Transparency code |
@@ -869,11 +867,10 @@ customer order data.
 | *"Different orders share the record ID…"* | Two clients number their orders alike, or the query's ID is not the order's: in `SELECT o.*, c.*`, the customer's `id` replaces the order's. Name the columns you need, and map `source_record_id` to an ID only one order has. |
 | *"Different lines share the source_item_id…"* | The items query returns several different rows for one line, such as kit components or lots. Select an ID for each row. |
 | *"More than one line has the SKU … and no line ID"* | The order lists one SKU on two lines and the items query returns no `source_item_id`. Add the line's own ID: `l.id AS source_item_id`. A connection that overrides `field_mapping` must map it there too. |
-| *"Shipment … was imported, but its items differ from the source"* | The order is imported, but not whole: a line has no SKU, a quantity is not a whole number, or a SKU has no Product while `SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS=false`. The message names the lines. Check the order before it ships. |
-| *"… is a floating-point number too long to read exactly"* | The ID column is a `DOUBLE` or `FLOAT`. Select `CAST(id AS DECIMAL(20, 0))`. |
+| *"Shipment … was imported, but its items differ from the source"* | The order is imported, but not whole: a line has no SKU, or a SKU has no Product while `SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS=false`. The message names the lines. Check the order before it ships. |
 | *"Source record ID is blank"* | `source_record_id` is mapped, but its column is NULL or empty for that order. Fill it in at the source, or map a column that always has a value. The order imports on the next run. |
-| *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. A PostgreSQL `bytea` ID needs nothing, unless it is over 126 bytes. |
-| A name, SKU or other field shows as `\x41636d65` | The column is a PostgreSQL `bytea`. Select it as text: `convert_from(name, 'UTF8')`. |
+| *"Source record ID…"* or *"Shipment reference is not valid UTF-8 text"* / *"is longer than 255 characters"* | The column holds a value PolyBag cannot store. Select a binary key as text: `HEX(id)` on MySQL. |
+| Several orders imported as one shipment, with no error | The ID column is a PostgreSQL `bytea`, or a `DOUBLE` or `FLOAT` with 15 digits or more, so different IDs are read as the same one. Select it as text or a whole number: `encode(id, 'hex')` or `CAST(id AS DECIMAL(20, 0))`. |
 | *"Error importing shipment …: Malformed UTF-8 characters…"* | A column of that order or one of its lines is not valid UTF-8, often Latin-1 text in an old schema. Convert it in the query, or correct the value at the source. Only that order is refused. |
 | *"Error importing shipment …: Data too long for column 'name' in products"*, or *"Incorrect … value"*, *"Out of range value"* or *"Data truncated"* | That order, or one of its lines, has a value PolyBag cannot store. The error names PolyBag's column and table: `shipments` is the order, `shipment_items` its lines, and `products` the Product a line names. Correct it at the source, or convert it in the query: `LEFT(name, 255)`, `REPLACE(qty, ',', '')`. Only that order is refused, and it imports on the next run. |
 | Shipments import, items do not | The items query returned no `sku`, or `:shipment_reference` did not match the items table's key |

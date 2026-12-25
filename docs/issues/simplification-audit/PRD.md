@@ -51,8 +51,12 @@ Only `BatchLabelService` and `ProductCatalogSync` warranted follow-up in `01`.
 6. `06-single-impl-contracts-and-rule-trace.md` (`needs-triage`) — Single-implementation
    contracts (excluding `PackageShippingWorkflow` and `AddressValidationPlan`, which
    tests replace) and `RuleTrace` / refusal-copy weight
-7. `07-fedex-test-cases-in-app.md` (`needs-triage`) — `FedexTestCases` certification
-   runner (~780 lines in `app/`) once FedEx certification is finished
-8. `08-import-code-leftovers.md` (`needs-triage`) — Leftover defensive import code
-   (`bytea`/`DOUBLE` ID handling, `StoredOrderCheck` re-reads, unused outcome helpers,
-   duplicated factory setup, redundant inner transaction)
+7. `07-fedex-test-cases-in-app.md` (`done`) — Removed `FedexTestCases` runner,
+   `FedexRunTestCases` / `FedexRunConsolidationTestCase` / `FedexRunEtdTestCase`, seven
+   certification-only FedEx Saloon requests, US/CA/LAC fixtures, and their tests (US/CA/LAC
+   certification complete; generic runner can be checked out from git for future regions)
+8. `08-import-code-leftovers.md` (`done`) — Removed `bytea`/`DOUBLE` runtime ID handling
+   (moved to `docs/data-sources/database.md`), replaced `StoredOrderCheck`'s post-write
+   DB re-read with in-memory missing/unknown-SKU warnings in `ShipmentItemImporter`, and
+   cleaned up unused `ShipmentWriteOutcome` members, duplicated `forRecord()`, and the
+   redundant inner transaction in `ShipmentItemImporter`
