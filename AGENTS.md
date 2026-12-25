@@ -29,8 +29,8 @@ Exact dependency versions live in `composer.lock` and `package-lock.json`.
 - `resources/views`, `resources/js`, `resources/css` — Blade templates and frontend
   entrypoints. Hardware orchestration lives in Blade components; npm-backed QZ and barcode
   libraries are bundled from `resources/js/qz.js` and `resources/js/barcodes.js`
-- `resources/data/` — customs support tables, service-inference rules, and FedEx test
-  cases. The carrier/service catalog itself is seeded by `ReferenceDataSeeder`
+- `resources/data/` — customs support tables and service-inference rules. The
+  carrier/service catalog itself is seeded by `ReferenceDataSeeder`
   (`app:sync-reference-data`)
 - `database/` — migrations, factories, seeders. The schema was consolidated into table
   creation migrations; do not assume removed historical backfills still run

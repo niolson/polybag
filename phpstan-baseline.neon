@@ -25,18 +25,6 @@ parameters:
 			path: app/Console/Commands/ExportPackagesCommand.php
 
 		-
-			message: '#^Call to an undefined method Saloon\\Http\\Request\:\:body\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Console/Commands/FedexRunConsolidationTestCase.php
-
-		-
-			message: '#^Call to an undefined method Saloon\\Http\\Request\:\:body\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: app/Console/Commands/FedexRunEtdTestCase.php
-
-		-
 			message: '#^Parameter \#1 \$string of function str_pad expects string, int given\.$#'
 			identifier: argument.type
 			count: 1
@@ -1080,12 +1068,6 @@ parameters:
 			identifier: return.type
 			count: 1
 			path: app/Services/FedexRegistrationService.php
-
-		-
-			message: '#^Strict comparison using \!\=\= between string and false will always evaluate to true\.$#'
-			identifier: notIdentical.alwaysTrue
-			count: 1
-			path: app/Services/FedexTestCases/FedexTestCaseRunner.php
 
 		-
 			message: '#^Access to an undefined property Saloon\\Http\\Response\:\:\$image\.$#'

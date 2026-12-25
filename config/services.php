@@ -46,8 +46,6 @@ return [
     'fedex' => [
         'base_url' => 'https://apis.fedex.com',
         'sandbox_url' => 'https://apis-sandbox.fedex.com',
-        'document_base_url' => 'https://documentapi.prod.fedex.com',
-        'document_sandbox_url' => 'https://documentapitest.prod.fedex.com/sandbox',
     ],
 
     'ups' => [

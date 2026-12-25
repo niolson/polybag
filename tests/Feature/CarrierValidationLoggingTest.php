@@ -14,12 +14,3 @@ it('redacts carrier validation channel logs by default via PiiRedactionProcessor
 
     expect($hasRedactionProcessor)->toBeTrue();
 })->with(['fedex-validation', 'usps-validation', 'ups-validation']);
-
-it('refuses to run FedEx certification commands when carrier API logging is disabled', function (string $command): void {
-    $this->artisan($command)
-        ->expectsOutputToContain('CARRIER_API_LOGGING is disabled')
-        ->assertFailed();
-})->with([
-    'fedex:run-etd-test --variant=a',
-    'fedex:run-consolidation-test',
-]);
