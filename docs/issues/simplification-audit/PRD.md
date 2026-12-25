@@ -38,8 +38,9 @@ Only `BatchLabelService` and `ProductCatalogSync` warranted follow-up in `01`.
    pre-lock replaced with `DB::transaction(..., attempts: 3)`, and its drafts
    read their items after the lock; Product Catalog Sync verified and stale comments
    cleaned up
-2. `02-dead-and-shadow-address-validation.md` (`needs-triage`, next up) — Unused UPS
-   validator and FedEx shadow A/B validation scaffolding (~790 app lines + 900+ test lines)
+2. `02-dead-and-shadow-address-validation.md` (`done`) — Removed unused UPS validator,
+   FedEx shadow A/B validation scaffolding, and `ValidationQualityReport` CLI command
+   (kept live FedEx validation and `address_changed_at` chain-resumption tracking)
 3. `03-purchase-recovery-and-offer-guards.md` (`needs-triage`) — Parallel
    unanswered-purchase recovery paths between `OfferStore`/`UnresolvedPurchaseResolver`
    and `ShopifyShippingLabelService`

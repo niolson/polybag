@@ -10,7 +10,6 @@ use App\Enums\AddressValidator;
 use App\Enums\Deliverability;
 use App\Enums\ValidationTrigger;
 use App\Events\AddressValidationFailed;
-use App\Jobs\ShadowValidateAddress;
 use App\Models\AddressValidationAnswer;
 use App\Models\Shipment;
 use App\Services\Validation\AddressAutoHold;
@@ -42,8 +41,7 @@ class AddressValidationService
      * again (`release-polish/34`). Validating by hand asks every validator.
      *
      * Every validator that answers is logged as an AddressValidationAnswer,
-     * and the one that settles the address becomes `validation_source`. When
-     * that isn't FedEx, FedEx may be asked afterwards as a shadow check.
+     * and the one that settles the address becomes `validation_source`.
      */
     public function validate(Shipment $shipment, ValidationTrigger $trigger = ValidationTrigger::Manual): AddressValidationOutcome
     {
@@ -52,8 +50,7 @@ class AddressValidationService
         $inconclusive = false;
         $answeredNow = false;
         $unavailable = false;
-        $settledAnswer = null;
-        $fedexAnswered = false;
+        $settled = false;
 
         foreach ($this->plan->validatorsFor($shipment) as $validator) {
             if (! $validator->supports($country)) {
@@ -62,7 +59,6 @@ class AddressValidationService
 
             if (in_array($validator->validator(), $alreadyAnswered, true)) {
                 $inconclusive = true;
-                $fedexAnswered = $fedexAnswered || $validator->validator() === AddressValidator::Fedex;
 
                 continue;
             }
@@ -76,12 +72,11 @@ class AddressValidationService
             }
 
             $answeredNow = true;
-            $answer = $this->recordAnswer($shipment, $validator, $result, $trigger);
-            $fedexAnswered = $fedexAnswered || $validator->validator() === AddressValidator::Fedex;
+            $this->recordAnswer($shipment, $validator, $result, $trigger);
 
             if ($result->outcome === AddressValidationOutcome::Settled) {
                 $shipment->validation_source = $validator->validator();
-                $settledAnswer = $answer;
+                $settled = true;
                 break;
             }
 
@@ -89,7 +84,7 @@ class AddressValidationService
         }
 
         $outcome = match (true) {
-            $settledAnswer !== null => AddressValidationOutcome::Settled,
+            $settled => AddressValidationOutcome::Settled,
             $unavailable && $answeredNow => AddressValidationOutcome::Incomplete,
             $unavailable => AddressValidationOutcome::Unavailable,
             $inconclusive => AddressValidationOutcome::Inconclusive,
@@ -123,14 +118,6 @@ class AddressValidationService
             $this->autoHold->answered($shipment);
         }
 
-        // FedEx is asked afterwards only when it had no say in this run: one
-        // that answered inconclusively already left its answer. Manual Ship
-        // validates inside a transaction, so the job waits for the answer it
-        // shadows to be committed.
-        if ($settledAnswer !== null && ! $fedexAnswered && ShadowValidateAddress::shouldRun($shipment, $settledAnswer->validator)) {
-            ShadowValidateAddress::dispatch($settledAnswer->id)->afterCommit();
-        }
-
         // Dispatched once the whole fallback chain has had its turn, so an
         // early validator's inconclusive "no" (still open to fallback) can't
         // produce a failure log a later validator then contradicts.
@@ -153,8 +140,8 @@ class AddressValidationService
         AddressValidationInterface $validator,
         AddressValidationResult $result,
         ValidationTrigger $trigger,
-    ): AddressValidationAnswer {
-        return AddressValidationAnswer::create([
+    ): void {
+        AddressValidationAnswer::create([
             'shipment_id' => $shipment->id,
             'validator' => $validator->validator(),
             'paid' => $validator->validator()->isPaid(),
@@ -175,8 +162,7 @@ class AddressValidationService
      */
     private function inconclusiveForCurrentAddress(Shipment $shipment): array
     {
-        return AddressValidationAnswer::live()
-            ->where('shipment_id', $shipment->id)
+        return AddressValidationAnswer::where('shipment_id', $shipment->id)
             ->whereNull('address_changed_at')
             ->where('outcome', AddressValidationOutcome::Inconclusive)
             ->pluck('validator')

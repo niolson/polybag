@@ -47,7 +47,7 @@ the scope. An action that is not in a table is out of scope, however easy it loo
    `metadata['reason']`, and old and new values only for an **allow-list** of non-PII
    fields. For address and contact fields, log **only the names of the fields that
    changed**, under `pii_fields_changed`. Compare values after normalizing them the way
-   the app already does (address case and whitespace as `Shipment::addressChanges()`
+   the app already does (address case and whitespace as `Shipment::normalizeAddressValue()`
    does), so formatting alone never reads as a change. `PurgeData` keeps `audit_logs` on its own retention clock (default 365
    days), separate from `PurgePiiCommand`. So PII must never get into `audit_logs` in the
    first place, and then the PII purge never has to touch it. A test asserts that no

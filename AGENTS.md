@@ -286,9 +286,8 @@ missing. Keep service inference separate from a source-confirmed service and cat
   the selected rate date is pinned on the Shipment.
 - `AddressValidationService` uses `AddressValidationPlan` / `ShipmentValidationPlan` to
   route by destination and eligible accounts: FedEx where appropriate, USPS, and optional
-  Google. An implemented UPS validator is not part of the default plan. Validator answers
-  and attempts are recorded separately; unavailable validators are not proof of an
-  undeliverable address. A chain that an unavailable validator left unfinished ends
+  Google. Validator answers and attempts are recorded separately; unavailable validators
+  are not proof of an undeliverable address. A chain that an unavailable validator left unfinished ends
   Incomplete: the Shipment returns to unvalidated and a scheduled run resumes the chain
   without re-asking validators that already answered for the current address.
 
