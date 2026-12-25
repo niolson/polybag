@@ -201,7 +201,6 @@ Run `php artisan list` to discover all commands. Self-hosters should know these:
 | `app:sync-reference-data` | Sync carrier/service catalogs, mappings, and carrier packaging |
 | `exchange-rates:fetch` | Fetch reference rates used for seller tax registration thresholds |
 | `packages:sync-shopify-label-costs` | Recover identifiable USD label costs from Shopify order events |
-| `address-validation:report` | Report validator results against later parcel outcomes |
 
 When rotating `APP_KEY`, keep the old key in `APP_PREVIOUS_KEYS`. Remove it only
 after `app:reencrypt-secrets` succeeds without undecryptable values.

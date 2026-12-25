@@ -53,9 +53,7 @@ final class AddressValidationCountries
 
     /**
      * Never sent to FedEx: it matched inflated house numbers at street level
-     * and echoed the fake number back. The `StreetAddress` reading rejects
-     * all of those (0/10 settled in each), so the shadow check in
-     * `address-validation-routing/10` may lift these.
+     * and echoed the fake number back.
      *
      * @var array<string, string>
      */

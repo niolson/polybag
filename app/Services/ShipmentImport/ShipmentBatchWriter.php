@@ -197,10 +197,10 @@ class ShipmentBatchWriter
             }
         }
 
-        $changes = Shipment::addressChanges($existing->getAttributes(), $row);
+        $addressChanged = Shipment::addressChanged($existing->getAttributes(), $row);
         $updatePayload = Arr::except($row, ['data_source_id', 'source_record_id', 'created_at']);
 
-        if ($changes !== null) {
+        if ($addressChanged) {
             // A changed address discards the old validation result, while
             // keeping the import's own `validation_message`.
             foreach (Arr::except(Shipment::UNVALIDATED, 'validation_message') as $column => $value) {
@@ -234,12 +234,12 @@ class ShipmentBatchWriter
 
         DB::table('shipments')->where('id', $existing->id)->update($updatePayload);
 
-        if ($changes !== null) {
-            Shipment::stampAddressChanged($existing->id, $changes);
+        if ($addressChanged) {
+            Shipment::stampAddressChanged($existing->id);
         }
 
         $shipment = Shipment::with(['client', 'shippingMethod.postageSources'])->findOrFail($existing->id);
-        $awaiting = $changes !== null ? $this->scheduledValidation->markAwaiting([$shipment]) : [];
+        $awaiting = $addressChanged ? $this->scheduledValidation->markAwaiting([$shipment]) : [];
 
         return new ShipmentWriteOutcome(
             action: ShipmentWriteOutcome::UPDATED,

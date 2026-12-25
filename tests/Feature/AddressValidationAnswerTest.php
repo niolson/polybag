@@ -10,7 +10,6 @@ use App\Enums\ValidationTrigger;
 use App\Filament\Resources\ShipmentResource\Pages\ViewShipment;
 use App\Http\Integrations\Fedex\Requests\ValidateAddress as FedexValidateAddress;
 use App\Http\Integrations\Google\Requests\ValidateAddress as GoogleValidateAddress;
-use App\Http\Integrations\Ups\Requests\ValidateAddress as UpsValidateAddress;
 use App\Http\Integrations\USPS\Requests\Address;
 use App\Models\AddressValidationAnswer;
 use App\Models\Shipment;
@@ -18,7 +17,6 @@ use App\Models\User;
 use App\Services\AddressValidationService;
 use App\Services\Validation\FedexAddressValidator;
 use App\Services\Validation\GoogleAddressValidator;
-use App\Services\Validation\UpsAddressValidator;
 use App\Services\Validation\UspsAddressValidator;
 use Livewire\Livewire;
 use Saloon\Http\Faking\MockResponse;
@@ -371,48 +369,6 @@ it('reports each validator\'s reason for an answer that is inconclusive or no', 
         },
         AddressValidationOutcome::Inconclusive, null, ValidationReason::UnexpectedResponse,
     ],
-    'UPS ambiguous' => [
-        function (): UpsAddressValidator {
-            createUpsAccount();
-            Saloon::fake(['*oauth*' => answerTestToken(), UpsValidateAddress::class => MockResponse::make([
-                'XAVResponse' => ['AmbiguousAddressIndicator' => '', 'Candidate' => [['AddressKeyFormat' => []], ['AddressKeyFormat' => []]]],
-            ])]);
-
-            return new UpsAddressValidator;
-        },
-        AddressValidationOutcome::Inconclusive, null, ValidationReason::MultipleCandidates,
-    ],
-    'UPS no candidates' => [
-        function (): UpsAddressValidator {
-            createUpsAccount();
-            Saloon::fake(['*oauth*' => answerTestToken(), UpsValidateAddress::class => MockResponse::make([
-                'XAVResponse' => ['NoCandidatesIndicator' => ''],
-            ])]);
-
-            return new UpsAddressValidator;
-        },
-        AddressValidationOutcome::Inconclusive, null, ValidationReason::NoMatch,
-    ],
-    'UPS error' => [
-        function (): UpsAddressValidator {
-            createUpsAccount();
-            Saloon::fake(['*oauth*' => answerTestToken(), UpsValidateAddress::class => MockResponse::make([
-                'errors' => [['code' => '264002', 'message' => 'Country code is invalid']],
-            ])]);
-
-            return new UpsAddressValidator;
-        },
-        AddressValidationOutcome::Inconclusive, null, ValidationReason::RequestRejected,
-    ],
-    'UPS unexpected response' => [
-        function (): UpsAddressValidator {
-            createUpsAccount();
-            Saloon::fake(['*oauth*' => answerTestToken(), UpsValidateAddress::class => MockResponse::make(['XAVResponse' => []])]);
-
-            return new UpsAddressValidator;
-        },
-        AddressValidationOutcome::Inconclusive, null, ValidationReason::UnexpectedResponse,
-    ],
 ]);
 
 it('reports no reason for a settled answer that is not no', function (): void {
@@ -483,4 +439,25 @@ it('records validation from View Shipment as manual and shows the source', funct
         ->assertSee('USPS');
 
     expect($shipment->validationAnswers()->sole()->trigger)->toBe(ValidationTrigger::Manual);
+});
+
+it('stamps existing answers with address_changed_at when the address is edited', function (): void {
+    $shipment = Shipment::factory()->create(['address1' => '1 Main St', 'country' => 'US']);
+    $earlier = AddressValidationAnswer::factory()->create([
+        'shipment_id' => $shipment->id,
+        'address_changed_at' => now()->subDay(),
+    ]);
+    $current = AddressValidationAnswer::factory()->create(['shipment_id' => $shipment->id]);
+    $other = AddressValidationAnswer::factory()->create();
+
+    // Case/spacing-only change does not stamp.
+    $shipment->update(['address1' => '1  MAIN st']);
+    expect($current->refresh()->address_changed_at)->toBeNull();
+
+    // A real change stamps unstamped answers for this Shipment, preserving earlier stamps.
+    $shipment->update(['address1' => '2 Main St']);
+
+    expect($current->refresh()->address_changed_at)->not->toBeNull()
+        ->and($earlier->refresh()->address_changed_at->isSameDay(now()->subDay()))->toBeTrue()
+        ->and($other->refresh()->address_changed_at)->toBeNull();
 });
