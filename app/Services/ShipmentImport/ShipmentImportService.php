@@ -49,7 +49,6 @@ class ShipmentImportService
         private readonly ImportRunRecorder $runRecorder,
         private readonly DataSource $importSource,
         private readonly DataSourceLocationResolver $locationResolver,
-        private readonly StoredOrderCheck $storedOrders,
     ) {}
 
     /**
@@ -69,31 +68,19 @@ class ShipmentImportService
             runRecorder: ImportRunRecorder::forRecord($record),
             importSource: $record,
             locationResolver: app(DataSourceLocationResolver::class),
-            storedOrders: app(StoredOrderCheck::class),
         );
     }
 
     /**
-     * Build a service directly from an DataSource DB record.
-     */
-    /**
+     * Build a service directly from a DataSource DB record.
+     *
      * @param  array<string, mixed>  $sourceOverrides
      */
     public static function forRecord(DataSource $record, array $sourceOverrides = []): self
     {
-        $source = app(DataSourceFactory::class)->make($record, $sourceOverrides);
-        $references = app(ImportReferenceResolver::class);
-
-        return new self(
-            source: $source,
-            references: $references,
-            rowPreparer: new ShipmentRowPreparer(app(AddressReferenceService::class), $references),
-            batchWriter: app(ShipmentBatchWriter::class),
-            itemImporter: new ShipmentItemImporter($references),
-            runRecorder: ImportRunRecorder::forRecord($record),
-            importSource: $record,
-            locationResolver: app(DataSourceLocationResolver::class),
-            storedOrders: app(StoredOrderCheck::class),
+        return self::forSource(
+            app(DataSourceFactory::class)->make($record, $sourceOverrides),
+            $record,
         );
     }
 
@@ -551,18 +538,16 @@ class ShipmentImportService
     }
 
     /**
-     * Persist one Shipment, its items, its Audit Log entry, and its stored-order
-     * check in one atomic transaction. Changes nothing outside the database, so
-     * a rollback or retry undoes all of it cleanly.
+     * Persist one Shipment, its items, and its Audit Log entry in one atomic
+     * transaction. Changes nothing outside the database, so a rollback or retry
+     * undoes all of it cleanly.
      *
      * @param  array{row: array<string, mixed>, data: array<string, mixed>, items: Collection<int, array<string, mixed>>}  $order
      * @return array{ShipmentWriteOutcome, array<string, int>, list<string>}
      */
     private function runOrderTransaction(array $order, ?int $existingId): array
     {
-        $itemsEnabled = $this->itemImporter->isEnabledFor($this->importSource);
-
-        return DB::transaction(function () use ($order, $existingId, $itemsEnabled): array {
+        return DB::transaction(function () use ($order, $existingId): array {
             $outcome = $this->batchWriter->persistOrder($order['row'], $order['data'], $this->importSource, $existingId);
 
             if (! $outcome->wasWritten() || $outcome->shipment === null) {
@@ -573,14 +558,11 @@ class ShipmentImportService
 
             $this->auditOrder($outcome, $items->itemsChanged);
 
-            $differences = $this->storedOrders->differencesFor(
-                $outcome->shipment,
-                $order,
-                $itemsEnabled,
-                $outcome->hasPackages,
-            );
+            $warnings = $items->warnings === []
+                ? []
+                : ['Shipment '.SourceRecordId::labelFor($order['data']).' was imported, but its items differ from the source: '.implode('; ', $items->warnings).'.'];
 
-            return [$outcome, $items->stats, $differences];
+            return [$outcome, $items->stats, $warnings];
         }, attempts: 3);
     }
 

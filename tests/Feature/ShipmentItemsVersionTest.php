@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\DataSourceInterface;
 use App\DataTransferObjects\PackSlips\PackSlipRun;
 use App\Enums\Role;
 use App\Filament\Pages\Pack;
@@ -14,10 +15,12 @@ use App\Models\User;
 use App\Services\PackSlips\PackSlipReceipts;
 use App\Services\PackSlips\PackSlipRenderer;
 use App\Services\ShipmentImport\ImportReferenceResolver;
+use App\Services\ShipmentImport\ImportResult;
+use App\Services\ShipmentImport\ShipmentImportService;
 use App\Services\ShipmentImport\ShipmentItemImporter;
-use App\Services\ShipmentImport\ShipmentItemImportResult;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\Testing\TestAction;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
@@ -91,7 +94,10 @@ describe('item writes', function (): void {
 describe('imports', function (): void {
     beforeEach(function (): void {
         $this->source = DataSource::factory()->shopify()->create();
-        $this->shipment = Shipment::factory()->create(['data_source_id' => $this->source]);
+        $this->shipment = Shipment::factory()->create([
+            'data_source_id' => $this->source,
+            'source_record_id' => 'versioned-order-1',
+        ]);
         $this->kept = Product::factory()->create(['sku' => 'KEPT']);
         $this->dropped = Product::factory()->create(['sku' => 'DROPPED']);
 
@@ -134,24 +140,74 @@ describe('imports', function (): void {
             ->and(itemsVersion($this->shipment))->toBe($this->before + 1);
     });
 
+    /** @param  list<array<string, mixed>>  $items */
+    function runVersionedImport(Shipment $shipment, DataSource $source, array $items): ImportResult
+    {
+        $row = [
+            'source_record_id' => $shipment->source_record_id,
+            'shipment_reference' => $shipment->shipment_reference,
+            'first_name' => $shipment->first_name,
+            'address1' => $shipment->address1,
+            'city' => $shipment->city,
+            'state_or_province' => $shipment->state_or_province,
+            'postal_code' => $shipment->postal_code,
+            'country' => $shipment->country,
+        ];
+
+        $driver = new class($row, $items) implements DataSourceInterface
+        {
+            /**
+             * @param  array<string, mixed>  $row
+             * @param  list<array<string, mixed>>  $items
+             */
+            public function __construct(private array $row, private array $items) {}
+
+            public function fetchShipments(): Collection
+            {
+                return collect([$this->row]);
+            }
+
+            public function fetchShipmentItems(string $sourceRecordId): Collection
+            {
+                return collect($this->items);
+            }
+
+            public function validateConfiguration(): void {}
+
+            public function getFieldMapping(): array
+            {
+                return [];
+            }
+
+            public function markExported(string $sourceRecordId): bool
+            {
+                return false;
+            }
+        };
+
+        return ShipmentImportService::forSource($driver, $source->fresh())->import();
+    }
+
     it('rolls back an import, bulk delete included, when the increment fails', function (): void {
+        $this->source->update(['settings' => ['on_existing' => 'update']]);
         failTheItemsVersionIncrement();
 
-        expect(fn (): ShipmentItemImportResult => versionedImporter()->import($this->shipment, collect([
+        expect(fn (): ImportResult => runVersionedImport($this->shipment, $this->source, [
             ['sku' => 'KEPT', 'quantity' => 1],
-        ]), $this->source))->toThrow(RuntimeException::class, 'Increment failed');
+        ]))->toThrow(RuntimeException::class, 'Increment failed');
 
         expect($this->shipment->shipmentItems()->pluck('product_id')->sort()->values()->all())
             ->toBe([$this->kept->id, $this->dropped->id]);
     });
 
     it('rolls back an imported quantity change when the increment fails', function (): void {
+        $this->source->update(['settings' => ['on_existing' => 'update']]);
         failTheItemsVersionIncrement();
 
-        expect(fn (): ShipmentItemImportResult => versionedImporter()->import($this->shipment, collect([
+        expect(fn (): ImportResult => runVersionedImport($this->shipment, $this->source, [
             ['sku' => 'KEPT', 'quantity' => 5],
             ['sku' => 'DROPPED', 'quantity' => 1],
-        ]), $this->source))->toThrow(RuntimeException::class);
+        ]))->toThrow(RuntimeException::class);
 
         expect($this->shipment->shipmentItems()->where('product_id', $this->kept->id)->value('quantity'))->toBe(1);
     });

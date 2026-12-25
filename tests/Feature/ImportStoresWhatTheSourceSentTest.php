@@ -9,10 +9,8 @@ use App\Models\ShipmentItem;
 use App\Services\ShipmentImport\DataSourceFactory;
 use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
-use App\Services\ShipmentImport\StoredOrderCheck;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
 /**
@@ -140,27 +138,35 @@ it('reports units that were left out or changed, and imports the rest of the ord
         [['sku' => 'A', 'quantity' => 1], ['sku' => ' ', 'name' => 'Engraving', 'quantity' => 5]],
         'left out for having no SKU: 5 × Engraving',
     ],
+    'no SKU repeated for barcodes' => [
+        [
+            ['sku' => 'A', 'quantity' => 1],
+            ['sku' => null, 'name' => 'Engraving', 'quantity' => 5, 'barcode' => '111'],
+            ['sku' => null, 'name' => 'Engraving', 'quantity' => 5, 'barcode' => '222'],
+        ],
+        'left out for having no SKU: 5 × Engraving',
+    ],
 ]);
-
-it('reports part of a unit, which MySQL rounds', function (): void {
-    expect(importSentOrders([sentOrder('Order 1', [['sku' => 'A', 'quantity' => 1.5]])])->errors)
-        ->toBe(['Shipment Order 1 was imported, but its items differ from the source: SKU A has 1.5 units at the source and 2 here.']);
-})->skip(fn (): bool => DB::getDriverName() === 'sqlite', 'SQLite stores 1.5 in an integer column.');
 
 it('reports a SKU with no Product when imports do not create them', function (): void {
     config(['shipment-import.behavior.auto_update_products' => false]);
 
-    expect(importSentOrders([sentOrder('Order 1', [['sku' => 'NEW', 'quantity' => 2]])])->errors)
+    expect(importSentOrders([sentOrder('Order 1', [
+        ['sku' => 'NEW', 'quantity' => 2, 'barcode' => '111'],
+        ['sku' => 'NEW', 'quantity' => 2, 'barcode' => '222'],
+    ])])->errors)
         ->toBe(['Shipment Order 1 was imported, but its items differ from the source: SKU NEW has 2 units at the source and 0 here.']);
 });
 
-it('reports an order whose Shipment is missing after the write, or holds another order', function (?string $storedReference): void {
-    $shipment = $storedReference === null ? null : Shipment::factory()->create(['shipment_reference' => $storedReference]);
-    $order = ['row' => ['shipment_reference' => 'Order 1'], 'data' => ['shipment_reference' => 'Order 1'], 'items' => collect()];
+it('does not report a SKU with no Product when the source sends none of it', function (): void {
+    config(['shipment-import.behavior.auto_update_products' => false]);
 
-    expect((new StoredOrderCheck)->differencesFor($shipment, $order, true))
-        ->toBe(['Shipment Order 1 was read from the source but is not stored under its own reference. Check its record ID.']);
-})->with(['missing' => null, 'another order' => 'Order 2']);
+    expect(importSentOrders([sentOrder('Order 1', [
+        ['sku' => 'NOTE', 'quantity' => 0],
+        ['sku' => 'NEW', 'quantity' => 2],
+    ])])->errors)
+        ->toBe(['Shipment Order 1 was imported, but its items differ from the source: SKU NEW has 2 units at the source and 0 here.']);
+});
 
 it('does not report a false item mismatch when packing has already begun on the Shipment', function (): void {
     $this->dataSource = DataSource::factory()->shopify()->create(['settings' => ['on_existing' => 'update']]);

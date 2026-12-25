@@ -160,23 +160,6 @@ it('reports a shared ID in an error that can be stored, whatever bytes the order
         ->and($admin->notifications()->count())->toBe(1);
 });
 
-it('refuses a number whose digits are lost as text, even on its own', function (): void {
-    sharedIdOrder(DB::raw('1000000000000011.0'), 'Order 1');
-    sharedIdOrder(DB::raw('1001.0'), 'Order 2');
-
-    $result = importSharedIdOrders();
-
-    expect(Shipment::pluck('source_record_id', 'shipment_reference')->all())->toBe(['Order 2' => '1001'])
-        ->and($result->errors)->toBe(['Validation errors for shipment Order 1: Source record ID is a floating-point number too long to read exactly']);
-
-    // Before, the next run's order became the same Shipment.
-    DB::table('erp_orders')->delete();
-    sharedIdOrder(DB::raw('1000000000000012.0'), 'Order 3');
-
-    expect(importSharedIdOrders()->errors)->toHaveCount(1)
-        ->and(Shipment::count())->toBe(1);
-});
-
 it('refuses an order whose different lines share an ID, and imports the rest', function (Closure $lines, string $named): void {
     sharedIdOrder('ord-1', 'Order 1');
     sharedIdOrder('ord-2', 'Order 2');

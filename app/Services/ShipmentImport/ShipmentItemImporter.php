@@ -7,7 +7,7 @@ use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class ShipmentItemImporter
@@ -20,8 +20,8 @@ class ShipmentItemImporter
      * Import pre-fetched item rows for a shipment. Items are fetched upstream
      * (before the batch write) so they can feed the source checksum.
      *
-     * One transaction covers the shipment's item writes and the items-version
-     * increments they make, so a failure leaves neither behind.
+     * Runs inside the caller's per-order transaction so item writes and
+     * `items_version` increments commit or roll back atomically.
      *
      * @param  Collection<int, covariant array<string, mixed>>  $items
      */
@@ -31,7 +31,7 @@ class ShipmentItemImporter
             return new ShipmentItemImportResult($this->emptyStats(), itemsChanged: false);
         }
 
-        return DB::transaction(fn (): ShipmentItemImportResult => $this->importItems($shipment, $items));
+        return $this->importItems($shipment, $items);
     }
 
     /**
@@ -48,6 +48,7 @@ class ShipmentItemImporter
     public function refuseSharedLineIds(Collection $items): void
     {
         $firsts = [];
+        $withIdSkus = [];
         $withoutId = [];
 
         foreach ($items as $item) {
@@ -57,11 +58,15 @@ class ShipmentItemImporter
                 continue;
             }
 
+            $skuKey = mb_strtolower(trim((string) $item['sku']));
+
             if (blank($id)) {
-                $withoutId[mb_strtolower(trim((string) $item['sku']))][] = $item;
+                $withoutId[$skuKey][] = $item;
 
                 continue;
             }
+
+            $withIdSkus[$skuKey] = true;
 
             // The ID as the source typed it, since two long numbers can be
             // equal once they are text.
@@ -79,11 +84,11 @@ class ShipmentItemImporter
             }
         }
 
-        foreach ($withoutId as $lines) {
+        foreach ($withoutId as $skuKey => $lines) {
             $lines = collect($lines);
             $stored = $lines->unique(fn (array $line): string => serialize([$line['quantity'] ?? null, $line['value'] ?? null, $line['transparency'] ?? null]));
 
-            if ($stored->count() > 1 || $lines->unique(fn (array $line): string => serialize($line['barcode'] ?? null))->count() < $lines->count()) {
+            if (isset($withIdSkus[$skuKey]) || $stored->count() > 1 || $lines->unique(fn (array $line): string => serialize($line['barcode'] ?? null))->count() < $lines->count()) {
                 throw new InvalidArgumentException(mb_scrub(
                     "More than one line has the SKU '{$lines[0]['sku']}' and no line ID, so they cannot be told apart. Select an ID that is different for every line AS source_item_id in the items query.",
                     'UTF-8',
@@ -100,6 +105,10 @@ class ShipmentItemImporter
         $stats = $this->emptyStats();
         $importedShipmentItemIds = [];
         $hasUnresolvedItems = false;
+        $seenUnresolved = [];
+        $missingSku = [];
+        $unresolvedNames = [];
+        $unresolvedUnits = [];
 
         // Read once and matched in memory, rather than looked up line by line.
         $existingItems = $shipment->shipmentItems()->orderBy('id')->get();
@@ -112,7 +121,26 @@ class ShipmentItemImporter
             $productId = $product['id'];
 
             if (! $productId) {
-                $hasUnresolvedItems = $hasUnresolvedItems || ! self::isComment($itemData);
+                if (! self::isComment($itemData)) {
+                    $hasUnresolvedItems = true;
+                    $lineKey = serialize(array_map(
+                        fn (string $field): mixed => $itemData[$field] ?? null,
+                        ['source_item_id', blank($itemData['sku'] ?? null) ? 'name' : 'sku', 'quantity', 'value', 'transparency'],
+                    ));
+
+                    if (! isset($seenUnresolved[$lineKey])) {
+                        $seenUnresolved[$lineKey] = true;
+
+                        if (blank($itemData['sku'] ?? null)) {
+                            $missingSku[] = ($itemData['quantity'] ?? 1).' × '.Str::limit((string) ($itemData['name'] ?? 'unnamed item'), 60);
+                        } else {
+                            $sku = Str::limit(trim((string) $itemData['sku']), 60);
+                            $skuKey = Str::lower(Str::ascii($sku));
+                            $unresolvedNames[$skuKey] ??= $sku;
+                            $unresolvedUnits[$skuKey] = ($unresolvedUnits[$skuKey] ?? 0.0) + (float) ($itemData['quantity'] ?? 1);
+                        }
+                    }
+                }
 
                 continue;
             }
@@ -195,7 +223,13 @@ class ShipmentItemImporter
             }
         }
 
-        return new ShipmentItemImportResult($stats, $itemsChanged);
+        $warnings = $missingSku === [] ? [] : ['left out for having no SKU: '.implode(', ', $missingSku)];
+
+        foreach (array_filter($unresolvedUnits) as $skuKey => $units) {
+            $warnings[] = "SKU {$unresolvedNames[$skuKey]} has {$units} units at the source and 0 here";
+        }
+
+        return new ShipmentItemImportResult($stats, $itemsChanged, $warnings);
     }
 
     /**

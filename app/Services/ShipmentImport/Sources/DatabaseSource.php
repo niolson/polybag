@@ -210,7 +210,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
                     ));
                 }
 
-                $mapped = $this->mapShipmentRow(self::readable($row));
+                $mapped = $this->mapShipmentRow($row);
                 $record = serialize($mapped);
 
                 fwrite($file, pack('N', strlen($record)).$record);
@@ -254,30 +254,6 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             fclose($this->spool['file']);
             $this->spool = null;
         }
-    }
-
-    /**
-     * A raw source row with every PostgreSQL `bytea` value as text. Its driver
-     * returns one as a stream, which would serialize as `0` and cast to
-     * `Resource id #5`, so different IDs became one (`import-bad-record-ids/03`).
-     *
-     * The text is PostgreSQL's own form, `\xdeadbeef`, which it accepts back
-     * where a query compares a `bytea` column. An empty value stays empty, so
-     * an ID with no bytes is refused as blank.
-     *
-     * @return array<string, mixed>
-     */
-    private static function readable(object|array $row): array
-    {
-        return array_map(function (mixed $value): mixed {
-            if (! is_resource($value)) {
-                return $value;
-            }
-
-            $bytes = (string) stream_get_contents($value);
-
-            return $bytes === '' ? '' : '\\x'.bin2hex($bytes);
-        }, (array) $row);
     }
 
     /**
@@ -325,7 +301,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
         }
 
         return collect($results)->map(function ($row): array {
-            return $this->fieldMapper->mapShipmentItem(self::readable($row));
+            return $this->fieldMapper->mapShipmentItem($row);
         });
     }
 
@@ -393,7 +369,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             throw $e;
         }
 
-        return array_values(array_map(self::readable(...), $rows));
+        return array_values(array_map(static fn (mixed $row): array => (array) $row, $rows));
     }
 
     public function getFieldMapping(): array
@@ -636,7 +612,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             $rows = [];
 
             while (count($rows) < $limit && ($row = $statement->fetch(\PDO::FETCH_ASSOC)) !== false) {
-                $rows[] = self::readable($row);
+                $rows[] = $row;
             }
 
             // An unbuffered statement holds the connection until its result set
@@ -664,7 +640,7 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
         $collected = [];
 
         foreach ($rows as $row) {
-            $collected[] = self::readable($row);
+            $collected[] = (array) $row;
 
             if (count($collected) >= $limit) {
                 break;
