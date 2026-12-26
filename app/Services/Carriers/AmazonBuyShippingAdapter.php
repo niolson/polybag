@@ -3,7 +3,6 @@
 namespace App\Services\Carriers;
 
 use App\Contracts\AsyncRateQuoting;
-use App\Contracts\DiscoversServices;
 use App\Contracts\RecoversUnresolvedPurchase;
 use App\DataTransferObjects\PostageSources\ObservedServiceIdentity;
 use App\DataTransferObjects\PostageSources\OfferDraft;
@@ -82,7 +81,7 @@ use Saloon\Http\Response;
  *   constraint travels on the Package as its carrier packaging (ADR-0005),
  *   and {@see isBuyable()} applies it before an offer is issued.
  */
-class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, RecoversUnresolvedPurchase
+class AmazonBuyShippingAdapter implements AsyncRateQuoting, RecoversUnresolvedPurchase
 {
     use ReadsShippingV2Rates;
 
@@ -337,11 +336,6 @@ class AmazonBuyShippingAdapter implements AsyncRateQuoting, DiscoversServices, R
         }
 
         return $this->parseRateResponse($response, $request, $serviceCodes);
-    }
-
-    public function observationSource(): string
-    {
-        return self::OBSERVATION_SOURCE;
     }
 
     /**
