@@ -27,13 +27,11 @@ use App\Models\Package;
 use App\Models\Shipment;
 use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
-use App\Services\Carriers\ShopifyAdapter;
 use App\Services\Customs\CustomsReadiness;
 use App\Services\PackageLabels\SessionLastLabel;
 use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\UnresolvedPurchaseResolver;
 use App\Services\ShipmentLocationGuard;
-use App\Services\ShopifyShippingLabelService;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Pages\Page;
@@ -287,8 +285,10 @@ class Ship extends Page
 
     /**
      * Whether asking now can settle the earlier purchase: the source can be
-     * asked, or nothing says a label was sold. A sold label its source cannot
-     * hand over again is a manager's to void or keep, on the package page.
+     * asked, or nothing says a label was sold (except a blind purchase with no
+     * recovery handle, which Shopify cannot answer for). A sold label its
+     * source cannot hand over again is a manager's to settle on the package
+     * page.
      */
     public function canCheckEarlierPurchase(): bool
     {
@@ -296,6 +296,10 @@ class Ship extends Page
 
         if ($offer === null || $this->isShipped() || ResolveUnaccountedPurchaseAction::unrecoverableReason($offer) !== null) {
             return false;
+        }
+
+        if ($offer->isBlindPurchase()) {
+            return app(UnresolvedPurchaseResolver::class)->canBeAsked($offer);
         }
 
         return ! $this->earlierPurchaseWasSold($offer) || app(UnresolvedPurchaseResolver::class)->canBeAsked($offer);
@@ -319,16 +323,29 @@ class Ship extends Page
         $offer = $this->earlierPurchase();
 
         if ($offer === null) {
-            return $this->unfinishedShopifyPurchaseNotice();
+            return null;
         }
 
         $seller = $offer->sellerName();
         $tracking = ResolveUnaccountedPurchaseAction::knownTrackingNumber($offer);
         $label = $tracking !== null ? "label {$tracking}" : 'a label';
         $sold = $this->earlierPurchaseWasSold($offer);
+        $unrecoverable = ResolveUnaccountedPurchaseAction::unrecoverableReason($offer);
+
+        if ($offer->isBlindPurchase()) {
+            return match (true) {
+                $unrecoverable !== null => "{$unrecoverable} Do not buy another label: a manager can settle this on the package page.",
+                $sold && $this->canCheckEarlierPurchase() => "{$seller} sold {$label} for this package that PolyBag did not save. "
+                    ."Use Check Earlier Purchase to fetch it from {$seller}; no second label is bought.",
+                $this->canCheckEarlierPurchase() => "A {$seller} label purchase was started for this package that PolyBag has not finished recording. "
+                    .'Use Check Earlier Purchase: it fetches the label if one was made, and otherwise lets a new one be bought if the purchase failed.',
+                default => "PolyBag asked {$seller} to buy a label for this package and never got a reply, so a label may have been bought. "
+                    .'Do not buy another label: a manager can check the order in the Shopify admin and settle it on the package page.',
+            };
+        }
 
         return match (true) {
-            ResolveUnaccountedPurchaseAction::unrecoverableReason($offer) !== null,
+            $unrecoverable !== null,
             $sold && ! $this->canCheckEarlierPurchase() => "{$seller} sold {$label} for this package that PolyBag did not save, and cannot fetch it again. "
                 .'Do not buy another label: a manager can void or keep this one on the package page.',
             $sold => "{$seller} sold {$label} for this package that PolyBag did not save. "
@@ -336,26 +353,6 @@ class Ship extends Page
             default => "PolyBag tried to buy a label for this package and never heard back from {$seller}, so it may already exist. "
                 .'Use Check Earlier Purchase: it fetches the label if one was made, and otherwise lets a new one be bought.',
         };
-    }
-
-    /**
-     * A Shopify blind purchase keeps no offer; its record is the markers on
-     * the package. Buying through Shopify again picks that purchase up rather
-     * than starting another ({@see ShopifyShippingLabelService::purchase()}).
-     */
-    private function unfinishedShopifyPurchaseNotice(): ?string
-    {
-        $held = ShopifyAdapter::whereHoldsPurchase(Package::query()->whereKey($this->package->id))->exists();
-
-        if (! $held) {
-            return null;
-        }
-
-        return $this->blindPurchaseOffers !== []
-            ? 'A Shopify label purchase was started for this package that PolyBag has not finished recording. '
-                .'Choose Shopify Shipping below and buy: PolyBag picks up that purchase where Shopify can still be asked for it, and buys nothing new otherwise.'
-            : 'A Shopify label purchase was started for this package that PolyBag has not finished recording, and Shopify Shipping is not offered now. '
-                .'Do not buy another label: a manager can check the order in the Shopify admin.';
     }
 
     /**

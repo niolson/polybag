@@ -78,7 +78,6 @@ it('drops the label identifiers so a re-ship buys a new label', function (): voi
     $package = shippedShopifyPackage([
         'metadata' => [
             'shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/1',
-            'shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1',
             'shopify_label_document_url' => 'https://cdn.shopify.test/labels/1.pdf',
             'packed_by_station' => 'bench-3',
         ],
@@ -88,11 +87,10 @@ it('drops the label identifiers so a re-ship buys a new label', function (): voi
 
     $this->synchronizer->sync();
 
-    // Left behind, these would let the purchase path "recover" a voided label.
+    // Left behind, these would let exports treat a re-shipped label as Shopify-bought.
     $metadata = $package->refresh()->metadata;
 
     expect($metadata)->not->toHaveKey('shopify_shipping_label_id');
-    expect($metadata)->not->toHaveKey('shopify_purchase_result_id');
     expect($metadata)->not->toHaveKey('shopify_label_document_url');
     expect($metadata)->toHaveKey('packed_by_station', 'bench-3');
 });

@@ -3,6 +3,7 @@
 namespace App\Services\Carriers;
 
 use App\Contracts\BlindPurchaseSource;
+use App\Contracts\RecoversUnresolvedPurchase;
 use App\DataTransferObjects\Shipping\AddressData;
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\RateRequest;
@@ -10,16 +11,19 @@ use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\ServiceInference;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShipResponse;
+use App\DataTransferObjects\Shipping\ShopifyPurchasedLabel;
 use App\Enums\CustomsDocumentDelivery;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Enums\ServiceCapability;
 use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
+use App\Exceptions\LabelNotRecoverableException;
 use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Package;
 use App\Models\SourceServiceMapping;
+use App\Services\PostageSources\OfferStore;
 use App\Services\ServiceInference\ServiceInferrer;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use App\Services\Shipping\ContentsFilter;
@@ -62,7 +66,7 @@ use Illuminate\Support\Str;
  * service it maps to. `auto` is no catalog row at all, but the shipping
  * method's source policy allowing Shopify's own choice.
  */
-class ShopifyAdapter implements BlindPurchaseSource
+class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
 {
     /**
      * The name this source is registered under in `CarrierRegistry`. Not a
@@ -354,60 +358,33 @@ class ShopifyAdapter implements BlindPurchaseSource
      * carrier account.
      *
      * A shipped sibling is the obvious case and not the dangerous one.
-     * `ShopifyShippingLabelService` persists `shopify_purchase_result_id` the
-     * moment Shopify accepts the mutation and `shopify_shipping_label_id` as
-     * soon as a label exists — both *before* the package is marked shipped,
-     * precisely so a download that fails does not lose a label the shop has
-     * already been charged for. A sibling stuck in that state is `Unshipped`
-     * and holds a live purchase, so status alone would let this package buy a
-     * second label against the same fulfillment order.
+     * `EloquentPackageShippingWorkflow` issues and consumes a `ShippingOffer`
+     * before the mutation leaves, and `ShopifyShippingLabelService` stamps the
+     * purchase-result ID and label ID onto it as Shopify answers — all *before*
+     * the package is marked shipped. A sibling carrying an unaccounted Shopify
+     * offer holds a live or unanswered purchase, so status alone would let this
+     * package buy a second label against the same fulfillment order.
      *
-     * Those markers are therefore disqualifying until something clears them,
-     * and the only thing that clears them is
-     * `ShopifyFulfillmentSynchronizer::applyVoid()`, on a confirmed
-     * Shopify-side void. That is also why `Void` status is not disqualifying —
-     * though not for the reason first written here. Voiding does not reopen the
-     * fulfillment order: Shopify closes that one permanently and creates a
-     * replacement for the same line items, and a shipment left naming the
-     * closed one fails the eventual purchase with `FULFILLMENT_ORDER_INVALID`
-     * (issue `18`). What makes a voided shipment buyable again is that
-     * `applyVoid()` strips these markers *and* re-points the shipment at the
-     * replacement; when there is no replacement to take it clears the stored
-     * fulfillment order instead, and `canPurchaseFor()` withdraws the offer
-     * without this ever being asked.
+     * Voiding a shipped label clears its shipping data and re-points the
+     * shipment at Shopify's replacement fulfillment order
+     * (`ShopifyFulfillmentSynchronizer::applyVoid()`). When there is no
+     * replacement, `applyVoid()` clears the stored fulfillment order and
+     * `canPurchaseFor()` withdraws the offer without this ever being asked.
      */
     private function shipmentAlreadyBoughtALabel(Package $package): bool
     {
         return $package->shipment?->packages()
             ->whereKeyNot($package->getKey())
-            ->where(fn (Builder $query): Builder => self::whereHoldsPurchase(
-                $query->where('status', PackageStatus::Shipped),
-                'or',
-            ))
+            ->where(fn (Builder $query): Builder => $query
+                ->where('status', PackageStatus::Shipped)
+                ->orWhereHas(
+                    'shippingOffers',
+                    fn (Builder $offers): Builder => $offers
+                        ->unaccounted()
+                        ->where('postage_source', PostageSource::PostageDataSource)
+                        ->where('carrier', self::CARRIER_NAME),
+                ))
             ->exists() ?? false;
-    }
-
-    /**
-     * Narrow a package query to packages holding a Shopify purchase: one
-     * sent whose reply never arrived, one Shopify accepted and may still be
-     * running, or one that sold a label.
-     *
-     * Static for the same reason as {@see shippingLabelIdFor()}: the cleanup
-     * paths that must not delete such a package hold no adapter. On an
-     * unshipped package these markers are the only record of the purchase
-     * (`release-polish/02`).
-     *
-     * @template TQuery of Builder
-     *
-     * @param  TQuery  $query
-     * @return TQuery
-     */
-    public static function whereHoldsPurchase(Builder $query, string $boolean = 'and'): Builder
-    {
-        return $query->where(fn (Builder $markers): Builder => $markers
-            ->whereNotNull('metadata->shopify_shipping_label_id')
-            ->orWhereNotNull('metadata->shopify_purchase_result_id')
-            ->orWhereNotNull('metadata->'.ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY), boolean: $boolean);
     }
 
     /**
@@ -454,19 +431,186 @@ class ShopifyAdapter implements BlindPurchaseSource
         $labelService = app(ShopifyShippingLabelService::class);
 
         try {
-            $label = $labelService->purchase($package, $request, $carrierCode, $serviceCode);
+            $label = $labelService->purchase($package, $request, $carrierCode, $serviceCode, $request->offer);
         } catch (ShopifyLabelPurchaseException $e) {
             logger()->error('Shopify label purchase failed', [
                 'package_id' => $package->id,
                 'service_code' => $offer->serviceCode,
+                'purchase_may_exist' => $e->purchaseMayExist,
                 'error' => $e->getMessage(),
             ]);
+
+            if ($e->purchaseMayExist) {
+                throw $e;
+            }
 
             return ShipResponse::failure($e->getMessage());
         }
 
+        return $this->shipResponseFromLabel(
+            $package,
+            $request,
+            $label,
+            $carrierCode,
+            $serviceCode,
+            $labelService->dataSourceFor($package),
+            $offer,
+        );
+    }
+
+    /**
+     * Ask Shopify what became of an earlier blind purchase offer.
+     *
+     * Three stages, matching how much of the purchase reply arrived:
+     *
+     * - `purchase_reference` set (label GID) — re-read and download the label
+     *   we already own, or throw {@see LabelNotRecoverableException} when
+     *   Shopify no longer returns it.
+     * - `shopify_purchase_result_id` in `purchase_context` — keep polling the
+     *   in-flight purchase; `PURCHASED` ships the package, `PURCHASE_FAILED`
+     *   settles the offer as declined, still pending returns null.
+     * - neither (unanswered mutation) — check the fulfillment order for an
+     *   unrecorded live fulfillment. One found proves a label exists and throws
+     *   {@see LabelNotRecoverableException} with its tracking number; none
+     *   found proves nothing because Shopify buys asynchronously, so null
+     *   keeps the package blocked.
+     *
+     * @throws LabelNotRecoverableException
+     */
+    public function recoverPurchase(ShipRequest $request): ?ShipResponse
+    {
+        $offer = $request->offer;
+        $blindOffer = $request->blindOffer;
+        $package = $request->packageId ? Package::with('shipment.dataSource')->find($request->packageId) : null;
+
+        if (! $offer || ! $blindOffer || ! $package) {
+            return null;
+        }
+
+        $labelService = app(ShopifyShippingLabelService::class);
+        $dataSource = $labelService->dataSourceForOffer($offer);
+
+        if (! $dataSource) {
+            return null;
+        }
+
+        [$carrierCode, $serviceCode] = $this->splitServiceCode($blindOffer->serviceCode);
+
+        // Stage 3: Shopify already sold a label and returned its GID.
+        if (filled($offer->purchase_reference)) {
+            try {
+                $label = $labelService->recoverPurchasedLabel($dataSource, $offer->purchase_reference, $package);
+            } catch (LabelNotRecoverableException $e) {
+                throw $e;
+            } catch (\Throwable $e) {
+                logger()->warning('Could not re-download a purchased Shopify label', [
+                    'package_id' => $package->id,
+                    'offer' => $offer->public_id,
+                    'shipping_label_id' => $offer->purchase_reference,
+                    'error' => $e->getMessage(),
+                ]);
+
+                return null;
+            }
+
+            return $this->shipResponseFromLabel($package, $request, $label, $carrierCode, $serviceCode, $dataSource, $blindOffer);
+        }
+
+        // Stage 2: Shopify accepted the mutation and gave a result ID to poll.
+        $resultId = $offer->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null;
+
+        if (filled($resultId)) {
+            try {
+                $label = $labelService->resumePurchase($dataSource, (string) $resultId, $offer);
+            } catch (ShopifyLabelPurchaseException $e) {
+                if (! $e->purchaseMayExist) {
+                    return ShipResponse::failure($e->getMessage());
+                }
+
+                logger()->info('Shopify label purchase is still in flight or could not be downloaded yet', [
+                    'package_id' => $package->id,
+                    'offer' => $offer->public_id,
+                    'purchase_result_id' => $resultId,
+                    'error' => $e->getMessage(),
+                ]);
+
+                return null;
+            } catch (\Throwable $e) {
+                logger()->warning('Could not poll an in-flight Shopify label purchase', [
+                    'package_id' => $package->id,
+                    'offer' => $offer->public_id,
+                    'purchase_result_id' => $resultId,
+                    'error' => $e->getMessage(),
+                ]);
+
+                return null;
+            }
+
+            return $this->shipResponseFromLabel($package, $request, $label, $carrierCode, $serviceCode, $dataSource, $blindOffer);
+        }
+
+        // Stage 1: mutation left with no reply. Shopify cannot be asked to
+        // recover a purchase without its result ID; we can only check whether
+        // an unrecorded fulfillment appeared on the order.
+        $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($offer, $package);
+
+        if (! $fulfillmentOrderId) {
+            return null;
+        }
+
+        try {
+            $unrecorded = $labelService->unrecordedFulfillment($package, $dataSource, $fulfillmentOrderId, $offer->consumed_at);
+        } catch (\Throwable $e) {
+            logger()->warning('Could not ask Shopify about an unanswered label purchase', [
+                'package_id' => $package->id,
+                'offer' => $offer->public_id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        if ($unrecorded !== null) {
+            $trackingNumber = $unrecorded['trackingInfo'][0]['number'] ?? null;
+
+            logger()->error('Shopify holds a fulfillment for a label purchase whose reply never arrived', [
+                'package_id' => $package->id,
+                'offer' => $offer->public_id,
+                'fulfillment_id' => $unrecorded['id'] ?? null,
+                'tracking_number' => $trackingNumber,
+            ]);
+
+            if (filled($trackingNumber)) {
+                app(OfferStore::class)->recordReportedTrackingNumber($offer, (string) $trackingNumber);
+            }
+
+            throw new LabelNotRecoverableException(
+                'Shopify shows the order fulfilled'
+                .(filled($trackingNumber) ? " with tracking number {$trackingNumber}" : '')
+                .', which PolyBag did not record. Print or void that label in the Shopify admin.'
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * @throws ShopifyLabelPurchaseException when the label carries no tracking number
+     */
+    private function shipResponseFromLabel(
+        Package $package,
+        ShipRequest $request,
+        ShopifyPurchasedLabel $label,
+        ?string $carrierCode,
+        ?string $serviceCode,
+        ?DataSource $dataSource,
+        BlindPurchaseOffer $offer,
+    ): ShipResponse {
         if (! $label->trackingNumber) {
-            return ShipResponse::failure('Shopify bought the label but returned no tracking number.');
+            throw new ShopifyLabelPurchaseException(
+                'Shopify bought the label but returned no tracking number.',
+                purchaseMayExist: true,
+            );
         }
 
         $carrier = self::carrierNameFor($label->trackingCompany ?? $carrierCode);
@@ -555,7 +699,7 @@ class ShopifyAdapter implements BlindPurchaseSource
             // one of ours — so the provenance is the data source the shipment
             // came from, which purchasing has just proved resolves.
             postageSource: PostageSource::PostageDataSource,
-            postageDataSourceId: $labelService->dataSourceFor($package)?->id,
+            postageDataSourceId: $dataSource?->id,
             sourceLabelReference: $label->shippingLabelId,
             metadata: array_filter([
                 'shopify_shipping_label_id' => $label->shippingLabelId,

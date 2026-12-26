@@ -3,7 +3,9 @@
 use App\Contracts\PackageLabelWorkflow;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\PackageLabels\LabelVoidResult;
+use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
 use App\DataTransferObjects\PackageShipping\PackageShippingResult;
+use App\DataTransferObjects\Shipping\RateResponse;
 use App\Enums\AuditAction;
 use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
@@ -15,7 +17,6 @@ use App\Filament\Resources\PackageResource;
 use App\Filament\Resources\PackageResource\Pages\ListPackages;
 use App\Filament\Resources\PackageResource\Pages\ViewPackage;
 use App\Filament\Support\ResolveUnaccountedPurchaseAction;
-use App\Filament\Support\ResolveUnansweredShopifyPurchaseAction;
 use App\Filament\Widgets\ExceptionsWidget;
 use App\Models\AuditLog;
 use App\Models\CarrierService;
@@ -34,6 +35,8 @@ use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
+use Saloon\Http\Faking\MockResponse;
+use Saloon\Laravel\Facades\Saloon;
 
 /**
  * Issue `postage-source-split/16`: a person resolves a purchase nothing
@@ -627,53 +630,163 @@ it('keeps Amazon\'s shipment and carrier identifiers on a label recorded by hand
         ->and($package->labels()->sole()->source_label_reference)->toBe('amzn-shipment-123');
 });
 
-// A Shopify purchase keeps no offer. One whose reply never arrived is marked
-// on the package, and Shopify cannot be asked about it, so it stands until a
-// manager says no label was bought.
+// A Shopify purchase writes a purchase-time ShippingOffer so it flows through
+// the same Exceptions count, Packages filter, and package-page callout as
+// every other postage source.
 
-function shopifyNothingWasBought(): TestAction
+function strandedShopifyOffer(Package $package, array $attributes = []): ShippingOffer
 {
-    return TestAction::make('shopifyNothingWasBought')->schemaComponent(ResolveUnansweredShopifyPurchaseAction::CALLOUT_KEY, 'infolist');
+    $source = createShopifyDataSource();
+
+    return ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'consumed_at' => now()->subHour(),
+        ...$attributes,
+    ]);
 }
 
-function packageWithUnansweredShopifyAttempt(): Package
-{
-    $package = unshippedPackage();
-    $package->update(['metadata' => [
-        ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY => now()->subHour()->toIso8601String(),
-    ]]);
-
-    return $package;
-}
-
-it('shows an unanswered Shopify purchase on the package page, and lets a manager record that nothing was bought', function (): void {
+it('shows an unanswered Shopify purchase in the unified callout, counts it in Exceptions, and lets a manager record that nothing was bought', function (): void {
+    Cache::flush();
     $package = unshippedPackage();
     $manager = User::factory()->manager()->create();
 
     $this->actingAs($manager);
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
-        ->assertDontSee('Unanswered Shopify Label Purchase');
+        ->assertDontSee('Unfinished Label Purchase');
 
-    $package = packageWithUnansweredShopifyAttempt();
+    strandedShopifyOffer($package);
+
+    expect(resolver()->packagesNeedingAPersonCount())->toBe(1);
+
+    Livewire::test(ListPackages::class)
+        ->filterTable('unresolved_purchase', true)
+        ->assertCanSeeTableRecords([$package]);
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
-        ->assertSee('Unanswered Shopify Label Purchase')
-        ->assertActionVisible(shopifyNothingWasBought())
-        ->callAction(shopifyNothingWasBought(), ['note' => 'Order is unfulfilled in the admin.'])
+        ->assertSee('Unfinished Label Purchase')
+        ->assertSee('Check the order in the Shopify admin')
+        ->assertActionHidden(askAgain())
+        ->assertActionVisible(recordWhatWasFound())
+        ->callAction(recordWhatWasFound(), ['note' => 'Order is unfulfilled in the admin.'])
         ->assertNotified('Recorded: no label');
 
-    expect($package->fresh()->metadata ?? [])->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY)
+    expect(ShippingOffer::query()->unaccounted()->count())->toBe(0)
         ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
         ->and(AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->value('user_id'))->toBe($manager->id);
 });
 
+it('offers Ask Shopify again when an in-flight Shopify purchase holds a result ID', function (): void {
+    $package = unshippedPackage();
+    strandedShopifyOffer($package, [
+        'purchase_context' => [ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1'],
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->assertSee('Unfinished Label Purchase')
+        ->assertActionVisible(askAgain())
+        ->assertActionVisible(recordWhatWasFound());
+});
+
+it('refuses to record a Shopify blind purchase label by hand', function (): void {
+    $package = unshippedPackage();
+    $offer = strandedShopifyOffer($package);
+
+    expect(fn (): Package => resolver()->recordLabel($offer, '9400111899223456789012', User::factory()->manager()->create()))
+        ->toThrow(PurchaseNotResolvableException::class, 'Shopify labels cannot be recorded or voided by hand');
+});
+
 it('does not offer a shipper the way out of an unanswered Shopify purchase', function (): void {
-    $package = packageWithUnansweredShopifyAttempt();
+    $package = unshippedPackage();
+    strandedShopifyOffer($package);
 
     $this->actingAs(User::factory()->create(['role' => Role::Packer]));
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
-        ->assertSee('Unanswered Shopify Label Purchase')
-        ->assertActionHidden(shopifyNothingWasBought());
+        ->assertSee('Unfinished Label Purchase')
+        ->assertSee('A manager needs to settle this')
+        ->assertActionHidden(askAgain())
+        ->assertActionHidden(recordWhatWasFound());
+});
+
+it('blocks buying a direct-carrier label while a Shopify purchase on the package is unaccounted for', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $package = unshippedPackage();
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'consumed_at' => now()->subMinutes(5),
+    ]);
+
+    $uspsOffer = ShippingOffer::factory()->direct()->quotedFor($package)->create([
+        'package_id' => $package->id,
+    ]);
+
+    Saloon::fake([
+        MockResponse::make([
+            'data' => [
+                'nodes' => [[
+                    'id' => 'gid://shopify/FulfillmentOrder/12345',
+                    'fulfillments' => ['pageInfo' => ['hasNextPage' => false, 'endCursor' => null], 'nodes' => []],
+                ]],
+            ],
+        ]),
+    ]);
+
+    $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(
+        selectedRate: new RateResponse('USPS', 'PRIORITY_MAIL', 'Priority Mail', 8.40, offerId: $uspsOffer->public_id),
+    ));
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe(PackageShippingResult::UNFINISHED_PURCHASE)
+        ->and($uspsOffer->refresh()->consumed_at)->toBeNull()
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
+it('lets a manager clear a confirmed Shopify label once Shopify confirms it was voided in the admin', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $package = unshippedPackage();
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    $offer = ShippingOffer::factory()->priceless()->consumed()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+    ]);
+
+    Saloon::fake([
+        MockResponse::make([
+            'data' => [
+                'nodes' => [[
+                    'id' => 'gid://shopify/FulfillmentOrder/12345',
+                    'fulfillments' => [
+                        'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+                        'nodes' => [[
+                            'id' => 'gid://shopify/Fulfillment/9',
+                            'status' => 'CANCELLED',
+                            'displayStatus' => 'LABEL_VOIDED',
+                            'trackingInfo' => [['number' => '9400111899223197428490', 'company' => 'USPS', 'url' => null]],
+                        ]],
+                    ],
+                ]],
+            ],
+        ]),
+    ]);
+
+    resolver()->recordNothingBought($offer, User::factory()->manager()->create(), 'Voided in Shopify admin');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
+        ->and(ShippingOffer::query()->unaccounted()->exists())->toBeFalse();
 });

@@ -4,13 +4,13 @@ namespace App\Services\PostageSources;
 
 use App\DataTransferObjects\PostageSources\OfferDraft;
 use App\DataTransferObjects\PostageSources\OfferRedemption;
+use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\ShippingRulePlan;
 use App\Enums\OfferRejection;
-use App\Enums\PackageStatus;
+use App\Enums\PostageSource;
 use App\Enums\SourceEnvironment;
 use App\Models\Package;
 use App\Models\ShippingOffer;
-use App\Services\Carriers\ShopifyAdapter;
 use Illuminate\Database\Eloquent\Collection;
 
 /**
@@ -85,6 +85,44 @@ class OfferStore
             'quote_fingerprint' => $draft->quoteFingerprint,
             'carrier_account_fingerprint' => $draft->carrierAccountFingerprint,
         ]);
+    }
+
+    /**
+     * Issue and immediately consume a purchase-time offer for a blind purchase.
+     *
+     * A blind purchase has no quote-time offer (ADR-0003 decision 6), so its
+     * offer row is created at the one-way door — under the package and blind
+     * purchase locks, right before the purchase mutation leaves — so recovery,
+     * cleanup protection, sibling-package checks, and by-hand resolution all
+     * share one store across every postage source.
+     *
+     * @param  array<string, mixed>|null  $declaredCustomsTerms
+     */
+    public function issueAndRedeemBlind(
+        Package $package,
+        BlindPurchaseOffer $blindOffer,
+        ?array $declaredCustomsTerms = null,
+    ): ShippingOffer {
+        $offer = ShippingOffer::create([
+            'package_id' => $package->id,
+            'postage_source' => PostageSource::PostageDataSource,
+            'postage_data_source_id' => $blindOffer->postageDataSourceId,
+            'carrier' => $blindOffer->source,
+            'carrier_id' => $blindOffer->carrierId,
+            'service_code' => $blindOffer->serviceCode,
+            'carrier_service_id' => null,
+            'service_name' => $blindOffer->selectionLabel,
+            'price' => null,
+            'currency' => null,
+            'environment' => SourceEnvironment::current(),
+        ]);
+
+        $offer->forceFill([
+            'consumed_at' => now(),
+            'declared_customs_terms' => $declaredCustomsTerms,
+        ])->save();
+
+        return $offer->refresh();
     }
 
     /**
@@ -253,6 +291,45 @@ class OfferStore
     }
 
     /**
+     * Settle an unaccounted blind purchase after verifying no active label
+     * exists at the source (e.g. unanswered, or voided in the Shopify admin
+     * before PolyBag ever saved a Label for it).
+     */
+    public function recordSettledWithoutLabel(ShippingOffer $offer, string $reason): void
+    {
+        ShippingOffer::query()
+            ->whereKey($offer->id)
+            ->whereNull('purchase_failed_at')
+            ->update([
+                'purchase_failed_at' => now(),
+                'purchase_failure_reason' => mb_substr($reason, 0, 255),
+            ]);
+
+        $offer->refresh();
+    }
+
+    /**
+     * Merge keys into the encrypted `purchase_context`, optionally dropping
+     * superseded keys (such as dropping a Shopify purchase-result ID once a
+     * label ID replaces it).
+     *
+     * @param  array<string, mixed>  $values
+     * @param  list<string>  $removeKeys
+     */
+    public function updatePurchaseContext(ShippingOffer $offer, array $values, array $removeKeys = []): void
+    {
+        $offer->refresh();
+
+        $context = collect([...($offer->purchase_context ?? []), ...$values])
+            ->except($removeKeys)
+            ->all();
+
+        $offer->forceFill([
+            'purchase_context' => $context === [] ? null : $context,
+        ])->save();
+    }
+
+    /**
      * Keep a tracking number the source reported in a reply nobody could read.
      *
      * Not a resolution, and deliberately not `purchase_reference`: that would
@@ -312,35 +389,22 @@ class OfferStore
      * package. The offer rows it looks at cascade with the package, so a
      * delete would destroy the only evidence the purchase was ever attempted,
      * and the next attempt would buy again with nothing to ask the source
-     * about (`project-review/01`).
-     *
-     * A blind purchase has no offer, so its record is the Shopify markers on
-     * the package itself. Read from the database, not the model passed in:
-     * the adapter writes them through its own copy of the package
-     * (`release-polish/02`).
+     * about (`project-review/01`, `release-polish/02`).
      */
     public function hasUnresolvedPurchase(Package $package): bool
     {
         return $this->awaitingPurchaseConfirmation($package)->isNotEmpty()
-            || $this->boughtButUnrecorded($package)->isNotEmpty()
-            || $this->holdsBlindPurchase($package);
-    }
-
-    private function holdsBlindPurchase(Package $package): bool
-    {
-        return ShopifyAdapter::whereHoldsPurchase(
-            Package::query()->whereKey($package->id)->where('status', '!=', PackageStatus::Shipped),
-        )->exists();
+            || $this->boughtButUnrecorded($package)->isNotEmpty();
     }
 
     /**
      * Offers the source confirmed selling, whose Label was never saved.
      *
      * Some adapters stamp `purchase_reference` the moment the source confirms
-     * — Amazon does, so a later failure can never read as "nothing bought" —
-     * and that stamp survives when saving the Label then fails. Such an offer
-     * is resolved but not recorded: without this, the next attempt would find
-     * nothing unresolved and buy a second label.
+     * — Amazon and Shopify do, so a later failure can never read as "nothing
+     * bought" — and that stamp survives when saving the Label then fails. Such
+     * an offer is resolved but not recorded: without this, the next attempt
+     * would find nothing unresolved and buy a second label.
      *
      * Told apart from a recorded purchase by the Label itself, which is written
      * in the same attempt that spends the offer: no Label row for the package
@@ -357,6 +421,7 @@ class OfferStore
             ->where('package_id', $package->id)
             ->whereNotNull('consumed_at')
             ->whereNotNull('purchase_reference')
+            ->whereNull('purchase_failed_at')
             ->withoutRecordedLabel()
             ->orderBy('consumed_at')
             ->get();

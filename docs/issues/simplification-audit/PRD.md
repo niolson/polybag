@@ -41,9 +41,12 @@ Only `BatchLabelService` and `ProductCatalogSync` warranted follow-up in `01`.
 2. `02-dead-and-shadow-address-validation.md` (`done`) — Removed unused UPS validator,
    FedEx shadow A/B validation scaffolding, and `ValidationQualityReport` CLI command
    (kept live FedEx validation and `address_changed_at` chain-resumption tracking)
-3. `03-purchase-recovery-and-offer-guards.md` (`needs-triage`) — Parallel
-   unanswered-purchase recovery paths between `OfferStore`/`UnresolvedPurchaseResolver`
-   and `ShopifyShippingLabelService`
+3. `03-purchase-recovery-and-offer-guards.md` (`done`) — Folded Shopify's unanswered,
+   in-flight, and unrecorded purchase tracking into purchase-time `shipping_offers` +
+   `RecoversUnresolvedPurchase` + `UnresolvedPurchaseResolver`, removing
+   `ResolveUnansweredShopifyPurchaseAction` and the parallel `packages.metadata` attempt
+   track (fixing cross-carrier blocking, Exceptions/filter visibility, and stuck-purchase
+   recovery); kept existing offer guards as justified
 4. `04-pack-slip-receipts-and-staged-runs.md` (`wontfix`) — 220 self-contained lines;
    signed receipts preserve late-ack timestamp ordering
 5. `05-shopify-service-inference.md` (`needs-triage`, parked) — Wait for real Shopify

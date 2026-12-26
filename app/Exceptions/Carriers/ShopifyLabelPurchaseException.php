@@ -12,8 +12,14 @@ use Throwable;
  */
 class ShopifyLabelPurchaseException extends CarrierException
 {
-    public function __construct(string $message, ?Throwable $previous = null)
-    {
+    /**
+     * @param  bool  $purchaseMayExist  True when Shopify may have started or completed buying the label (timeout, internal error, polling gave up, or download failed), so the offer must stay unresolved rather than settling as declined.
+     */
+    public function __construct(
+        string $message,
+        ?Throwable $previous = null,
+        public readonly bool $purchaseMayExist = false,
+    ) {
         parent::__construct('Shopify', $message, $previous);
     }
 }

@@ -2,6 +2,8 @@
 
 use App\Contracts\BlindPurchaseSource;
 use App\Contracts\CarrierAdapterInterface;
+use App\Contracts\PackageShippingWorkflow;
+use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
 use App\DataTransferObjects\Shipping\BlindPurchaseOffer;
 use App\DataTransferObjects\Shipping\RateRequest;
 use App\DataTransferObjects\Shipping\RateResponse;
@@ -13,6 +15,8 @@ use App\Enums\PostageSource;
 use App\Enums\PostageSourceKind;
 use App\Enums\Role;
 use App\Enums\VoidReason;
+use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
+use App\Exceptions\LabelNotRecoverableException;
 use App\Exceptions\PurchaseNotResolvableException;
 use App\Exceptions\ShopifyDeclaredWeightException;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
@@ -21,11 +25,15 @@ use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Package;
 use App\Models\Shipment;
+use App\Models\ShippingMethod;
+use App\Models\ShippingMethodPostageSource;
+use App\Models\ShippingOffer;
 use App\Models\SourceServiceMapping;
 use App\Models\User;
 use App\Services\Carriers\ShopifyAdapter;
 use App\Services\PackageShipping\PurchaseLock;
 use App\Services\PostageSources\OfferStore;
+use App\Services\PostageSources\UnresolvedPurchaseResolver;
 use App\Services\ServiceInference\ServiceInferrer;
 use App\Services\ShopifyShippingLabelService;
 use Illuminate\Support\Facades\Http;
@@ -159,14 +167,18 @@ it('still advertises when the shipment\'s other label was voided', function (): 
 it('advertises nothing while a sibling package holds a label bought by an earlier attempt', function (): void {
     // The dangerous case, and the one status alone misses: Shopify has sold the
     // label and the shop has been charged, but the download failed, so the
-    // sibling is still `Unshipped`. The marker is the only evidence.
+    // sibling is still `Unshipped`. The unaccounted offer is the evidence.
     seedShopifyCarrierServices();
     $package = shopifyPackage();
     allowBlindPurchase($package);
-    Package::factory()->create([
+    $sibling = Package::factory()->create([
         'shipment_id' => $package->shipment_id,
         'status' => PackageStatus::Unshipped,
-        'metadata' => ['shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/1'],
+    ]);
+    ShippingOffer::factory()->priceless()->consumed()->create([
+        'package_id' => $sibling->id,
+        'postage_data_source_id' => $package->shipment->data_source_id,
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
     ]);
 
     expect($this->adapter->blindPurchaseOffers(RateRequest::fromPackage($package), ['auto']))->toBeEmpty();
@@ -178,10 +190,14 @@ it('advertises nothing while a sibling package has a purchase still in flight', 
     seedShopifyCarrierServices();
     $package = shopifyPackage();
     allowBlindPurchase($package);
-    Package::factory()->create([
+    $sibling = Package::factory()->create([
         'shipment_id' => $package->shipment_id,
         'status' => PackageStatus::Unshipped,
-        'metadata' => ['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1'],
+    ]);
+    ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $sibling->id,
+        'postage_data_source_id' => $package->shipment->data_source_id,
+        'purchase_context' => [ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1'],
     ]);
 
     expect($this->adapter->blindPurchaseOffers(RateRequest::fromPackage($package), ['auto']))->toBeEmpty();
@@ -923,6 +939,7 @@ it('keeps the metadata a package already carried when recording a Shopify label'
 it('keeps a purchase that Shopify completed when the label download fails', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package);
 
     Saloon::fake([
         MockResponse::make(purchaseAccepted()),
@@ -930,18 +947,22 @@ it('keeps a purchase that Shopify completed when the label download fails', func
     ]);
     Http::fake(['*' => Http::response('gone', 500)]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(fn (ShopifyLabelPurchaseException $e): bool => $e->purchaseMayExist);
 
-    // Shopify charged for this label and created the fulfillment. Losing the
-    // ID here would mean paying twice to ship one parcel.
-    expect($response->success)->toBeFalse()
-        ->and($package->refresh()->metadata['shopify_shipping_label_id'])->toBe('gid://shopify/ShippingLabel/1')
-        ->and($package->metadata['shopify_label_document_url'])->not->toBeNull();
+    // Shopify charged for this label and created the fulfillment. Keeping its
+    // ID on the offer ensures the next attempt recovers it rather than paying twice.
+    $offer->refresh();
+    expect($offer->purchase_reference)->toBe('gid://shopify/ShippingLabel/1')
+        ->and($offer->purchase_context[ShopifyShippingLabelService::LABEL_DOCUMENT_URL_KEY] ?? null)->not->toBeNull()
+        ->and($offer->purchase_context)->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY)
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package))->toBeTrue();
 });
 
 it('records the purchase before polling, so a timeout leaves something to resume', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package);
     config(['services.shopify.label_poll_attempts' => 1, 'services.shopify.label_poll_interval_ms' => 0]);
 
     Saloon::fake([
@@ -953,41 +974,51 @@ it('records the purchase before polling, so a timeout leaves something to resume
         ]]]),
     ]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(fn (ShopifyLabelPurchaseException $e): bool => $e->purchaseMayExist);
 
-    // Shopify is buying a label right now. Without this marker the retry would
-    // send a second purchase mutation.
-    expect($response->success)->toBeFalse()
-        ->and($package->refresh()->metadata['shopify_purchase_result_id'])
-        ->toBe('gid://shopify/ShippingLabelPurchaseResult/1');
+    // Shopify is buying a label right now. Without this on the offer, a retry
+    // would send a second purchase mutation.
+    expect($offer->refresh()->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null)
+        ->toBe('gid://shopify/ShippingLabelPurchaseResult/1')
+        ->and($offer->purchase_context[ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY] ?? null)
+        ->toBe('gid://shopify/FulfillmentOrder/12345')
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package))->toBeTrue();
 });
 
 it('resumes an in-flight purchase rather than buying a second label', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
-    $package->update(['metadata' => ['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1']]);
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_context' => [ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1'],
+    ]);
 
     Saloon::fake([MockResponse::make(purchasePurchased())]);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
 
-    expect($response->success)->toBeTrue()
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeTrue()
         ->and($response->trackingNumber)->toBe('9400111899223197428490');
 
     Saloon::assertSentCount(1);
     Saloon::assertSent(fn (GraphQL $request): bool => ! str_contains($request->body()->all()['query'], 'shippingLabelPurchase'));
 
     // Superseded by the label ID, so it can never be resumed a second time.
-    expect($package->refresh()->metadata)->not->toHaveKey('shopify_purchase_result_id');
+    $offer->refresh();
+    expect($offer->purchase_reference)->toBe('gid://shopify/ShippingLabel/1')
+        ->and($offer->purchase_context ?? [])->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY);
 });
 
 it('allows a fresh purchase after Shopify reports the job failed', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_context' => [ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1'],
+    ]);
 
     Saloon::fake([
-        MockResponse::make(purchaseAccepted()),
         MockResponse::make(['data' => ['node' => [
             'id' => 'gid://shopify/ShippingLabelPurchaseResult/1',
             'status' => 'PURCHASE_FAILED', 'done' => true,
@@ -996,25 +1027,30 @@ it('allows a fresh purchase after Shopify reports the job failed', function (): 
         ]]]),
     ]);
 
-    $this->adapter->createShipment(shopifyShipRequest($package));
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
 
-    // No label was bought, so nothing should be resumed on the next attempt.
-    expect($package->refresh()->metadata)->not->toHaveKey('shopify_purchase_result_id');
+    // Terminal failure returned as a failed ShipResponse so the workflow settles the offer.
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeFalse()
+        ->and($response->errorMessage)->toContain('The carrier is not available');
 });
 
 it('recovers the label already bought instead of buying a second one', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
-    $package->update(['metadata' => ['shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/1']]);
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+    ]);
 
     Saloon::fake([
         MockResponse::make(['data' => ['shippingLabel' => purchasePurchased()['data']['node']['shippingLabels'][0]]]),
     ]);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
 
-    expect($response->success)->toBeTrue()
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeTrue()
         ->and($response->trackingNumber)->toBe('9400111899223197428490')
         ->and(base64_decode($response->labelData))->toBe('LABEL-BYTES');
 
@@ -1028,15 +1064,14 @@ it('recovers the label already bought instead of buying a second one', function 
 it('refuses to buy again when a bought label can no longer be read', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
-    $package->update(['metadata' => ['shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/1']]);
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+    ]);
 
     Saloon::fake([MockResponse::make(['data' => ['shippingLabel' => null]])]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
-
-    expect($response->success)->toBeFalse()
-        ->and($response->errorMessage)->toContain('already bought')
-        ->and($response->errorMessage)->toContain('Check the order in Shopify');
+    expect(fn () => $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(LabelNotRecoverableException::class, 'already bought');
 });
 
 /**
@@ -1267,19 +1302,28 @@ function purchaseMutationsSent(): int
         ->count();
 }
 
-function packageWithUnansweredAttempt(int $secondsAgo): Package
+function packageWithUnansweredAttempt(int $secondsAgo): array
 {
-    $package = shopifyPackage();
-    $package->update(['metadata' => [
-        ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY => now()->subSeconds($secondsAgo)->toIso8601String(),
-    ]]);
+    $method = ShippingMethod::factory()->create();
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
+    $package = shopifyPackage(['shipping_method_id' => $method->id]);
+    allowBlindPurchase($package);
 
-    return $package;
+    $offer = ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $package->shipment->data_source_id,
+        'service_code' => 'auto',
+        'service_name' => ShopifyAdapter::AUTO_SELECTION_LABEL,
+        'consumed_at' => now()->subSeconds($secondsAgo),
+    ]);
+
+    return [$package, $offer];
 }
 
 it('sends the purchase once, and keeps a record of an attempt Shopify never answered', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package);
 
     // Were the mutation retried, the second reply would buy a second label.
     Saloon::fake([
@@ -1288,26 +1332,37 @@ it('sends the purchase once, and keeps a record of an attempt Shopify never answ
         MockResponse::make(purchasePurchased()),
     ]);
 
-    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package)))
+    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package, offer: $offer)))
         ->toThrow(ServerException::class);
 
     expect(purchaseMutationsSent())->toBe(1)
-        ->and($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY)
+        ->and($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue()
         // So no cleanup path deletes the package.
         ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeTrue();
 });
 
 it('keeps no attempt once Shopify answers, with a purchase or with a refusal', function (array $replies, bool $bought): void {
     seedShopifyCarrierServices();
-    $package = shopifyPackage();
+    $method = ShippingMethod::factory()->create();
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
+    $package = shopifyPackage(['shipping_method_id' => $method->id]);
+    allowBlindPurchase($package);
 
     Saloon::fake($replies);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+    ));
 
-    expect($response->success)->toBe($bought)
-        ->and($package->fresh()->metadata ?? [])->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect($result->success)->toBe($bought)
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse();
 })->with([
     'bought' => fn (): array => [[MockResponse::make(purchaseAccepted()), MockResponse::make(purchasePurchased())], true],
     'validation error' => fn (): array => [[MockResponse::make(['data' => ['shippingLabelPurchase' => [
@@ -1320,27 +1375,39 @@ it('keeps no attempt once Shopify answers, with a purchase or with a refusal', f
 it('keeps the attempt when Shopify fails internally, which may be after it started buying', function (): void {
     seedShopifyCarrierServices();
     $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package);
 
     Saloon::fake([MockResponse::make(['errors' => [['message' => 'Internal error', 'extensions' => ['code' => 'INTERNAL_SERVER_ERROR']]]])]);
 
-    expect($this->adapter->createShipment(shopifyShipRequest($package))->success)->toBeFalse()
-        ->and($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(fn (ShopifyLabelPurchaseException $e): bool => $e->purchaseMayExist);
+
+    expect($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package))->toBeTrue();
 });
 
 it('does not buy again after an unanswered attempt, however old, while Shopify shows no label', function (int $secondsAgo, array $fulfillments): void {
     seedShopifyCarrierServices();
-    $package = packageWithUnansweredAttempt($secondsAgo);
+    [$package, $offer] = packageWithUnansweredAttempt($secondsAgo);
 
     // Shopify promises no time by which a pending purchase ends, so an empty
     // lookup settles nothing at any age.
     Saloon::fake([MockResponse::make(fulfillmentLookup($fulfillments))]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+    ));
 
-    expect($response->success)->toBeFalse()
-        ->and($response->errorMessage)->toContain('may still be buying')
+    expect($result->success)->toBeFalse()
+        ->and($result->message)->toContain('never heard back from Shopify')
         ->and(purchaseMutationsSent())->toBe(0)
-        ->and($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+        ->and($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
 })->with([
     'seconds old' => [20, []],
     'a day old' => [86400, []],
@@ -1354,35 +1421,51 @@ it('does not buy again after an unanswered attempt, however old, while Shopify s
 
 it('does not buy again when Shopify shows a label the unanswered attempt bought', function (): void {
     seedShopifyCarrierServices();
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
 
     Saloon::fake([MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()]))]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+    ));
 
-    expect($response->success)->toBeFalse()
-        ->and($response->errorMessage)->toContain('9400111899223197428490')
+    expect($result->success)->toBeFalse()
+        ->and($result->message)->toContain('9400111899223197428490')
         ->and(purchaseMutationsSent())->toBe(0)
-        ->and($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+        ->and($offer->refresh()->isKnownSold())->toBeTrue();
 });
 
 it('does not buy again when Shopify cannot be asked about an unanswered attempt', function (): void {
     seedShopifyCarrierServices();
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
 
     // The fulfillment order is no longer returned.
     Saloon::fake([MockResponse::make(['data' => ['nodes' => [null]]])]);
 
-    $response = $this->adapter->createShipment(shopifyShipRequest($package));
+    $result = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+    ));
 
-    expect($response->success)->toBeFalse()
+    expect($result->success)->toBeFalse()
         ->and(purchaseMutationsSent())->toBe(0)
-        ->and($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+        ->and($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
 });
 
 it('buys again once a person has recorded that the unanswered attempt bought nothing', function (): void {
     seedShopifyCarrierServices();
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
     $manager = User::factory()->create(['role' => Role::Manager]);
 
     Saloon::fake([
@@ -1392,9 +1475,9 @@ it('buys again once a person has recorded that the unanswered attempt bought not
     ]);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
-    app(ShopifyShippingLabelService::class)->recordUnansweredAttemptAsNotBought($package, $manager, 'Checked the order: unfulfilled.');
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, 'Checked the order: unfulfilled.');
 
-    expect($package->fresh()->metadata ?? [])->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
 
     $audit = AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->first();
 
@@ -1402,45 +1485,209 @@ it('buys again once a person has recorded that the unanswered attempt bought not
         ->and($audit->new_values['outcome'])->toBe('nothing_bought')
         ->and($audit->metadata['note'])->toBe('Checked the order: unfulfilled.');
 
-    expect($this->adapter->createShipment(shopifyShipRequest($package->fresh()))->success)->toBeTrue()
+    $result = app(PackageShippingWorkflow::class)->ship($package->fresh(), new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+    ));
+
+    expect($result->success)->toBeTrue()
         ->and(purchaseMutationsSent())->toBe(1);
 });
 
 it('refuses to record nothing bought while Shopify shows a label nothing records', function (): void {
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
 
     Saloon::fake([MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()]))]);
 
-    expect(fn () => app(ShopifyShippingLabelService::class)->recordUnansweredAttemptAsNotBought($package, User::factory()->create()))
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create()))
         ->toThrow(PurchaseNotResolvableException::class, '9400111899223197428490');
 
-    expect($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
 });
 
 it('takes a person\'s word that nothing was bought when Shopify cannot be asked', function (): void {
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
 
     Saloon::fake([MockResponse::make(['data' => ['nodes' => [null]]])]);
 
-    app(ShopifyShippingLabelService::class)->recordUnansweredAttemptAsNotBought($package, User::factory()->create());
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create());
 
-    expect($package->fresh()->metadata ?? [])->not->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
 });
 
 it('does not settle an unanswered attempt while a purchase holds the package', function (): void {
-    $package = packageWithUnansweredAttempt(secondsAgo: 600);
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
     $lock = PurchaseLock::for($package);
     $lock->get();
 
     try {
-        expect(fn () => app(ShopifyShippingLabelService::class)->recordUnansweredAttemptAsNotBought($package, User::factory()->create()))
+        expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create()))
             ->toThrow(PurchaseNotResolvableException::class);
     } finally {
         $lock->release();
     }
 
-    expect($package->fresh()->metadata)->toHaveKey(ShopifyShippingLabelService::PURCHASE_ATTEMPT_KEY);
+    expect($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
 });
+
+it('leaves nothing unresolved when buying fails before the purchase is sent', function (Closure $arrange): void {
+    seedShopifyCarrierServices();
+    $method = ShippingMethod::factory()->create();
+    ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
+    $package = $arrange();
+    $package->shipment->update(['shipping_method_id' => $method->id]);
+    allowBlindPurchase($package);
+
+    $result = app(PackageShippingWorkflow::class)->ship($package->fresh(), new PackageShippingRequest(
+        blindOffer: new BlindPurchaseOffer(
+            source: 'Shopify',
+            sourceLabel: 'Shopify Shipping',
+            serviceCode: 'auto',
+            selectionLabel: ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $package->shipment->data_source_id,
+        ),
+        hasReportPrinter: true,
+    ));
+
+    // An unsettled offer would block every carrier until a manager cleared it.
+    expect($result->success)->toBeFalse()
+        ->and(purchaseMutationsSent())->toBe(0)
+        ->and(ShippingOffer::query()->sole()->purchase_failed_at)->not->toBeNull()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse();
+})->with([
+    'declared weight cannot be read' => [function (): Package {
+        Saloon::fake([MockResponse::make(['errors' => 'Unauthorized'], 401)]);
+
+        return internationalShopifyPackage(5.0);
+    }],
+    'no access token' => [function (): Package {
+        Saloon::fake([MockResponse::make(purchaseAccepted())]);
+        Http::fake(['*' => Http::response('Unavailable', 503)]);
+
+        $package = shopifyPackage();
+        $source = $package->shipment->dataSource;
+        $source->update(['secret_settings' => collect($source->secret_settings)->except('oauth_access_token')->all()]);
+
+        return $package;
+    }],
+]);
+
+it('refuses to record nothing bought while Shopify may still finish, or has finished, the purchase', function (array $replies, string $message): void {
+    [$package, $offer] = packageWithAcceptedPurchase();
+
+    Saloon::fake($replies);
+
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create()))
+        ->toThrow(PurchaseNotResolvableException::class, $message);
+
+    expect($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
+})->with([
+    'still buying' => fn (): array => [[MockResponse::make(purchaseStatus('PENDING_PURCHASE')), MockResponse::make(fulfillmentLookup())], 'still buying'],
+    'bought, fulfillment not visible' => fn (): array => [[MockResponse::make(purchasePurchased()), MockResponse::make(fulfillmentLookup())], '9400111899223197428490'],
+    'bought and live' => fn (): array => [[MockResponse::make(purchasePurchased()), MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()]))], '9400111899223197428490'],
+    'cannot be asked' => fn (): array => [[MockResponse::make(['errors' => 'Unauthorized'], 401)], 'cannot say right now'],
+]);
+
+it('records nothing bought once Shopify says the accepted purchase left no label', function (array $replies): void {
+    [$package, $offer] = packageWithAcceptedPurchase();
+
+    // An import after a void has already moved the shipment to the replacement.
+    $package->shipment->update(['metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/99999']]);
+
+    Saloon::fake($replies);
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create());
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse();
+})->with([
+    'purchase failed' => fn (): array => [MockResponse::make(purchaseStatus('PURCHASE_FAILED'))],
+    'label voided in Shopify' => fn (): array => [
+        MockResponse::make(purchasePurchased()),
+        MockResponse::make(fulfillmentLookup([[...unrecordedShopifyFulfillment(), 'status' => 'CANCELLED', 'displayStatus' => 'LABEL_VOIDED']])),
+    ],
+]);
+
+it('does not take a fulfillment made before the attempt for the label it bought', function (): void {
+    seedShopifyCarrierServices();
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+    $earlier = [...unrecordedShopifyFulfillment(), 'createdAt' => now()->subDay()->toIso8601ZuluString()];
+
+    Saloon::fake([
+        MockResponse::make(fulfillmentLookup([$earlier])),
+        MockResponse::make(fulfillmentLookup([$earlier])),
+    ]);
+
+    expect($this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer)))->toBeNull()
+        ->and($offer->refresh()->isKnownSold())->toBeFalse();
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create());
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+});
+
+it('takes a fulfillment made after the attempt, or just before it by Shopify\'s clock, for its label', function (int $secondsAgo): void {
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+
+    Saloon::fake([MockResponse::make(fulfillmentLookup([
+        [...unrecordedShopifyFulfillment(), 'createdAt' => now()->subSeconds($secondsAgo)->toIso8601ZuluString()],
+    ]))]);
+
+    expect(fn () => $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(LabelNotRecoverableException::class, '9400111899223197428490');
+})->with(['after' => 590, 'clocks a minute apart' => 660]);
+
+it('records the fulfillment order before sending and checks it even after the shipment moves off it', function (): void {
+    seedShopifyCarrierServices();
+    $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package);
+
+    Saloon::fake([
+        MockResponse::make(['errors' => 'Service Unavailable'], 503),
+        MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()])),
+    ]);
+
+    expect(fn () => $this->adapter->createShipment(shopifyShipRequest($package, offer: $offer)))
+        ->toThrow(ServerException::class);
+
+    expect($offer->refresh()->purchase_context[ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY] ?? null)
+        ->toBe('gid://shopify/FulfillmentOrder/12345');
+
+    // Clear the shipment's fulfillment order ID, as repoint() does when no replacement exists.
+    $package->shipment->update(['metadata' => []]);
+
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create()))
+        ->toThrow(PurchaseNotResolvableException::class, '9400111899223197428490');
+});
+
+/** @return array{Package, ShippingOffer} */
+function packageWithAcceptedPurchase(): array
+{
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+    $offer->update(['purchase_context' => [
+        ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1',
+        ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345',
+    ]]);
+
+    return [$package, $offer];
+}
+
+/** @return array<string, mixed> */
+function purchaseStatus(string $status): array
+{
+    return ['data' => ['node' => [
+        'id' => 'gid://shopify/ShippingLabelPurchaseResult/1',
+        'status' => $status,
+        'done' => $status !== 'PENDING_PURCHASE',
+        'errors' => [],
+        'shippingLabels' => [],
+    ]]];
+}
 
 /** @return array<string, mixed> */
 function unrecordedShopifyFulfillment(): array
@@ -1482,14 +1729,26 @@ function shopifyPackage(array $shipmentAttributes = []): Package
     return Package::factory()->create(['shipment_id' => $shipment->id]);
 }
 
-function shopifyShipRequest(Package $package, string $serviceCode = 'auto'): ShipRequest
+function redeemedShopifyOffer(Package $package, array $attributes = []): ShippingOffer
+{
+    return ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $package->shipment->data_source_id,
+        'service_code' => 'auto',
+        'service_name' => ShopifyAdapter::AUTO_SELECTION_LABEL,
+        ...$attributes,
+    ]);
+}
+
+function shopifyShipRequest(Package $package, string $serviceCode = 'auto', ?ShippingOffer $offer = null): ShipRequest
 {
     return ShipRequest::fromPackageAndBlindOffer($package, new BlindPurchaseOffer(
         source: 'Shopify',
         sourceLabel: 'Shopify Shipping',
         serviceCode: $serviceCode,
         selectionLabel: $serviceCode === 'auto' ? "Shopify's choice" : 'USPS Ground Advantage',
-    ));
+        postageDataSourceId: $package->shipment->data_source_id,
+    ), shippingOffer: $offer);
 }
 
 /** @return array<string, mixed> */

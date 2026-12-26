@@ -7,23 +7,22 @@ use App\DataTransferObjects\Shipping\AddressData;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\DataTransferObjects\Shipping\ShopifyFulfillmentLookup;
 use App\DataTransferObjects\Shipping\ShopifyPurchasedLabel;
-use App\Enums\AuditAction;
-use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
-use App\Exceptions\PurchaseNotResolvableException;
+use App\Exceptions\LabelNotRecoverableException;
 use App\Exceptions\ShopifyDeclaredWeightException;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
 use App\Http\Integrations\Shopify\ShopifyConnector;
-use App\Models\AuditLog;
 use App\Models\Carrier;
 use App\Models\DataSource;
 use App\Models\Package;
-use App\Models\User;
+use App\Models\ShippingOffer;
 use App\Services\Carriers\ShopifyAdapter;
-use App\Services\PackageShipping\PurchaseLock;
+use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\PostageSourceResolver;
 use App\Services\ShipmentImport\Sources\ShopifySource;
+use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -86,6 +85,7 @@ class ShopifyShippingLabelService
         private readonly PostageSourceResolver $postageSourceResolver,
         private readonly ShopifyGoodsFingerprint $goods,
         private readonly StoreWriteGuard $storeWrites,
+        private readonly OfferStore $offerStore,
     ) {}
 
     /**
@@ -153,6 +153,7 @@ class ShopifyShippingLabelService
           id
           status
           displayStatus
+          createdAt
           inTransitAt
           deliveredAt
           estimatedDeliveryAt
@@ -340,25 +341,38 @@ class ShopifyShippingLabelService
     public const DECLARED_WEIGHT_TOLERANCE = 0.1;
 
     /**
-     * The package metadata key stamped just before the purchase mutation
-     * leaves, with the time it left.
-     *
-     * The mutation carries no idempotency key and its reply is the only place
-     * the purchase result ID appears, so a reply that never arrives would
-     * otherwise leave nothing saying a purchase may be running at Shopify.
-     * Cleared when Shopify answers that it started nothing, and replaced by
-     * the result ID when it answers that it did. With no answer it stands,
-     * and nothing is bought from Shopify for the package, until a person
-     * confirms no label was bought — see {@see refuseAfterUnansweredAttempt()}
-     * and {@see recordUnansweredAttemptAsNotBought()}.
+     * Keys stored inside {@see ShippingOffer::$purchase_context} while a
+     * Shopify purchase is in flight or awaiting label download.
      */
-    public const PURCHASE_ATTEMPT_KEY = 'shopify_purchase_attempted_at';
+    public const PURCHASE_RESULT_ID_KEY = 'shopify_purchase_result_id';
+
+    /**
+     * The fulfillment order a purchase attempt was made against. Kept before
+     * the mutation leaves because a void closes it and the next import moves
+     * the shipment to its replacement, while any fulfillment stays on this one.
+     */
+    public const FULFILLMENT_ORDER_ID_KEY = 'shopify_fulfillment_order_id';
+
+    public const LABEL_DOCUMENT_URL_KEY = 'shopify_label_document_url';
+
+    public const CUSTOMS_FORM_URL_KEY = 'shopify_customs_form_url';
+
+    /**
+     * How far this server's clock may run ahead of Shopify's before a
+     * fulfillment made after a purchase attempt would read as older than it.
+     */
+    private const CLOCK_SKEW_MINUTES = 5;
 
     /** Fulfillment states that mean the label PolyBag holds is no longer live. */
     private const VOIDED_STATES = ['LABEL_VOIDED', 'CANCELED', 'CANCELLED'];
 
     /**
      * Buy a label for the package's Shopify fulfillment order.
+     *
+     * Recovery of an earlier unanswered, in-flight, or unrecorded purchase runs
+     * through {@see ShopifyAdapter::recoverPurchase()} before a new purchase is
+     * attempted; this method issues a single new purchase mutation and stamps
+     * progress onto `$offer` as Shopify answers.
      *
      * @param  string|null  $carrierCode  Shopify carrier code, or null to let Shopify choose the rate
      * @param  string|null  $serviceCode  Carrier-defined service code, required when $carrierCode is given
@@ -371,6 +385,7 @@ class ShopifyShippingLabelService
         ShipRequest $request,
         ?string $carrierCode = null,
         ?string $serviceCode = null,
+        ?ShippingOffer $offer = null,
     ): ShopifyPurchasedLabel {
         $dataSource = $this->dataSourceFor($package);
 
@@ -388,54 +403,33 @@ class ShopifyShippingLabelService
             );
         }
 
-        $connector = ShopifyConnector::fromSettings(
-            array_merge($dataSource->settings ?? [], $dataSource->secret_settings ?? [])
-        );
-
-        // A purchase that Shopify completed but that failed on our side (a label
-        // download that 500s, a crash between the two) leaves the shop charged
-        // and the fulfillment created. Buying again would charge twice and be
-        // rejected anyway, so re-read the label we already own.
-        $recovered = $this->recoverPurchasedLabel($package, $connector);
-
-        if ($recovered) {
-            return $recovered;
-        }
-
-        // Shopify starts buying the moment the mutation is accepted, so a purchase
-        // whose polling timed out or died mid-flight is still running — or already
-        // done. Resume that result rather than issuing a second mutation.
-        $pendingResultId = $package->metadata['shopify_purchase_result_id'] ?? null;
-
-        if (filled($pendingResultId)) {
-            logger()->info('Resuming a Shopify label purchase left in flight', [
-                'package_id' => $package->id,
-                'purchase_result_id' => $pendingResultId,
-            ]);
-
-            return $this->awaitLabel($connector, (string) $pendingResultId, null, $package);
-        }
-
-        // An earlier mutation whose reply never arrived may have bought a
-        // label nothing here records. Shopify is asked before another leaves.
-        $attemptedAt = $package->metadata[self::PURCHASE_ATTEMPT_KEY] ?? null;
-
-        if (filled($attemptedAt)) {
-            throw $this->refuseAfterUnansweredAttempt($package, $dataSource, $fulfillmentOrderId);
-        }
-
         // Rating already withholds the offer, and the purchase re-derives it,
         // so this is the last word rather than the first: nothing reaches the
         // mutation below for a live store in Demo, whoever sent it
-        // (`live-store-demo/02`). Recovering or resuming a label already
-        // bought, above, buys nothing new.
+        // (`live-store-demo/02`).
         if (! $this->storeWrites->allowsWritesTo($dataSource)) {
             throw new ShopifyLabelPurchaseException(ShopifyAdapter::DEMO_LIVE_STORE_MESSAGE);
         }
 
-        $totalWeight = $this->totalWeightFor($package, $request, $connector, $fulfillmentOrderId);
+        // The offer is already claimed, and an unsettled one blocks every
+        // carrier. Whatever fails before the mutation is sent bought nothing,
+        // so it settles the offer.
+        try {
+            $connector = $this->connectorFor($dataSource);
 
-        $input = $this->buildPurchaseInput($fulfillmentOrderId, $request, $carrierCode, $serviceCode, $dataSource, $totalWeight);
+            // Fetches the access token now, not while sending the mutation,
+            // where failing to get one would read as an unanswered purchase.
+            $connector->headers();
+
+            $totalWeight = $this->totalWeightFor($package, $request, $connector, $fulfillmentOrderId);
+            $input = $this->buildPurchaseInput($fulfillmentOrderId, $request, $carrierCode, $serviceCode, $dataSource, $totalWeight);
+        } catch (\Throwable $e) {
+            if ($offer !== null) {
+                $this->offerStore->recordFailure($offer, $e->getMessage());
+            }
+
+            throw $e;
+        }
 
         // Sent once. The connector retries a failed request, and this one
         // has no idempotency key: a retry after a lost reply is a second
@@ -443,31 +437,33 @@ class ShopifyShippingLabelService
         $mutation = new GraphQL(self::PURCHASE_MUTATION, ['input' => $input]);
         $mutation->tries = 1;
 
-        // Before it leaves: from here until Shopify answers, a purchase may
-        // be running that only this marker records.
-        $this->rememberPurchaseAttempt($package);
+        // Keep which fulfillment order this attempt targeted before it leaves,
+        // so unanswered-attempt recovery and by-hand clearing still ask the
+        // right one if an import later moves or clears the shipment's ID.
+        if ($offer !== null) {
+            $this->offerStore->updatePurchaseContext($offer, [
+                self::FULFILLMENT_ORDER_ID_KEY => $fulfillmentOrderId,
+            ]);
+        }
 
         try {
             // Sent once, a failed reply comes back rather than thrown.
             $json = $connector->send($mutation)->throw()->json();
         } catch (RequestException $e) {
             // A 4xx is Shopify refusing the request before running it. A
-            // timeout (408) or a 5xx may have run it, so the marker stays.
-            if ($e->getResponse()->clientError() && $e->getResponse()->status() !== 408) {
-                $this->forgetPurchaseAttempt($package);
+            // timeout (408) or a 5xx may have run it, so the offer stays
+            // unresolved for recovery / by-hand resolution.
+            if ($offer !== null && $e->getResponse()->clientError() && $e->getResponse()->status() !== 408) {
+                $this->offerStore->recordFailure($offer, $e->getMessage());
             }
 
             throw $e;
         }
 
         // A reply that says nothing was started settles the attempt. An
-        // internal error is not that reply: Shopify may have started before
-        // failing.
-        if ($this->refusedBeforeRunning($json)) {
-            $this->forgetPurchaseAttempt($package);
-        }
-
-        $this->assertNoGraphQLErrors($json);
+        // internal error or timeout is not that reply: Shopify may have
+        // started before failing.
+        $this->assertNoGraphQLErrors($json, purchaseMayExist: ! $this->refusedBeforeRunning($json));
 
         $payload = $json['data']['shippingLabelPurchase'] ?? [];
 
@@ -479,14 +475,112 @@ class ShopifyShippingLabelService
         $resultId = $result['id'] ?? null;
 
         if (! $resultId) {
-            throw new ShopifyLabelPurchaseException('Shopify accepted the label purchase but returned no result to track it with.');
+            throw new ShopifyLabelPurchaseException(
+                'Shopify accepted the label purchase but returned no result to track it with.',
+                purchaseMayExist: true,
+            );
         }
 
         // Persist before the first poll: from here on Shopify owns a purchase we
         // would otherwise have no way to find again.
-        $this->rememberPurchaseResult($package, (string) $resultId);
+        if ($offer !== null) {
+            $this->rememberPurchaseResult($offer, (string) $resultId, $fulfillmentOrderId);
+        }
 
-        return $this->awaitLabel($connector, $resultId, $result, $package);
+        return $this->awaitLabel($connector, (string) $resultId, $result, $offer);
+    }
+
+    /**
+     * Resume polling an accepted purchase whose result ID was recorded on an
+     * earlier attempt.
+     *
+     * @throws ShopifyLabelPurchaseException
+     */
+    public function resumePurchase(DataSource $dataSource, string $resultId, ShippingOffer $offer): ShopifyPurchasedLabel
+    {
+        logger()->info('Resuming a Shopify label purchase left in flight', [
+            'package_id' => $offer->package_id,
+            'offer' => $offer->public_id,
+            'purchase_result_id' => $resultId,
+        ]);
+
+        return $this->awaitLabel($this->connectorFor($dataSource), $resultId, null, $offer);
+    }
+
+    /**
+     * Where Shopify says an accepted purchase stands, read once without
+     * waiting for it, or null when Shopify no longer returns it.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws ShopifyLabelPurchaseException when Shopify cannot say
+     */
+    public function purchaseResult(DataSource $dataSource, string $resultId): ?array
+    {
+        $json = $this->connectorFor($dataSource)
+            ->send(new GraphQL(self::PURCHASE_STATUS_QUERY, ['id' => $resultId]))
+            ->json();
+
+        $this->assertNoGraphQLErrors($json, purchaseMayExist: true);
+
+        return $json['data']['node'] ?? null;
+    }
+
+    /**
+     * Re-read a label an earlier attempt already bought, so a failed download
+     * or save is recovered rather than bought twice.
+     *
+     * @throws LabelNotRecoverableException when Shopify no longer returns the label
+     * @throws ShopifyLabelPurchaseException on a transient error or failed download
+     */
+    public function recoverPurchasedLabel(DataSource $dataSource, string $labelId, ?Package $package = null): ShopifyPurchasedLabel
+    {
+        logger()->info('Recovering a Shopify label bought by an earlier attempt', [
+            'package_id' => $package?->id,
+            'shipping_label_id' => $labelId,
+        ]);
+
+        $json = $this->connectorFor($dataSource)
+            ->send(new GraphQL(self::SHIPPING_LABEL_QUERY, ['id' => $labelId]))
+            ->json();
+
+        $this->assertNoGraphQLErrors($json, purchaseMayExist: true);
+
+        $label = $json['data']['shippingLabel'] ?? null;
+
+        if (! $label) {
+            // Never fall through to a fresh purchase here. We know a label was
+            // bought; buying another would charge the shop twice for one parcel.
+            throw new LabelNotRecoverableException(
+                "A Shopify label ({$labelId}) was already bought for this package but can no longer be read. "
+                .'Check the order in the Shopify admin.'
+            );
+        }
+
+        return $this->buildLabelFromNode($label);
+    }
+
+    /**
+     * The active Shopify connection that an offer was attempted on, or null
+     * when the connection is gone or inactive. Never falls back to another
+     * connection (`ADR-0002`).
+     */
+    public function dataSourceForOffer(ShippingOffer $offer): ?DataSource
+    {
+        $offer->loadMissing('postageDataSource');
+
+        $source = $offer->postageDataSource;
+
+        return ($source && $source->active && $source->source_type === ShopifySource::class)
+            ? $source
+            : null;
+    }
+
+    private function connectorFor(DataSource $dataSource): ShopifyConnector
+    {
+        return ShopifyConnector::fromSettings(
+            array_merge($dataSource->settings ?? [], $dataSource->secret_settings ?? [])
+        );
     }
 
     /**
@@ -818,6 +912,17 @@ class ShopifyShippingLabelService
     }
 
     /**
+     * The fulfillment order an earlier offer targeted, falling back to the
+     * shipment's current ID for offers created before the ID was stored.
+     */
+    public function fulfillmentOrderIdForOffer(ShippingOffer $offer, Package $package): ?string
+    {
+        $recorded = $offer->purchase_context[self::FULFILLMENT_ORDER_ID_KEY] ?? null;
+
+        return filled($recorded) ? (string) $recorded : $this->fulfillmentOrderId($package);
+    }
+
+    /**
      * Whether a package can have a Shopify Shipping label bought for it at all.
      */
     public function canPurchaseFor(Package $package): bool
@@ -1036,7 +1141,7 @@ class ShopifyShippingLabelService
      *
      * @throws ShopifyLabelPurchaseException
      */
-    private function awaitLabel(ShopifyConnector $connector, string $resultId, ?array $initialResult, Package $package): ShopifyPurchasedLabel
+    private function awaitLabel(ShopifyConnector $connector, string $resultId, ?array $initialResult, ?ShippingOffer $offer): ShopifyPurchasedLabel
     {
         $attempts = (int) config('services.shopify.label_poll_attempts', 20);
         $intervalMs = (int) config('services.shopify.label_poll_interval_ms', 1500);
@@ -1047,21 +1152,20 @@ class ShopifyShippingLabelService
             $status = $result['status'] ?? null;
 
             if ($status === 'PURCHASE_FAILED') {
-                // Terminal: no label was bought, so the next attempt is free to
-                // start a fresh purchase rather than resuming this dead result.
-                $this->forgetPurchaseResult($package);
-
+                // Terminal: no label was bought, so the caller settles the
+                // offer as declined and the package is free to buy again.
                 throw new ShopifyLabelPurchaseException(
                     empty($result['errors'])
                         ? 'Shopify could not buy the label and gave no reason.'
-                        : $this->describeErrors($result['errors'])
+                        : $this->describeErrors($result['errors']),
+                    purchaseMayExist: false,
                 );
             }
 
             // The mutation's own result never carries labels, so a PURCHASED
             // status is only actionable once a polled result brings them along.
             if ($status === 'PURCHASED' && isset($result['shippingLabels'])) {
-                return $this->buildLabel($result, $package);
+                return $this->buildLabel($result, $offer);
             }
 
             if ($attempt > 0) {
@@ -1069,63 +1173,25 @@ class ShopifyShippingLabelService
             }
 
             $json = $connector->send(new GraphQL(self::PURCHASE_STATUS_QUERY, ['id' => $resultId]))->json();
-            $this->assertNoGraphQLErrors($json);
+            $this->assertNoGraphQLErrors($json, purchaseMayExist: true);
 
             $result = $json['data']['node'] ?? null;
 
             if (! $result) {
-                throw new ShopifyLabelPurchaseException('Shopify stopped reporting on the label purchase before it finished.');
+                throw new ShopifyLabelPurchaseException(
+                    'Shopify stopped reporting on the label purchase before it finished.',
+                    purchaseMayExist: true,
+                );
             }
         }
 
-        // The result ID stays on the package deliberately: the purchase is still
+        // The result ID stays on the offer deliberately: the purchase is still
         // running at Shopify, and the next attempt resumes it instead of buying
         // a second label.
         throw new ShopifyLabelPurchaseException(
-            'Shopify is still buying the label. Try again in a moment — this will pick up the purchase already in progress rather than buying another.'
+            'Shopify is still buying the label. Try again in a moment — this will pick up the purchase already in progress rather than buying another.',
+            purchaseMayExist: true,
         );
-    }
-
-    /**
-     * Re-read a label a previous attempt already bought.
-     *
-     * Keyed off `shopify_shipping_label_id` surviving on an unshipped package,
-     * which only happens when a purchase settled at Shopify and then failed
-     * before the package was marked shipped. The void synchronizer clears the
-     * key when it un-ships a package, so a re-ship after a Shopify-side void
-     * buys a new label rather than resurrecting the voided one.
-     *
-     * @throws ShopifyLabelPurchaseException
-     */
-    private function recoverPurchasedLabel(Package $package, ShopifyConnector $connector): ?ShopifyPurchasedLabel
-    {
-        $labelId = $package->metadata['shopify_shipping_label_id'] ?? null;
-
-        if (! filled($labelId)) {
-            return null;
-        }
-
-        logger()->info('Recovering a Shopify label bought by an earlier attempt', [
-            'package_id' => $package->id,
-            'shipping_label_id' => $labelId,
-        ]);
-
-        $json = $connector->send(new GraphQL(self::SHIPPING_LABEL_QUERY, ['id' => $labelId]))->json();
-
-        $this->assertNoGraphQLErrors($json);
-
-        $label = $json['data']['shippingLabel'] ?? null;
-
-        if (! $label) {
-            // Never fall through to a fresh purchase here. We know a label was
-            // bought; buying another would charge the shop twice for one parcel.
-            throw new ShopifyLabelPurchaseException(
-                "A Shopify label ({$labelId}) was already bought for this package but can no longer be read. "
-                .'Check the order in Shopify before shipping it again.'
-            );
-        }
-
-        return $this->buildLabelFromNode($label);
     }
 
     /**
@@ -1133,82 +1199,45 @@ class ShopifyShippingLabelService
      *
      * @throws ShopifyLabelPurchaseException
      */
-    private function buildLabel(array $result, Package $package): ShopifyPurchasedLabel
+    private function buildLabel(array $result, ?ShippingOffer $offer): ShopifyPurchasedLabel
     {
         $label = $result['shippingLabels'][0] ?? null;
 
         if (! $label) {
-            throw new ShopifyLabelPurchaseException('Shopify reported the label as purchased but returned no label.');
+            throw new ShopifyLabelPurchaseException(
+                'Shopify reported the label as purchased but returned no label.',
+                purchaseMayExist: true,
+            );
         }
 
         // Record the purchase before downloading anything. Shopify has charged
         // for this label already; if the download fails, the package stays
-        // unshipped but the label ID survives, so the next attempt recovers it
-        // instead of buying a second one.
-        $this->rememberPurchase($package, $label);
+        // unshipped but the label ID survives on the offer, so the next attempt
+        // recovers it instead of buying a second one.
+        if ($offer !== null) {
+            $this->rememberPurchase($offer, $label);
+        }
 
         return $this->buildLabelFromNode($label);
-    }
-
-    /**
-     * Why nothing is bought while a purchase mutation stands unanswered.
-     *
-     * Shopify links a label to nothing but the purchase result, whose ID was
-     * in the lost reply, so neither the purchase nor its label can be asked
-     * for. The fulfillment a finished purchase creates can be read, and one
-     * no Label of this shipment records is that purchase. Finding none proves
-     * nothing: Shopify buys asynchronously and promises no time by which a
-     * pending purchase ends, so the marker never lapses with age. It is
-     * cleared only by {@see recordUnansweredAttemptAsNotBought()}.
-     */
-    private function refuseAfterUnansweredAttempt(Package $package, DataSource $dataSource, string $fulfillmentOrderId): ShopifyLabelPurchaseException
-    {
-        try {
-            $unrecorded = $this->unrecordedFulfillment($package, $dataSource, $fulfillmentOrderId);
-        } catch (\Exception $e) {
-            logger()->warning('Could not ask Shopify about an unanswered label purchase', [
-                'package_id' => $package->id,
-                'error' => $e->getMessage(),
-            ]);
-
-            return new ShopifyLabelPurchaseException(
-                'An earlier attempt to buy this label got no reply from Shopify, and Shopify cannot be asked about the order right now. '
-                .'Do not buy another label: a manager can check the order in the Shopify admin and settle it on the package page.'
-            );
-        }
-
-        if ($unrecorded !== null) {
-            $trackingNumber = $unrecorded['trackingInfo'][0]['number'] ?? null;
-
-            logger()->error('Shopify holds a fulfillment for a label purchase whose reply never arrived', [
-                'package_id' => $package->id,
-                'fulfillment_id' => $unrecorded['id'] ?? null,
-                'tracking_number' => $trackingNumber,
-            ]);
-
-            return new ShopifyLabelPurchaseException(
-                'An earlier attempt to buy this label got no reply, and Shopify now shows the order fulfilled'
-                .(filled($trackingNumber) ? " with tracking number {$trackingNumber}" : '')
-                .', which PolyBag did not record. Do not buy another label: print or void that one in the Shopify admin.'
-            );
-        }
-
-        return new ShopifyLabelPurchaseException(
-            'An earlier attempt to buy this label got no reply from Shopify. It shows no label for the order yet, but may still be buying one. '
-            .'Do not buy another label: a manager can check the order in the Shopify admin and, if no label was bought, say so on the package page.'
-        );
     }
 
     /**
      * A live fulfillment on the fulfillment order that no Label of this
      * shipment records, or null when there is none.
      *
+     * One made before the attempt is not what it bought: a merchant can ship
+     * part of an order from the Shopify admin and leave the rest for PolyBag.
+     *
      * @return array<string, mixed>|null
      *
      * @throws ShopifyLabelPurchaseException when Shopify cannot say
      */
-    private function unrecordedFulfillment(Package $package, DataSource $dataSource, string $fulfillmentOrderId): ?array
-    {
+    public function unrecordedFulfillment(
+        Package $package,
+        DataSource $dataSource,
+        string $fulfillmentOrderId,
+        ?CarbonInterface $attemptedAt,
+    ): ?array {
         $lookup = $this->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
         $fulfillments = $lookup->fulfillments[$fulfillmentOrderId] ?? null;
 
@@ -1222,85 +1251,15 @@ class ShopifyShippingLabelService
             ->filter()
             ->all();
 
+        $earliest = $attemptedAt?->toImmutable()->subMinutes(self::CLOCK_SKEW_MINUTES);
+
         return collect($fulfillments)->first(
             fn (array $fulfillment): bool => ! $this->isVoided($fulfillment)
+                && ! ($earliest !== null
+                    && filled($fulfillment['createdAt'] ?? null)
+                    && CarbonImmutable::parse($fulfillment['createdAt'])->lessThan($earliest))
                 && ! in_array($fulfillment['trackingInfo'][0]['number'] ?? null, $recorded, true),
         );
-    }
-
-    /**
-     * Whether a purchase mutation for this package stands unanswered, read
-     * from the database.
-     */
-    public function hasUnansweredAttempt(Package $package): bool
-    {
-        return Package::query()
-            ->whereKey($package->id)
-            ->where('status', '!=', PackageStatus::Shipped)
-            ->whereNotNull('metadata->'.self::PURCHASE_ATTEMPT_KEY)
-            ->exists();
-    }
-
-    /**
-     * A person's answer to an unanswered purchase: they checked the order in
-     * the Shopify admin and no label was bought.
-     *
-     * The only thing that clears the marker without a reply from Shopify.
-     * Under the purchase lock, so an attempt in flight is not settled beneath
-     * itself, and refused when Shopify shows a fulfillment nothing records,
-     * which is a label whatever anyone says. When Shopify cannot be asked the
-     * person's word stands, as it does for a carrier that cannot be asked;
-     * it is audit-logged with who gave it.
-     *
-     * @throws PurchaseNotResolvableException
-     */
-    public function recordUnansweredAttemptAsNotBought(Package $package, User $user, ?string $note = null): void
-    {
-        $lock = PurchaseLock::for($package);
-
-        if (! $lock->get()) {
-            throw PurchaseNotResolvableException::purchaseInProgress();
-        }
-
-        try {
-            $stored = Package::query()->find($package->id);
-            $attemptedAt = $stored?->metadata[self::PURCHASE_ATTEMPT_KEY] ?? null;
-
-            if ($stored === null || $stored->status === PackageStatus::Shipped || blank($attemptedAt)) {
-                throw PurchaseNotResolvableException::alreadyResolved();
-            }
-
-            $dataSource = $this->dataSourceFor($stored);
-            $fulfillmentOrderId = $this->fulfillmentOrderId($stored);
-
-            if ($dataSource && $fulfillmentOrderId) {
-                $unrecorded = rescue(
-                    fn (): ?array => $this->unrecordedFulfillment($stored, $dataSource, $fulfillmentOrderId),
-                    null,
-                    report: false,
-                );
-
-                if ($unrecorded !== null) {
-                    throw PurchaseNotResolvableException::shopifyShowsALabel($unrecorded['trackingInfo'][0]['number'] ?? null);
-                }
-            }
-
-            $this->forgetPurchaseAttempt($stored);
-
-            AuditLog::record(
-                AuditAction::PurchaseResolvedByHand,
-                $stored,
-                newValues: ['outcome' => 'nothing_bought'],
-                metadata: array_filter([
-                    'source' => 'Shopify',
-                    'attempted_at' => (string) $attemptedAt,
-                    'note' => filled($note) ? $note : null,
-                ], fn (mixed $value): bool => $value !== null),
-                userId: $user->id,
-            );
-        } finally {
-            $lock->release();
-        }
     }
 
     /**
@@ -1323,65 +1282,40 @@ class ShopifyShippingLabelService
         );
     }
 
-    private function rememberPurchaseAttempt(Package $package): void
-    {
-        $package->metadata = array_merge($package->metadata ?? [], [
-            self::PURCHASE_ATTEMPT_KEY => now()->toIso8601String(),
-        ]);
-
-        $package->save();
-    }
-
-    private function forgetPurchaseAttempt(Package $package): void
-    {
-        $package->metadata = collect($package->metadata ?? [])
-            ->except([self::PURCHASE_ATTEMPT_KEY])
-            ->all();
-
-        $package->save();
-    }
-
     /**
-     * Record the in-flight purchase so it can be resumed rather than repeated.
-     * The result ID supersedes the attempt marker: Shopify has answered.
+     * Record the in-flight purchase on the offer so recovery can resume
+     * polling rather than leave the attempt unanswered.
      */
-    private function rememberPurchaseResult(Package $package, string $resultId): void
+    private function rememberPurchaseResult(ShippingOffer $offer, string $resultId, string $fulfillmentOrderId): void
     {
-        $package->metadata = collect(array_merge($package->metadata ?? [], [
-            'shopify_purchase_result_id' => $resultId,
-        ]))->except([self::PURCHASE_ATTEMPT_KEY])->all();
-
-        $package->save();
-    }
-
-    private function forgetPurchaseResult(Package $package): void
-    {
-        $package->metadata = collect($package->metadata ?? [])
-            ->except(['shopify_purchase_result_id'])
-            ->all();
-
-        $package->save();
+        $this->offerStore->updatePurchaseContext($offer, [
+            self::PURCHASE_RESULT_ID_KEY => $resultId,
+            self::FULFILLMENT_ORDER_ID_KEY => $fulfillmentOrderId,
+        ]);
     }
 
     /**
+     * Record the purchased Shopify label ID as the offer's purchase reference
+     * and drop the superseded purchase-result ID.
+     *
      * @param  array<string, mixed>  $label
      */
-    private function rememberPurchase(Package $package, array $label): void
+    private function rememberPurchase(ShippingOffer $offer, array $label): void
     {
+        if (filled($label['id'] ?? null)) {
+            $this->offerStore->recordPurchase($offer, (string) $label['id']);
+        }
+
         $documents = collect($label['shippingDocuments'] ?? []);
 
-        // The label ID supersedes the purchase-result ID: once a label exists,
-        // recovery reads the label directly and the result must not be resumed
-        // again. Keeping only one live marker keeps the states unambiguous.
-        $package->metadata = collect(array_merge($package->metadata ?? [], array_filter([
-            'shopify_shipping_label_id' => $label['id'] ?? null,
-            'shopify_label_document_url' => $documents->firstWhere('documentType', 'LABEL')['url'] ?? null,
-            'shopify_customs_form_url' => $documents->firstWhere('documentType', 'CUSTOMS_FORM')['url'] ?? null,
-        ], fn (?string $value): bool => filled($value))))
-            ->except(['shopify_purchase_result_id', self::PURCHASE_ATTEMPT_KEY])
-            ->all();
-
-        $package->save();
+        $this->offerStore->updatePurchaseContext(
+            $offer,
+            array_filter([
+                self::LABEL_DOCUMENT_URL_KEY => $documents->firstWhere('documentType', 'LABEL')['url'] ?? null,
+                self::CUSTOMS_FORM_URL_KEY => $documents->firstWhere('documentType', 'CUSTOMS_FORM')['url'] ?? null,
+            ], fn (?string $value): bool => filled($value)),
+            removeKeys: [self::PURCHASE_RESULT_ID_KEY],
+        );
     }
 
     /**
@@ -1395,7 +1329,10 @@ class ShopifyShippingLabelService
         $labelDocument = $documents->firstWhere('documentType', 'LABEL');
 
         if (! $labelDocument) {
-            throw new ShopifyLabelPurchaseException('Shopify returned the purchase without a label document to print.');
+            throw new ShopifyLabelPurchaseException(
+                'Shopify returned the purchase without a label document to print.',
+                purchaseMayExist: true,
+            );
         }
 
         $customsDocument = $documents->firstWhere('documentType', 'CUSTOMS_FORM');
@@ -1457,7 +1394,8 @@ class ShopifyShippingLabelService
 
         if (! $response->successful()) {
             throw new ShopifyLabelPurchaseException(
-                "Shopify bought the label but it could not be downloaded (HTTP {$response->status()}). Reprint it from the Shopify admin."
+                "Shopify bought the label but it could not be downloaded (HTTP {$response->status()}). Reprint it from the Shopify admin.",
+                purchaseMayExist: true,
             );
         }
 
@@ -1469,7 +1407,7 @@ class ShopifyShippingLabelService
      *
      * @throws ShopifyLabelPurchaseException
      */
-    private function assertNoGraphQLErrors(array $json): void
+    private function assertNoGraphQLErrors(array $json, bool $purchaseMayExist = false): void
     {
         if (empty($json['errors'])) {
             return;
@@ -1480,7 +1418,10 @@ class ShopifyShippingLabelService
             $json['errors'],
         );
 
-        throw new ShopifyLabelPurchaseException('Shopify GraphQL error: '.implode('; ', $messages));
+        throw new ShopifyLabelPurchaseException(
+            'Shopify GraphQL error: '.implode('; ', $messages),
+            purchaseMayExist: $purchaseMayExist,
+        );
     }
 
     /**

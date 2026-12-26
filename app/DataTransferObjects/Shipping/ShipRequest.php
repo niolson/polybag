@@ -301,6 +301,35 @@ readonly class ShipRequest
         );
     }
 
+    public function withOffer(ShippingOffer $offer): self
+    {
+        return new self(
+            fromAddress: $this->fromAddress,
+            toAddress: $this->toAddress,
+            packageData: $this->packageData,
+            selectedRate: $this->selectedRate,
+            customsItems: $this->customsItems,
+            labelFormat: $this->labelFormat,
+            labelDpi: $this->labelDpi,
+            specialServiceCodes: $this->specialServiceCodes,
+            locationId: $this->locationId,
+            clientId: $this->clientId,
+            shipDate: $this->shipDate,
+            specialServiceConfig: $this->specialServiceConfig,
+            references: $this->references,
+            packageId: $this->packageId,
+            blindOffer: $this->blindOffer,
+            offer: $offer,
+            overrideDeclaredWeight: $this->overrideDeclaredWeight,
+            exportItn: $this->exportItn,
+            customsTerms: $this->customsTerms,
+            recipientTaxId: $this->recipientTaxId,
+            exporterEin: $this->exporterEin,
+            customsCurrency: $this->customsCurrency,
+            customsDollarRate: $this->customsDollarRate,
+        );
+    }
+
     /**
      * Floor a weight to the hundredth of a pound carriers declare in.
      *
@@ -400,6 +429,7 @@ readonly class ShipRequest
         BlindPurchaseOffer $offer,
         string $labelFormat = 'pdf',
         ?int $labelDpi = null,
+        ?ShippingOffer $shippingOffer = null,
     ): self {
         $customsItems = [];
 
@@ -432,6 +462,7 @@ readonly class ShipRequest
             references: app(LabelReferenceResolver::class)->forPackage($package),
             packageId: $package->id,
             blindOffer: $offer,
+            offer: $shippingOffer,
             exportItn: $package->shipment->export_itn,
             customsTerms: self::customsTermsFor($package, $fromAddress, $toAddress, sourceDecided: true),
             recipientTaxId: RecipientTaxId::fromShipment($package->shipment),

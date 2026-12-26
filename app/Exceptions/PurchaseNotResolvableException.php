@@ -39,6 +39,25 @@ class PurchaseNotResolvableException extends RuntimeException
         );
     }
 
+    public static function shopifyStillBuying(): self
+    {
+        return new self('Shopify is still buying this label. Wait a few minutes, then ask Shopify again.');
+    }
+
+    public static function shopifyFinishedPurchase(?string $trackingNumber): self
+    {
+        return new self(
+            'Shopify finished buying this label'
+            .(filled($trackingNumber) ? " (tracking number {$trackingNumber})" : '')
+            .'. Ask Shopify again to save it here, or void it in the Shopify admin if it should not be used.'
+        );
+    }
+
+    public static function shopifyCannotBeAsked(): self
+    {
+        return new self('Shopify accepted this purchase but cannot say right now whether it finished, so a label may exist. Try again in a few minutes.');
+    }
+
     public static function purchaseInProgress(): self
     {
         return new self('Postage for this package is being bought or checked right now. Wait for that to finish, then try again.');
@@ -47,5 +66,10 @@ class PurchaseNotResolvableException extends RuntimeException
     public static function packageAlreadyShipped(): self
     {
         return new self('This package already has an active label. Void it first, or record this purchase as nothing bought.');
+    }
+
+    public static function blindPurchaseCannotBeRecordedByHand(): self
+    {
+        return new self('Shopify labels cannot be recorded or voided by hand from PolyBag. Print or void the label in the Shopify admin, or record that no active label exists.');
     }
 }

@@ -162,18 +162,34 @@ class ResolveUnaccountedPurchaseAction
         $confirmed = fn (Package $record, ?Get $get = null): bool => ($get ? $offer($record, $get) : self::offersFor($record)->first())
             ?->isKnownSold() ?? false;
 
+        $blind = fn (Package $record, ?Get $get = null): bool => ($get ? $offer($record, $get) : self::offersFor($record)->first())
+            ?->isBlindPurchase() ?? false;
+
         return Action::make('recordWhatWasFound')
-            ->label(fn (Package $record): string => $confirmed($record) ? 'Void or keep the label' : 'Record what I found')
+            ->label(fn (Package $record): string => match (true) {
+                $blind($record) && $confirmed($record) => 'No active label in Shopify',
+                $blind($record) => 'No label was bought',
+                $confirmed($record) => 'Void or keep the label',
+                default => 'Record what I found',
+            })
             ->icon('heroicon-o-pencil-square')
             ->color('gray')
             // A manager's call: every answer but "keep it" lets the package be
             // bought again.
             ->visible(fn (Package $record): bool => self::isManager() && self::offersFor($record)->isNotEmpty())
-            ->modalHeading(fn (Package $record): string => $confirmed($record)
-                ? self::sourceName(self::offersFor($record)->first()).' sold this label'
-                : 'Record what you found')
-            ->modalDescription(function (Package $record) use ($confirmed): string {
+            ->modalHeading(fn (Package $record): string => match (true) {
+                $blind($record) && $confirmed($record) => 'Record that no active label remains in Shopify',
+                $blind($record) => 'Record that no label was bought',
+                $confirmed($record) => self::sourceName(self::offersFor($record)->first()).' sold this label',
+                default => 'Record what you found',
+            })
+            ->modalDescription(function (Package $record) use ($confirmed, $blind): string {
                 $source = self::sourceName(self::offersFor($record)->first());
+
+                if ($blind($record)) {
+                    return 'Only after checking the order in the Shopify admin. Shopify can take a while to finish a purchase, '
+                        .'so one checked moments after the attempt may not show its label yet. The package can then be bought again.';
+                }
 
                 return $confirmed($record)
                     ? "{$source} confirmed it sold this label, but PolyBag never saved it, so it cannot be printed from here. Choose what should happen to it."
@@ -194,7 +210,8 @@ class ResolveUnaccountedPurchaseAction
                     ->label(fn (Package $record, Get $get): string => $confirmed($record, $get) ? 'What should happen to it?' : 'What did you find?')
                     ->options(fn (Package $record, Get $get): array => self::outcomes($offer($record, $get)))
                     ->descriptions(fn (Package $record, Get $get): array => self::outcomeDescriptions($offer($record, $get)))
-                    ->default(self::VOID_LABEL)
+                    ->default(fn (Package $record, Get $get): string => $blind($record, $get) ? self::NOTHING_BOUGHT : self::VOID_LABEL)
+                    ->visible(fn (Package $record, Get $get): bool => ! $blind($record, $get))
                     ->required()
                     ->live(),
                 Forms\Components\TextInput::make('tracking_number')
@@ -203,8 +220,12 @@ class ResolveUnaccountedPurchaseAction
                     // What the source confirmed is not for retyping.
                     ->readOnly(fn (Package $record, Get $get): bool => $confirmed($record, $get)
                         && self::knownTrackingNumber($offer($record, $get)) !== null)
-                    ->visible(fn (Get $get): bool => filled($get('outcome')) && $get('outcome') !== self::NOTHING_BOUGHT)
-                    ->required(fn (Get $get): bool => filled($get('outcome')) && $get('outcome') !== self::NOTHING_BOUGHT)
+                    ->visible(fn (Package $record, Get $get): bool => ! $blind($record, $get)
+                        && filled($get('outcome'))
+                        && $get('outcome') !== self::NOTHING_BOUGHT)
+                    ->required(fn (Package $record, Get $get): bool => ! $blind($record, $get)
+                        && filled($get('outcome'))
+                        && $get('outcome') !== self::NOTHING_BOUGHT)
                     ->maxLength(255),
                 Forms\Components\Textarea::make('note')
                     ->label('Note')
@@ -226,13 +247,14 @@ class ResolveUnaccountedPurchaseAction
                 $user = auth()->user();
                 $trackingNumber = (string) ($data['tracking_number'] ?? '');
                 $note = $data['note'] ?? null;
+                $outcome = $offer->isBlindPurchase() ? self::NOTHING_BOUGHT : ($data['outcome'] ?? self::NOTHING_BOUGHT);
 
                 try {
-                    if ($data['outcome'] === self::VOID_LABEL) {
+                    if ($outcome === self::VOID_LABEL) {
                         self::notifyVoid($resolver->recordLabelAndVoid($offer, $trackingNumber, $user, $note));
-                    } elseif ($data['outcome'] === self::ALREADY_VOIDED) {
+                    } elseif ($outcome === self::ALREADY_VOIDED) {
                         self::notifyVoid($resolver->recordLabelAlreadyVoided($offer, $trackingNumber, $user, $note));
-                    } elseif ($data['outcome'] === self::LABEL_EXISTS) {
+                    } elseif ($outcome === self::LABEL_EXISTS) {
                         $resolver->recordLabel($offer, $trackingNumber, $user, $note);
                         Notification::make()->title('Label kept')->body('The package is shipped on this label.')->success()->send();
                     } else {
@@ -257,6 +279,14 @@ class ResolveUnaccountedPurchaseAction
     public static function outcomes(?ShippingOffer $offer): array
     {
         $source = self::sourceName($offer);
+
+        if ($offer?->isBlindPurchase()) {
+            return [
+                self::NOTHING_BOUGHT => $offer->isKnownSold()
+                    ? 'There is no active label in the Shopify admin'
+                    : 'There is no label',
+            ];
+        }
 
         if ($offer?->isKnownSold()) {
             return [
@@ -320,19 +350,35 @@ class ResolveUnaccountedPurchaseAction
         }
 
         $source = self::sourceName($offer);
-        $what = sprintf(
-            '%s label for $%s on %s',
-            self::serviceName($offer),
-            number_format((float) $offer->price, 2),
-            $offer->consumed_at?->tz(Location::timezone())->format('M j, Y g:i A') ?? 'an earlier date',
-        );
-
-        $happened = $offer->isKnownSold()
-            ? "{$source} sold a {$what}, but PolyBag failed to save it."
-            : "PolyBag tried to buy a {$what}, but never heard back from {$source}, so the label may or may not exist.";
+        $when = $offer->consumed_at?->tz(Location::timezone())->format('M j, Y g:i A') ?? 'an earlier date';
+        $what = $offer->price === null
+            ? sprintf('%s label on %s', self::serviceName($offer), $when)
+            : sprintf('%s label for $%s on %s', self::serviceName($offer), number_format((float) $offer->price, 2), $when);
 
         $confirmed = $offer->isKnownSold();
         $canBeAsked = app(UnresolvedPurchaseResolver::class)->canBeAsked($offer);
+
+        if ($offer->isBlindPurchase()) {
+            $happened = match (true) {
+                $confirmed => "{$source} sold a {$what}, but PolyBag failed to save it.",
+                $canBeAsked => "PolyBag started a {$what} that has not finished recording.",
+                default => "PolyBag asked {$source} to buy a {$what} and never got a reply, so a label may have been bought.",
+            };
+
+            $next = match (true) {
+                ! self::isManager() => 'A manager needs to settle this before another label can be bought.',
+                ($reason = self::unrecoverableReason($offer)) !== null => "{$reason} If no active label remains in the Shopify admin, you can record that here so another label can be bought.",
+                $confirmed && $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: it may still send the label, so it can be printed. If you voided it in the Shopify admin, you can record that here.",
+                $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: if the purchase finished, the label will be saved so you can print it. Otherwise, check the order in the Shopify admin and, if no active label exists, record that here.",
+                default => 'No other label can be bought until this is settled. Check the order in the Shopify admin: if it shows a label, print or void it there; if it shows none, record that here.',
+            };
+
+            return "{$happened} {$next}";
+        }
+
+        $happened = $confirmed
+            ? "{$source} sold a {$what}, but PolyBag failed to save it."
+            : "PolyBag tried to buy a {$what}, but never heard back from {$source}, so the label may or may not exist.";
 
         $next = match (true) {
             ! self::isManager() => 'A manager needs to settle this before another label can be bought.',
@@ -393,11 +439,17 @@ class ResolveUnaccountedPurchaseAction
             return '—';
         }
 
+        $when = $offer->consumed_at?->tz(Location::timezone())->format('M j, Y g:i A') ?? '—';
+
+        if ($offer->price === null) {
+            return sprintf('%s, %s (%s)', self::serviceName($offer), $when, self::status($offer));
+        }
+
         return sprintf(
             '%s, $%s, %s (%s)',
             self::serviceName($offer),
             number_format((float) $offer->price, 2),
-            $offer->consumed_at?->tz(Location::timezone())->format('M j, Y g:i A') ?? '—',
+            $when,
             self::status($offer),
         );
     }
@@ -409,6 +461,10 @@ class ResolveUnaccountedPurchaseAction
 
     private static function serviceName(ShippingOffer $offer): string
     {
+        if ($offer->isBlindPurchase()) {
+            return 'Shopify Shipping';
+        }
+
         // Direct USPS names its services with the carrier already in front.
         return str_starts_with((string) $offer->service_name, $offer->carrier)
             ? (string) $offer->service_name

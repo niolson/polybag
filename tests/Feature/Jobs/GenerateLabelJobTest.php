@@ -15,6 +15,7 @@ use App\Enums\PackageStatus;
 use App\Enums\ServiceCapability;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShipmentStatusOrigin;
+use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
 use App\Exceptions\Carriers\UnreadablePurchaseResponseException;
 use App\Jobs\GenerateLabelJob;
 use App\Models\Carrier;
@@ -32,6 +33,7 @@ use App\Models\ShippingRule;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\PurchaseLock;
+use App\Services\PostageSources\OfferStore;
 use App\Services\SettingsService;
 use Mockery\MockInterface;
 use Saloon\Exceptions\Request\Statuses\RequestTimeOutException;
@@ -220,14 +222,17 @@ it('keeps the package and its unresolved offer when the carrier accepted but its
 
 /**
  * An unshipped package whose Shopify method is the sole choice, with a Shopify
- * blind source whose purchase writes `$markers` onto the package, as
- * ShopifyShippingLabelService does, and then fails.
+ * blind source whose purchase stamps progress onto the purchase-time offer and
+ * then fails or declines.
  *
- * @param  array<string, string>  $markers
  * @return array{package: Package, item: LabelBatchItem}
  */
-function blindPurchaseLeavingMarkers(array $markers, string $error): array
-{
+function blindPurchaseOutcome(
+    bool $purchaseMayExist,
+    string $error,
+    ?string $resultId = null,
+    ?string $labelId = null,
+): array {
     $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
     $method = ShippingMethod::factory()->create();
     ShippingMethodPostageSource::factory()->shopify()->any()->for($method)->create();
@@ -245,12 +250,26 @@ function blindPurchaseLeavingMarkers(array $markers, string $error): array
     $shopify->shouldReceive('offerDeclaredValueCap')->andReturnNull();
     $shopify->shouldReceive('customsDocumentDelivery')->andReturn(CustomsDocumentDelivery::Separate);
     $shopify->shouldReceive('blindPurchaseOffers')->andReturn(collect([new BlindPurchaseOffer(
-        source: 'Shopify', sourceLabel: 'Shopify Shipping', serviceCode: 'auto', selectionLabel: "Shopify's choice",
+        source: 'Shopify',
+        sourceLabel: 'Shopify Shipping',
+        serviceCode: 'auto',
+        selectionLabel: "Shopify's choice",
+        postageDataSourceId: $source->id,
     )]));
-    $shopify->shouldReceive('createShipment')->once()->andReturnUsing(function (ShipRequest $request) use ($markers, $error): ShipResponse {
-        // The adapter writes through its own copy of the package.
-        $stored = Package::find($request->packageId);
-        $stored->update(['metadata' => [...($stored->metadata ?? []), ...$markers]]);
+    $shopify->shouldReceive('createShipment')->once()->andReturnUsing(function (ShipRequest $request) use ($purchaseMayExist, $error, $resultId, $labelId): ShipResponse {
+        if ($request->offer !== null) {
+            if ($resultId !== null) {
+                app(OfferStore::class)->updatePurchaseContext($request->offer, ['shopify_purchase_result_id' => $resultId]);
+            }
+
+            if ($labelId !== null) {
+                app(OfferStore::class)->recordPurchase($request->offer, $labelId);
+            }
+        }
+
+        if ($purchaseMayExist) {
+            throw new ShopifyLabelPurchaseException($error, purchaseMayExist: true);
+        }
 
         return ShipResponse::failure($error);
     });
@@ -267,11 +286,16 @@ function blindPurchaseLeavingMarkers(array $markers, string $error): array
     return ['package' => $package, 'item' => $item];
 }
 
-it('keeps a package whose Shopify purchase may still be running or may have sold a label', function (array $markers): void {
-    // release-polish/02: a blind purchase has no offer, so the markers on the
-    // package are its only record. Deleting it left a paid label PolyBag never
-    // recorded, and the shipment eligible to be bought again.
-    $ctx = blindPurchaseLeavingMarkers($markers, 'Shopify stopped reporting on the label purchase before it finished.');
+it('keeps a package whose Shopify purchase may still be running or may have sold a label', function (?string $resultId, ?string $labelId): void {
+    // release-polish/02: an unaccounted blind purchase offer is the package's
+    // record of the purchase. Deleting the package would cascade-delete the
+    // offer and let the next batch buy a second label.
+    $ctx = blindPurchaseOutcome(
+        purchaseMayExist: true,
+        error: 'Shopify stopped reporting on the label purchase before it finished.',
+        resultId: $resultId,
+        labelId: $labelId,
+    );
 
     (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->handle();
 
@@ -281,14 +305,19 @@ it('keeps a package whose Shopify purchase may still be running or may have sold
         ->and($ctx['item']->error_message)->toContain('Shopify stopped reporting')
         ->and($ctx['item']->error_message)->toContain('A label may already exist')
         ->and($ctx['item']->package_id)->toBe($ctx['package']->id)
-        ->and(Package::find($ctx['package']->id)?->metadata)->toMatchArray($markers);
+        ->and(Package::find($ctx['package']->id))->not->toBeNull()
+        ->and(ShippingOffer::query()->where('package_id', $ctx['package']->id)->unaccounted()->exists())->toBeTrue();
 })->with([
-    'purchase in flight' => [['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1']],
-    'label sold' => [['shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/1']],
+    'unanswered attempt' => [null, null],
+    'purchase in flight' => ['gid://shopify/ShippingLabelPurchaseResult/1', null],
+    'label sold' => [null, 'gid://shopify/ShippingLabel/1'],
 ]);
 
 it('still cleans up a package whose Shopify purchase was declined outright', function (): void {
-    $ctx = blindPurchaseLeavingMarkers([], 'Shopify could not buy the label and gave no reason.');
+    $ctx = blindPurchaseOutcome(
+        purchaseMayExist: false,
+        error: 'Shopify could not buy the label and gave no reason.',
+    );
 
     (new GenerateLabelJob($ctx['item']->id, 'pdf', null))->handle();
 
@@ -297,9 +326,10 @@ it('still cleans up a package whose Shopify purchase was declined outright', fun
 });
 
 it('keeps a package holding a Shopify purchase when auto-ship cleans up after itself', function (): void {
-    $ctx = blindPurchaseLeavingMarkers(
-        ['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1'],
-        'Shopify is still buying the label.',
+    $ctx = blindPurchaseOutcome(
+        purchaseMayExist: true,
+        error: 'Shopify is still buying the label.',
+        resultId: 'gid://shopify/ShippingLabelPurchaseResult/1',
     );
 
     $result = app(PackageShippingWorkflow::class)->autoShip(
