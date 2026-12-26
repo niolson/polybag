@@ -10,6 +10,13 @@ use RuntimeException;
  */
 class PurchaseNotResolvableException extends RuntimeException
 {
+    public function __construct(
+        string $message,
+        public readonly bool $requiresAdminConfirmation = false,
+    ) {
+        parent::__construct($message);
+    }
+
     public static function alreadyResolved(): self
     {
         return new self('This purchase has already been resolved. Reload the page to see where it stands.');
@@ -35,7 +42,7 @@ class PurchaseNotResolvableException extends RuntimeException
         return new self(
             'Shopify shows this order fulfilled'
             .(filled($trackingNumber) ? " with tracking number {$trackingNumber}" : '')
-            .', which PolyBag did not record, so a label was bought. Print or void it in the Shopify admin.'
+            .', which PolyBag did not record, so a label was bought. Record it here if it is on the parcel, or void it in the Shopify admin first.'
         );
     }
 
@@ -49,13 +56,64 @@ class PurchaseNotResolvableException extends RuntimeException
         return new self(
             'Shopify finished buying this label'
             .(filled($trackingNumber) ? " (tracking number {$trackingNumber})" : '')
-            .'. Ask Shopify again to save it here, or void it in the Shopify admin if it should not be used.'
+            .'. Ask Shopify again to save it here, record it here if you already printed it in the Shopify admin, or void it in the Shopify admin if it should not be used.'
         );
     }
 
     public static function shopifyCannotBeAsked(): self
     {
         return new self('Shopify accepted this purchase but cannot say right now whether it finished, so a label may exist. Try again in a few minutes.');
+    }
+
+    public static function shopifyConfirmedSaleTemporarilyUnreachable(): self
+    {
+        return new self('Shopify confirmed this label, but could not be reached right now to check whether it was voided. Try again in a few minutes.');
+    }
+
+    public static function shopifyCannotBeVerifiedConfirmRequired(string $reason): self
+    {
+        return new self(
+            "{$reason} Confirm that you checked the order in the Shopify admin and no active label exists to clear it.",
+            requiresAdminConfirmation: true,
+        );
+    }
+
+    public static function shopifyStuckPendingConfirmRequired(): self
+    {
+        return new self(
+            'Shopify still reports this purchase as pending after 24 hours. Confirm that you checked the order in the Shopify admin and no active label exists to clear it.',
+            requiresAdminConfirmation: true,
+        );
+    }
+
+    public static function shopifyShowsNoLiveLabel(): self
+    {
+        return new self('Shopify does not show an active unrecorded fulfillment for this order, so no label can be recorded. If no label was bought or it was voided, record that instead.');
+    }
+
+    public static function shopifyFulfillmentHasNoTrackingNumber(): self
+    {
+        return new self('Shopify shows a fulfillment for this order, but it has no tracking number to record.');
+    }
+
+    public static function shopifyCannotBeAskedForRecording(): self
+    {
+        return new self('Shopify could not be reached right now to read this fulfillment. Try again in a few minutes.');
+    }
+
+    public static function shopifyRefusedConnectionForRecording(): self
+    {
+        return new self('Shopify refused the connection, so PolyBag cannot read the fulfillment. The app may have been uninstalled, or the store closed. Restore the connection before recording the label.');
+    }
+
+    public static function shopifyCannotRecordWithoutConnection(): self
+    {
+        return new self('The Shopify connection is inactive or missing, so PolyBag cannot read the fulfillment from Shopify.');
+    }
+
+    public static function shopifyCannotRecordWithoutFulfillmentOrder(): self
+    {
+        return new self('This purchase has no Shopify fulfillment order ID, so PolyBag cannot read its fulfillment from Shopify.');
     }
 
     public static function purchaseInProgress(): self

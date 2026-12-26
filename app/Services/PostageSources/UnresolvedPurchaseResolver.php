@@ -5,6 +5,7 @@ namespace App\Services\PostageSources;
 use App\Contracts\PackageLabelWorkflow;
 use App\Contracts\RecoversUnresolvedPurchase;
 use App\DataTransferObjects\PackageLabels\LabelVoidResult;
+use App\DataTransferObjects\Shipping\ServiceInference;
 use App\DataTransferObjects\Shipping\ShipResponse;
 use App\Enums\AuditAction;
 use App\Enums\PackageStatus;
@@ -18,9 +19,12 @@ use App\Models\ShippingOffer;
 use App\Models\User;
 use App\Services\Carriers\AmazonBuyShippingAdapter;
 use App\Services\Carriers\CarrierRegistry;
+use App\Services\Carriers\ShopifyAdapter;
 use App\Services\PackageShipping\PurchaseLock;
 use App\Services\RateQuoteLogger;
+use App\Services\ServiceInference\ServiceInferrer;
 use App\Services\ShipmentImport\Sources\AmazonSource;
+use App\Services\ShopifyFulfillmentOrderReplacer;
 use App\Services\ShopifyShippingLabelService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -39,6 +43,13 @@ use Illuminate\Support\Facades\DB;
  */
 class UnresolvedPurchaseResolver
 {
+    /**
+     * How long a Shopify purchase may stay pending before a manager can clear
+     * it behind an explicit confirmation that they checked the Shopify admin
+     * (`shopify-shipping-carrier/29`).
+     */
+    public const int STUCK_PENDING_HOURS = 24;
+
     public function __construct(
         private readonly OfferStore $offerStore,
         private readonly CarrierRegistry $carrierRegistry,
@@ -137,6 +148,150 @@ class UnresolvedPurchaseResolver
     }
 
     /**
+     * Record a Shopify label that a manager printed from the Shopify admin
+     * (`shopify-shipping-carrier/30`).
+     *
+     * Tracking number and carrier come from the live unrecorded fulfillment
+     * Shopify shows — never from typing — and the service runs through
+     * {@see ServiceInferrer} with cost left unknown and no label image, matching
+     * any Shopify Shipping label.
+     *
+     * @throws PurchaseNotResolvableException
+     */
+    public function recordShopifyLabel(ShippingOffer $offer, User $user, ?string $note = null): Package
+    {
+        return $this->underPurchaseLock($offer, function () use ($offer, $user, $note): Package {
+            $current = ShippingOffer::query()
+                ->whereKey($offer->id)
+                ->unaccounted()
+                ->first()
+                ?? throw PurchaseNotResolvableException::alreadyResolved();
+
+            if (! $current->isBlindPurchase()) {
+                throw PurchaseNotResolvableException::missingTrackingNumber();
+            }
+
+            $package = $current->package;
+            $labelService = app(ShopifyShippingLabelService::class);
+            $dataSource = $labelService->dataSourceForOffer($current);
+
+            if (! $dataSource) {
+                throw PurchaseNotResolvableException::shopifyCannotRecordWithoutConnection();
+            }
+
+            $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($current, $package);
+
+            if (! $fulfillmentOrderId) {
+                throw PurchaseNotResolvableException::shopifyCannotRecordWithoutFulfillmentOrder();
+            }
+
+            try {
+                $inspection = $labelService->inspectFulfillmentOrder($package, $dataSource, $fulfillmentOrderId, $current->consumed_at);
+            } catch (\Throwable $e) {
+                throw $labelService->refusedConnection($e)
+                    ? PurchaseNotResolvableException::shopifyRefusedConnectionForRecording()
+                    : PurchaseNotResolvableException::shopifyCannotBeAskedForRecording();
+            }
+
+            if ($inspection->fulfillmentOrderMissing || $inspection->liveFulfillment === null) {
+                throw PurchaseNotResolvableException::shopifyShowsNoLiveLabel();
+            }
+
+            $trackingNumber = $inspection->liveTrackingNumber();
+
+            if ($trackingNumber === null) {
+                throw PurchaseNotResolvableException::shopifyFulfillmentHasNoTrackingNumber();
+            }
+
+            $trackingCompany = $inspection->liveTrackingCompany();
+            $fulfillmentId = filled($inspection->liveFulfillment['id'] ?? null)
+                ? (string) $inspection->liveFulfillment['id']
+                : null;
+
+            [$carrierCode, $serviceCode] = app(ShopifyAdapter::class)->splitServiceCode((string) $current->service_code);
+            $carrier = ShopifyAdapter::carrierNameFor($trackingCompany ?? $carrierCode);
+            $honoredSelection = $serviceCode !== null && filled($trackingCompany)
+                ? (string) $current->service_code
+                : null;
+
+            try {
+                $inference = app(ServiceInferrer::class)->inferFrom(
+                    $carrier,
+                    $trackingNumber,
+                    null,
+                    $honoredSelection,
+                );
+            } catch (\Throwable $e) {
+                logger()->error('Shopify label recorded from admin, but service inference failed', [
+                    'package_id' => $package->id,
+                    'carrier' => $carrier,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $inference = ServiceInference::inconclusive('inference failed');
+            }
+
+            $requestedService = $serviceCode === null ? null : $current->service_name;
+
+            DB::transaction(function () use (
+                $offer,
+                $package,
+                $trackingNumber,
+                $trackingCompany,
+                $carrier,
+                $inference,
+                $requestedService,
+                $honoredSelection,
+                $user,
+            ): void {
+                $locked = $this->lockUnaccounted($offer);
+
+                if ($package->fresh()?->status !== PackageStatus::Unshipped) {
+                    throw PurchaseNotResolvableException::packageAlreadyShipped();
+                }
+
+                $shippingLabelId = filled($locked->purchase_reference)
+                    ? (string) $locked->purchase_reference
+                    : null;
+
+                $this->offerStore->recordPurchase($locked, $shippingLabelId ?? $trackingNumber);
+
+                $package->markShipped(new ShipResponse(
+                    success: true,
+                    trackingNumber: $trackingNumber,
+                    cost: null,
+                    carrier: $carrier,
+                    service: $inference->service,
+                    requestedService: $requestedService,
+                    serviceInferred: $inference->isResolved(),
+                    labelData: null,
+                    labelOrientation: 'portrait',
+                    labelFormat: 'pdf',
+                    shipDate: CarbonImmutable::parse($locked->consumed_at)->setTimezone(Location::timezone())->startOfDay(),
+                    postageSource: PostageSource::PostageDataSource,
+                    postageDataSourceId: $locked->postage_data_source_id,
+                    sourceLabelReference: $shippingLabelId,
+                    metadata: array_filter([
+                        'shopify_shipping_label_id' => $shippingLabelId,
+                        'shopify_tracking_company' => $trackingCompany,
+                        'shopify_requested_service_code' => $locked->service_code,
+                    ], fn (?string $value): bool => filled($value)) + [
+                        'shopify_honored_selection' => $honoredSelection,
+                    ],
+                ), PostageSource::PostageDataSource, $user->id, null, announce: true, customsTerms: $locked->declared_customs_terms);
+            });
+
+            $this->audit($offer, $package, 'label_recorded', $user, $note, array_filter([
+                'tracking_number' => $trackingNumber,
+                'carrier' => $carrier,
+                'fulfillment_id' => $fulfillmentId,
+            ], fn (?string $value): bool => filled($value)));
+
+            return $package->refresh();
+        });
+    }
+
+    /**
      * A label exists and should not be used: record it, then void it through
      * the source that sold it — a cancel, or a refund request once it is past
      * cancelling — so the package can be bought again.
@@ -184,36 +339,42 @@ class UnresolvedPurchaseResolver
      * whatever a person finds, and the honest record is to record it and void
      * it.
      *
-     * For a Shopify blind purchase, PolyBag cannot record or void a label by
-     * hand, so this is also the way out after checking (or voiding in) the
-     * Shopify admin. It verifies against Shopify first and refuses while
-     * Shopify is still buying the label, holds a finished one that was not
-     * voided, or shows a live unrecorded fulfillment; when Shopify cannot be asked
-     * and nothing confirmed a sale, the manager's word stands.
+     * For a Shopify blind purchase, this is also the way out after voiding an
+     * unsaved label in the Shopify admin. It verifies against Shopify first and
+     * refuses while Shopify is still buying the label, holds a finished one
+     * that was not voided, or shows a live unrecorded fulfillment. When Shopify
+     * permanently cannot be asked (inactive or refused connection, deleted
+     * order, or no fulfillment order ID) or a purchase has stayed pending for 24+ hours, a
+     * manager may clear it behind explicit confirmation (`$confirmAdminChecked`)
+     * that they checked the Shopify admin (`shopify-shipping-carrier/29`).
+     * Passing network errors still refuse so the manager retries. When a voided
+     * fulfillment was confirmed, the shipment is re-pointed off the closed
+     * fulfillment order outside the transaction (`shopify-shipping-carrier/31`).
      *
      * @throws PurchaseNotResolvableException
      */
-    public function recordNothingBought(ShippingOffer $offer, User $user, ?string $note = null): void
+    public function recordNothingBought(ShippingOffer $offer, User $user, ?string $note = null, bool $confirmAdminChecked = false): void
     {
-        $this->underPurchaseLock($offer, function () use ($offer, $user, $note): void {
+        $this->underPurchaseLock($offer, function () use ($offer, $user, $note, $confirmAdminChecked): void {
             $current = ShippingOffer::query()
                 ->whereKey($offer->id)
                 ->unaccounted()
                 ->first()
                 ?? throw PurchaseNotResolvableException::alreadyResolved();
 
-            if ($current->isBlindPurchase()) {
-                $this->assertShopifyHasNoLiveUnrecordedLabel($current);
-            }
+            $clearance = $current->isBlindPurchase()
+                ? $this->assertShopifyHasNoLiveUnrecordedLabel($current, $confirmAdminChecked)
+                : ['shouldRepoint' => false, 'override' => null, 'overrideReason' => null];
 
-            DB::transaction(function () use ($offer, $user): void {
+            DB::transaction(function () use ($offer, $user, $clearance): void {
                 $locked = $this->lockUnaccounted($offer);
 
                 if ($locked->isBlindPurchase()) {
-                    $this->offerStore->recordSettledWithoutLabel(
-                        $locked,
-                        "Resolved by hand by {$user->name}: no active label in Shopify",
-                    );
+                    $reason = $clearance['override'] !== null
+                        ? "Resolved by hand by {$user->name}: manager confirmed no active label in Shopify ({$clearance['overrideReason']})"
+                        : "Resolved by hand by {$user->name}: no active label in Shopify";
+
+                    $this->offerStore->recordSettledWithoutLabel($locked, $reason);
 
                     return;
                 }
@@ -225,7 +386,22 @@ class UnresolvedPurchaseResolver
                 $this->offerStore->recordFailure($locked, "Resolved by hand by {$user->name}: no label was bought");
             });
 
-            $this->audit($offer, $offer->package, 'nothing_bought', $user, $note);
+            $this->audit($offer, $offer->package, 'nothing_bought', $user, $note, array_filter([
+                'override' => $clearance['override'],
+                'override_reason' => $clearance['overrideReason'],
+            ], fn (?string $value): bool => $value !== null));
+
+            if ($clearance['shouldRepoint']) {
+                try {
+                    app(ShopifyFulfillmentOrderReplacer::class)->repoint($offer->package);
+                } catch (\Throwable $e) {
+                    logger()->warning('Could not re-point Shopify fulfillment order after clearing a voided purchase', [
+                        'package_id' => $offer->package_id,
+                        'offer' => $offer->public_id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
         });
     }
 
@@ -234,15 +410,19 @@ class UnresolvedPurchaseResolver
      * Shopify blind purchase. Runs under the package purchase lock, outside
      * the DB transaction so no row lock is held across the HTTP call.
      *
+     * @return array{shouldRepoint: bool, override: ?string, overrideReason: ?string}
+     *
      * @throws PurchaseNotResolvableException
      */
-    private function assertShopifyHasNoLiveUnrecordedLabel(ShippingOffer $offer): void
+    private function assertShopifyHasNoLiveUnrecordedLabel(ShippingOffer $offer, bool $confirmAdminChecked): array
     {
         $labelService = app(ShopifyShippingLabelService::class);
         $package = $offer->package;
 
-        if ($this->shopifySettlesAcceptedPurchase($offer, $labelService)) {
-            return;
+        $accepted = $this->shopifySettlesAcceptedPurchase($offer, $labelService, $confirmAdminChecked);
+
+        if ($accepted !== null) {
+            return $accepted;
         }
 
         $dataSource = $labelService->dataSourceForOffer($offer) ?? $labelService->dataSourceFor($package);
@@ -250,84 +430,233 @@ class UnresolvedPurchaseResolver
 
         if (! $dataSource || ! $fulfillmentOrderId) {
             if ($offer->isKnownSold()) {
-                throw PurchaseNotResolvableException::sourceConfirmedSale();
+                $reasonKey = ! $dataSource ? 'connection_inactive' : 'no_fulfillment_order';
+                $message = ! $dataSource
+                    ? 'The Shopify connection is inactive or missing, so PolyBag cannot check whether this label was voided.'
+                    : 'This purchase has no Shopify fulfillment order ID, so PolyBag cannot check whether this label was voided.';
+
+                return $this->requireAdminConfirmation($confirmAdminChecked, 'shopify_unreachable', $reasonKey, $message);
             }
 
-            return;
+            return ['shouldRepoint' => false, 'override' => null, 'overrideReason' => null];
         }
 
         try {
-            $unrecorded = $labelService->unrecordedFulfillment($package, $dataSource, $fulfillmentOrderId, $offer->consumed_at);
-        } catch (\Throwable) {
+            $inspection = $labelService->inspectFulfillmentOrder($package, $dataSource, $fulfillmentOrderId, $offer->consumed_at);
+        } catch (\Throwable $e) {
             if ($offer->isKnownSold()) {
-                throw PurchaseNotResolvableException::sourceConfirmedSale();
+                return $this->confirmRefusedConnection(
+                    $e,
+                    $labelService,
+                    $confirmAdminChecked,
+                    PurchaseNotResolvableException::shopifyConfirmedSaleTemporarilyUnreachable(),
+                );
             }
 
-            return;
+            return ['shouldRepoint' => false, 'override' => null, 'overrideReason' => null];
         }
 
-        if ($unrecorded !== null) {
-            throw PurchaseNotResolvableException::shopifyShowsALabel($unrecorded['trackingInfo'][0]['number'] ?? null);
+        if ($inspection->fulfillmentOrderMissing) {
+            if ($offer->isKnownSold()) {
+                return $this->requireAdminConfirmation(
+                    $confirmAdminChecked,
+                    'shopify_unreachable',
+                    'order_not_found',
+                    'Shopify no longer returns this fulfillment order, so PolyBag cannot check whether this label was voided.',
+                );
+            }
+
+            return ['shouldRepoint' => false, 'override' => null, 'overrideReason' => null];
         }
+
+        if ($inspection->liveFulfillment !== null) {
+            throw PurchaseNotResolvableException::shopifyShowsALabel($inspection->liveTrackingNumber());
+        }
+
+        return [
+            'shouldRepoint' => $inspection->hasVoidedFulfillment(),
+            'override' => null,
+            'overrideReason' => null,
+        ];
     }
 
     /**
-     * Whether Shopify says a purchase it accepted left no active label: it
-     * failed, or its label was voided.
+     * Check an accepted Shopify purchase (`PURCHASE_RESULT_ID_KEY`).
      *
-     * Shopify buys after accepting, so until it finishes there is no
-     * fulfillment to find, and an empty order proves nothing. False when there
-     * is nothing to ask about: Shopify never accepted the purchase, its
-     * connection is gone, or Shopify no longer returns the result.
+     * Returns clearance details when the accepted purchase itself settles the
+     * question (failed, voided, unreachable with manager confirmation, or stuck
+     * pending past {@see STUCK_PENDING_HOURS} with manager confirmation).
+     * Returns null when there is no result ID or Shopify no longer returns the
+     * result node, so the caller falls through to the fulfillment order check.
+     *
+     * @return array{shouldRepoint: bool, override: ?string, overrideReason: ?string}|null
      *
      * @throws PurchaseNotResolvableException while the purchase is running, finished with a label, or cannot be read
      */
-    private function shopifySettlesAcceptedPurchase(ShippingOffer $offer, ShopifyShippingLabelService $labelService): bool
-    {
+    private function shopifySettlesAcceptedPurchase(
+        ShippingOffer $offer,
+        ShopifyShippingLabelService $labelService,
+        bool $confirmAdminChecked,
+    ): ?array {
         $resultId = $offer->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null;
+
+        if (blank($resultId)) {
+            return null;
+        }
+
         $dataSource = $labelService->dataSourceForOffer($offer);
 
-        if (blank($resultId) || ! $dataSource) {
-            return false;
+        if (! $dataSource) {
+            return $this->requireAdminConfirmation(
+                $confirmAdminChecked,
+                'shopify_unreachable',
+                'connection_inactive',
+                'The Shopify connection is inactive or missing, so PolyBag cannot check whether this purchase finished.',
+            );
         }
 
         try {
             $result = $labelService->purchaseResult($dataSource, (string) $resultId);
+        } catch (\Throwable $e) {
+            return $this->confirmRefusedConnection($e, $labelService, $confirmAdminChecked, PurchaseNotResolvableException::shopifyCannotBeAsked());
+        }
 
-            if ($result === null) {
-                return false;
-            }
+        if ($result === null) {
+            return null;
+        }
 
-            if (($result['status'] ?? null) === 'PURCHASE_FAILED') {
-                return true;
-            }
+        if (($result['status'] ?? null) === 'PURCHASE_FAILED') {
+            return ['shouldRepoint' => false, 'override' => null, 'overrideReason' => null];
+        }
 
-            if (($result['status'] ?? null) !== 'PURCHASED') {
+        $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($offer, $offer->package);
+
+        if (($result['status'] ?? null) !== 'PURCHASED') {
+            if (! $this->isStuckPendingShopifyPurchase($offer)) {
                 throw PurchaseNotResolvableException::shopifyStillBuying();
             }
 
-            $trackingNumber = $result['shippingLabels'][0]['trackingInfo']['number'] ?? null;
-            $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($offer, $offer->package);
-
-            $fulfillments = null;
+            $voidedSeen = false;
 
             if ($fulfillmentOrderId !== null) {
-                $lookup = $labelService->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
-
-                if (isset($lookup->failures[$fulfillmentOrderId])) {
-                    throw PurchaseNotResolvableException::shopifyCannotBeAsked();
+                try {
+                    $inspection = $labelService->inspectFulfillmentOrder($offer->package, $dataSource, $fulfillmentOrderId, $offer->consumed_at);
+                } catch (\Throwable $e) {
+                    return $this->confirmRefusedConnection($e, $labelService, $confirmAdminChecked, PurchaseNotResolvableException::shopifyCannotBeAsked());
                 }
 
-                $fulfillments = $lookup->fulfillments[$fulfillmentOrderId] ?? null;
+                if (! $inspection->fulfillmentOrderMissing && $inspection->liveFulfillment !== null) {
+                    throw PurchaseNotResolvableException::shopifyShowsALabel($inspection->liveTrackingNumber());
+                }
+
+                $voidedSeen = $inspection->hasVoidedFulfillment();
             }
-        } catch (PurchaseNotResolvableException $e) {
-            throw $e;
-        } catch (\Throwable) {
+
+            if (! $confirmAdminChecked) {
+                throw PurchaseNotResolvableException::shopifyStuckPendingConfirmRequired();
+            }
+
+            return [
+                'shouldRepoint' => $voidedSeen,
+                'override' => 'stuck_pending_purchase',
+                'overrideReason' => 'pending_over_24h',
+            ];
+        }
+
+        $trackingNumber = $result['shippingLabels'][0]['trackingInfo']['number'] ?? null;
+
+        if ($fulfillmentOrderId === null) {
+            return $this->requireAdminConfirmation(
+                $confirmAdminChecked,
+                'shopify_unreachable',
+                'no_fulfillment_order',
+                'This purchase has no Shopify fulfillment order ID, so PolyBag cannot check whether the finished label was voided.',
+            );
+        }
+
+        try {
+            $lookup = $labelService->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
+        } catch (\Throwable $e) {
+            return $this->confirmRefusedConnection($e, $labelService, $confirmAdminChecked, PurchaseNotResolvableException::shopifyCannotBeAsked());
+        }
+
+        if (isset($lookup->failures[$fulfillmentOrderId])) {
             throw PurchaseNotResolvableException::shopifyCannotBeAsked();
         }
 
-        return $labelService->isVoided($labelService->fulfillmentMatching($fulfillments, $trackingNumber))
-            ?: throw PurchaseNotResolvableException::shopifyFinishedPurchase($trackingNumber);
+        if (! array_key_exists($fulfillmentOrderId, $lookup->fulfillments)) {
+            return $this->requireAdminConfirmation(
+                $confirmAdminChecked,
+                'shopify_unreachable',
+                'order_not_found',
+                'Shopify no longer returns this fulfillment order, so PolyBag cannot check whether the finished label was voided.',
+            );
+        }
+
+        $fulfillments = $lookup->fulfillments[$fulfillmentOrderId];
+
+        if ($labelService->isVoided($labelService->fulfillmentMatching($fulfillments, $trackingNumber))) {
+            return ['shouldRepoint' => true, 'override' => null, 'overrideReason' => null];
+        }
+
+        throw PurchaseNotResolvableException::shopifyFinishedPurchase($trackingNumber);
+    }
+
+    private function isStuckPendingShopifyPurchase(ShippingOffer $offer): bool
+    {
+        return $offer->isBlindPurchase()
+            && filled($offer->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null)
+            && $offer->consumed_at !== null
+            && $offer->consumed_at->lte(now()->subHours(self::STUCK_PENDING_HOURS));
+    }
+
+    /**
+     * Shopify could not be read. A connection it refuses, because the app was
+     * uninstalled or the store closed, never answers, so the manager may
+     * confirm instead; anything else may pass, so they are told to try again.
+     *
+     * @return array{shouldRepoint: bool, override: string, overrideReason: string}
+     *
+     * @throws PurchaseNotResolvableException
+     */
+    private function confirmRefusedConnection(
+        \Throwable $e,
+        ShopifyShippingLabelService $labelService,
+        bool $confirmAdminChecked,
+        PurchaseNotResolvableException $temporary,
+    ): array {
+        if (! $labelService->refusedConnection($e)) {
+            throw $temporary;
+        }
+
+        return $this->requireAdminConfirmation(
+            $confirmAdminChecked,
+            'shopify_unreachable',
+            'connection_refused',
+            'Shopify refused the connection, so PolyBag cannot check whether a label exists. The app may have been uninstalled, or the store closed.',
+        );
+    }
+
+    /**
+     * @return array{shouldRepoint: bool, override: string, overrideReason: string}
+     *
+     * @throws PurchaseNotResolvableException
+     */
+    private function requireAdminConfirmation(
+        bool $confirmAdminChecked,
+        string $override,
+        string $overrideReason,
+        string $message,
+    ): array {
+        if (! $confirmAdminChecked) {
+            throw PurchaseNotResolvableException::shopifyCannotBeVerifiedConfirmRequired($message);
+        }
+
+        return [
+            'shouldRepoint' => false,
+            'override' => $override,
+            'overrideReason' => $overrideReason,
+        ];
     }
 
     /**

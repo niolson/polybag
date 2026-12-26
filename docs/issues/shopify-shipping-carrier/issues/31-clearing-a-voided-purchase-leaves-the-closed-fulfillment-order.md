@@ -1,6 +1,6 @@
 # Clearing a voided, unsaved purchase leaves the Shipment on a closed fulfillment order
 
-Status: needs-triage
+Status: done — 2026-12-26
 Category: bug
 Repo: `polybag`
 
@@ -35,3 +35,9 @@ Skip it when nothing was ever bought: the fulfillment order is still open, and `
 clears the stored ID when it finds no match.
 
 ## Comments
+
+- 2026-12-26: `UnresolvedPurchaseResolver::recordNothingBought()` and
+  `ShopifyAdapter::recoverPurchase()` now call `ShopifyFulfillmentOrderReplacer::repoint()`
+  outside the database transaction (with failures caught and logged) whenever a voided
+  fulfillment was confirmed for the settled Shopify purchase, and skip it when nothing was
+  ever bought. Verified with Pest, PHPStan, and Pint.

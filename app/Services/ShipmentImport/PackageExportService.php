@@ -214,7 +214,12 @@ class PackageExportService
                     // What suppresses a second fulfillment. Shopify creates one
                     // itself when it sells the label, and closes the fulfillment
                     // order doing it, so the export has nothing left to tell it.
+                    // Checked by label ID and by Shopify postage provenance so a
+                    // Shopify label recorded after a lost purchase reply (where
+                    // no label ID was ever returned) is still recognized.
                     $data['_shopify_shipping_label_id'] = ShopifyAdapter::shippingLabelIdFor($package);
+                    $data['_bought_through_shopify'] = filled($data['_shopify_shipping_label_id'])
+                        || ($package->isShopifyShipped() && $package->postage_data_source_id === $source->id);
 
                     // Whether an "already fulfilled" reply may be read as
                     // success. Not after a void: what fulfilled the order may

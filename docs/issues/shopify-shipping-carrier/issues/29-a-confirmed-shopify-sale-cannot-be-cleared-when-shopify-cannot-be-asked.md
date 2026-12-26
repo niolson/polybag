@@ -1,6 +1,6 @@
 # A confirmed Shopify sale cannot be cleared when Shopify cannot be asked
 
-Status: needs-triage
+Status: done — 2026-12-26
 Category: bug
 Repo: `polybag`
 
@@ -40,3 +40,18 @@ ends. Making the connection inactive is the only way past it. This has not been 
 Either way, give Shopify purchases their own refusal message.
 
 ## Comments
+
+- 2026-12-26: Added Shopify-specific refusal messages and a manager confirmation escape
+  hatch (`confirmAdminChecked`) for permanent inability to verify against Shopify (inactive
+  connection, missing fulfillment order ID, or deleted fulfillment order) and for
+  purchases stuck pending past 24 hours (`UnresolvedPurchaseResolver::STUCK_PENDING_HOURS`),
+  audit-logging the override and reason. Passing network/API failures still refuse and ask
+  the manager to retry. Updated `ResolveUnaccountedPurchaseAction` to show the confirmation
+  checkbox upfront for locally known gaps and reveal it on halt when Shopify reports a
+  deleted order. Verified with Pest, PHPStan, and Pint.
+- 2026-12-26, review: an uninstalled app or a closed store was still told to try again,
+  because the connection is active in PolyBag and only Shopify refuses it. A 401, 402, 403 or
+  404, or a refused access token (`ShopifyAccessTokenException`), now offers the same
+  confirmation, audit-logged as `connection_refused`. Rate limits, timeouts and server errors
+  still say to try again. The 24-hour case no longer shows the checkbox upfront: the form
+  asks Shopify first, and reveals it only if the purchase really is still pending.

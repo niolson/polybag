@@ -35,6 +35,7 @@ use App\Services\PackageShipping\PurchaseLock;
 use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\UnresolvedPurchaseResolver;
 use App\Services\ServiceInference\ServiceInferrer;
+use App\Services\ShopifyGoodsFingerprint;
 use App\Services\ShopifyShippingLabelService;
 use Illuminate\Support\Facades\Http;
 use Saloon\Exceptions\Request\ServerException;
@@ -993,7 +994,10 @@ it('resumes an in-flight purchase rather than buying a second label', function (
         'purchase_context' => [ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1'],
     ]);
 
-    Saloon::fake([MockResponse::make(purchasePurchased())]);
+    Saloon::fake([
+        MockResponse::make(purchasePurchased()),
+        MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()])),
+    ]);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
     $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
@@ -1002,7 +1006,7 @@ it('resumes an in-flight purchase rather than buying a second label', function (
         ->and($response->success)->toBeTrue()
         ->and($response->trackingNumber)->toBe('9400111899223197428490');
 
-    Saloon::assertSentCount(1);
+    Saloon::assertSentCount(2);
     Saloon::assertSent(fn (GraphQL $request): bool => ! str_contains($request->body()->all()['query'], 'shippingLabelPurchase'));
 
     // Superseded by the label ID, so it can never be resumed a second time.
@@ -1044,6 +1048,7 @@ it('recovers the label already bought instead of buying a second one', function 
 
     Saloon::fake([
         MockResponse::make(['data' => ['shippingLabel' => purchasePurchased()['data']['node']['shippingLabels'][0]]]),
+        MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()])),
     ]);
     Http::fake(['*' => Http::response('LABEL-BYTES')]);
 
@@ -1054,8 +1059,8 @@ it('recovers the label already bought instead of buying a second one', function 
         ->and($response->trackingNumber)->toBe('9400111899223197428490')
         ->and(base64_decode($response->labelData))->toBe('LABEL-BYTES');
 
-    // One read, no purchase.
-    Saloon::assertSentCount(1);
+    // One label read and one fulfillment void check, no purchase.
+    Saloon::assertSentCount(2);
     Saloon::assertSent(function (GraphQL $request): bool {
         return ! str_contains($request->body()->all()['query'], 'shippingLabelPurchase');
     });
@@ -1590,7 +1595,7 @@ it('refuses to record nothing bought while Shopify may still finish, or has fini
     'still buying' => fn (): array => [[MockResponse::make(purchaseStatus('PENDING_PURCHASE')), MockResponse::make(fulfillmentLookup())], 'still buying'],
     'bought, fulfillment not visible' => fn (): array => [[MockResponse::make(purchasePurchased()), MockResponse::make(fulfillmentLookup())], '9400111899223197428490'],
     'bought and live' => fn (): array => [[MockResponse::make(purchasePurchased()), MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()]))], '9400111899223197428490'],
-    'cannot be asked' => fn (): array => [[MockResponse::make(['errors' => 'Unauthorized'], 401)], 'cannot say right now'],
+    'cannot be asked' => fn (): array => [[GraphQL::class => MockResponse::make(['errors' => 'Unavailable'], 503)], 'cannot say right now'],
 ]);
 
 it('records nothing bought once Shopify says the accepted purchase left no label', function (array $replies): void {
@@ -1664,6 +1669,486 @@ it('records the fulfillment order before sending and checks it even after the sh
     expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->create()))
         ->toThrow(PurchaseNotResolvableException::class, '9400111899223197428490');
 });
+
+// --- Issue 28: void check during recovery ---------------------------------------
+
+it('settles a purchased Shopify label instead of shipping on it when it was voided in the admin', function (): void {
+    seedShopifyCarrierServices();
+    $package = shopifyPackageWithReplacementOrder();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(['data' => ['shippingLabel' => purchasePurchased()['data']['node']['shippingLabels'][0]]]),
+        MockResponse::make(fulfillmentLookup([[...unrecordedShopifyFulfillment(), 'status' => 'CANCELLED', 'displayStatus' => 'LABEL_VOIDED']])),
+        MockResponse::make(replacementOrderFulfillmentOrders('gid://shopify/FulfillmentOrder/54321')),
+    ]);
+    Http::fake(['*' => Http::response('should-not-be-downloaded', 500)]);
+
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
+
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeFalse()
+        ->and($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
+        ->and($package->shipment->refresh()->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/54321')
+        ->and($package->shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/54321');
+
+    Http::assertNothingSent();
+});
+
+it('settles a resumed in-flight purchase instead of shipping when its label was already voided', function (): void {
+    seedShopifyCarrierServices();
+    $package = shopifyPackageWithReplacementOrder();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_context' => [
+            ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1',
+            ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345',
+        ],
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(purchasePurchased()),
+        MockResponse::make(fulfillmentLookup([[...unrecordedShopifyFulfillment(), 'status' => 'CANCELLED', 'displayStatus' => 'LABEL_VOIDED']])),
+        MockResponse::make(replacementOrderFulfillmentOrders('gid://shopify/FulfillmentOrder/54321')),
+    ]);
+    Http::fake(['*' => Http::response('should-not-be-downloaded', 500)]);
+
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
+
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeFalse()
+        ->and($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
+        ->and($package->shipment->refresh()->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/54321');
+
+    Http::assertNothingSent();
+});
+
+it('checks void status on the offer\'s original fulfillment order even after an import re-pointed the shipment', function (): void {
+    seedShopifyCarrierServices();
+    $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    // An import already moved the shipment to the replacement fulfillment order.
+    $package->shipment->update(['metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/99999']]);
+
+    Saloon::fake([
+        MockResponse::make(['data' => ['shippingLabel' => purchasePurchased()['data']['node']['shippingLabels'][0]]]),
+        MockResponse::make(fulfillmentLookup([[...unrecordedShopifyFulfillment(), 'status' => 'CANCELLED', 'displayStatus' => 'LABEL_VOIDED']])),
+    ]);
+    Http::fake(['*' => Http::response('should-not-be-downloaded', 500)]);
+
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
+
+    expect($response)->not->toBeNull()
+        ->and($response->success)->toBeFalse()
+        ->and($offer->refresh()->purchase_failed_at)->not->toBeNull();
+
+    Saloon::assertSent(function (GraphQL $request): bool {
+        $body = $request->body()->all();
+
+        return str_contains($body['query'], 'ShopifyFulfillmentStates')
+            && $body['variables'] === ['ids' => ['gid://shopify/FulfillmentOrder/12345']];
+    });
+});
+
+it('refuses to ship a recovered Shopify label when Shopify cannot confirm whether it was voided', function (): void {
+    seedShopifyCarrierServices();
+    $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(['data' => ['shippingLabel' => purchasePurchased()['data']['node']['shippingLabels'][0]]]),
+        MockResponse::make(['errors' => 'Service Unavailable'], 503),
+    ]);
+    Http::fake(['*' => Http::response('LABEL-BYTES')]);
+
+    $response = $this->adapter->recoverPurchase(shopifyShipRequest($package, offer: $offer));
+
+    expect($response)->toBeNull()
+        ->and($offer->refresh()->purchase_failed_at)->toBeNull()
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+
+    Http::assertNothingSent();
+});
+
+// --- Issue 29: confirmed Shopify sale when Shopify cannot be asked --------------
+
+it('requires explicit manager confirmation to clear a confirmed Shopify sale when Shopify cannot be asked', function (string $expectedReason, Closure $arrange): void {
+    [$package, $offer] = $arrange();
+    $manager = User::factory()->manager()->create();
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager);
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBeTrue()
+            ->and($e->getMessage())->not->toContain('Void or keep the label instead')
+            ->and($e->getMessage())->toContain('Shopify admin');
+    }
+
+    expect($offer->refresh()->purchase_failed_at)->toBeNull();
+
+    // Retry with explicit confirmation.
+    if ($expectedReason === 'order_not_found') {
+        Saloon::fake([MockResponse::make(['data' => ['nodes' => [null]]])]);
+    }
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, 'Verified in Shopify admin', confirmAdminChecked: true);
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+
+    $audit = AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->first();
+    expect($audit->new_values['override'])->toBe('shopify_unreachable')
+        ->and($audit->new_values['override_reason'])->toBe($expectedReason);
+})->with([
+    'inactive connection' => ['connection_inactive', function (): array {
+        $package = shopifyPackage();
+        $offer = redeemedShopifyOffer($package, ['purchase_reference' => 'gid://shopify/ShippingLabel/1']);
+        $package->shipment->dataSource->update(['active' => false]);
+
+        return [$package, $offer];
+    }],
+    'no fulfillment order ID' => ['no_fulfillment_order', function (): array {
+        $package = shopifyPackage(['metadata' => []]);
+        $offer = redeemedShopifyOffer($package, ['purchase_reference' => 'gid://shopify/ShippingLabel/1']);
+
+        return [$package, $offer];
+    }],
+    'deleted order in Shopify' => ['order_not_found', function (): array {
+        $package = shopifyPackage();
+        $offer = redeemedShopifyOffer($package, [
+            'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+            'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+        ]);
+        Saloon::fake([MockResponse::make(['data' => ['nodes' => [null]]])]);
+
+        return [$package, $offer];
+    }],
+]);
+
+it('still refuses a confirmed Shopify sale on a passing network failure even with admin confirmation', function (): void {
+    $package = shopifyPackage();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    Saloon::fake([MockResponse::make(['errors' => 'Service Unavailable'], 503)]);
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->manager()->create(), confirmAdminChecked: true);
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBeFalse()
+            ->and($e->getMessage())->toContain('Try again in a few minutes')
+            ->and($e->getMessage())->not->toContain('Void or keep the label instead');
+    }
+
+    expect($offer->refresh()->purchase_failed_at)->toBeNull();
+});
+
+it('lets a manager confirm past a connection Shopify refuses', function (int $status, bool $accepted): void {
+    if ($accepted) {
+        [$package, $offer] = packageWithAcceptedPurchase();
+    } else {
+        $package = shopifyPackage();
+        $offer = redeemedShopifyOffer($package, ['purchase_reference' => 'gid://shopify/ShippingLabel/1']);
+    }
+
+    $manager = User::factory()->manager()->create();
+    Saloon::fake([GraphQL::class => MockResponse::make(['errors' => 'Refused'], $status)]);
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager);
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBeTrue()
+            ->and($e->getMessage())->toContain('Shopify refused the connection')
+            ->and($e->getMessage())->not->toContain('Try again');
+    }
+
+    expect($offer->refresh()->purchase_failed_at)->toBeNull();
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, confirmAdminChecked: true);
+
+    $audit = AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->first();
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and($audit->new_values['override_reason'])->toBe('connection_refused');
+})->with([401, 402, 403, 404])->with(['confirmed sale' => false, 'accepted purchase' => true]);
+
+it('tells a refused access token from an outage when clearing a confirmed Shopify sale', function (int $status, bool $mayConfirm): void {
+    $package = shopifyPackage();
+    $package->shipment->dataSource->update([
+        'secret_settings' => ['client_id' => 'test-client-id', 'client_secret' => 'test-client-secret'],
+    ]);
+    $offer = redeemedShopifyOffer($package, ['purchase_reference' => 'gid://shopify/ShippingLabel/1']);
+
+    Saloon::fake([GraphQL::class => MockResponse::make(fulfillmentLookup())]);
+    Http::fake(['*/admin/oauth/access_token' => Http::response(['error' => 'app_not_installed'], $status)]);
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->manager()->create());
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBe($mayConfirm);
+    }
+
+    expect($offer->refresh()->purchase_failed_at)->toBeNull();
+})->with([
+    'app not installed' => [400, true],
+    'store gone' => [404, true],
+    'rate limited' => [429, false],
+    'outage' => [503, false],
+]);
+
+it('does not tell a manager to retry recording a label through a connection Shopify refuses', function (): void {
+    [, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+    Saloon::fake([GraphQL::class => MockResponse::make(['errors' => 'Refused'], 401)]);
+
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordShopifyLabel($offer, User::factory()->manager()->create()))
+        ->toThrow(PurchaseNotResolvableException::class, 'Restore the connection before recording the label');
+});
+
+it('allows clearing a stuck-pending Shopify purchase after 24 hours behind manager confirmation, but not before', function (): void {
+    [$package, $offer] = packageWithAcceptedPurchase();
+    $manager = User::factory()->manager()->create();
+
+    // Under 24 hours: refused even with confirmation.
+    Saloon::fake([MockResponse::make(purchaseStatus('PENDING_PURCHASE'))]);
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, confirmAdminChecked: true);
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBeFalse()
+            ->and($e->getMessage())->toContain('still buying');
+    }
+
+    // Past 24 hours: requires confirmation when no live fulfillment exists.
+    $offer->forceFill(['consumed_at' => now()->subHours(25)])->save();
+
+    Saloon::fake([
+        MockResponse::make(purchaseStatus('PENDING_PURCHASE')),
+        MockResponse::make(fulfillmentLookup()),
+    ]);
+
+    try {
+        app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager);
+        $this->fail('Expected PurchaseNotResolvableException');
+    } catch (PurchaseNotResolvableException $e) {
+        expect($e->requiresAdminConfirmation)->toBeTrue()
+            ->and($e->getMessage())->toContain('24 hours');
+    }
+
+    // Past 24 hours, with a live fulfillment: still refused even with confirmation.
+    Saloon::fake([
+        MockResponse::make(purchaseStatus('PENDING_PURCHASE')),
+        MockResponse::make(fulfillmentLookup([unrecordedShopifyFulfillment()])),
+    ]);
+
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, confirmAdminChecked: true))
+        ->toThrow(PurchaseNotResolvableException::class, '9400111899223197428490');
+
+    // Past 24 hours, no live fulfillment, confirmed by manager: settles and audit-logs.
+    Saloon::fake([
+        MockResponse::make(purchaseStatus('PENDING_PURCHASE')),
+        MockResponse::make(fulfillmentLookup()),
+    ]);
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, $manager, 'Stuck for a day, nothing in admin', confirmAdminChecked: true);
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+
+    $audit = AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->first();
+    expect($audit->new_values['override'])->toBe('stuck_pending_purchase')
+        ->and($audit->new_values['override_reason'])->toBe('pending_over_24h');
+});
+
+// --- Issue 30: recording a printed Shopify label from Shopify's fulfillment -----
+
+it('records a Shopify label from Shopify\'s live fulfillment with inferred service, null cost, and no label image', function (): void {
+    seedShopifyCarrierServices();
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+    $offer->update([
+        'service_code' => 'usps:GroundAdvantage',
+        'service_name' => 'USPS Ground Advantage',
+    ]);
+    $manager = User::factory()->manager()->create();
+
+    Saloon::fake([MockResponse::make(fulfillmentLookup([[
+        'id' => 'gid://shopify/Fulfillment/99',
+        'status' => 'SUCCESS',
+        'displayStatus' => 'LABEL_PURCHASED',
+        'createdAt' => now()->subMinutes(5)->toIso8601ZuluString(),
+        'trackingInfo' => [['number' => SHOPIFY_IMPB_GROUND_ADVANTAGE, 'company' => 'usps', 'url' => null]],
+    ]]))]);
+
+    $shipped = app(UnresolvedPurchaseResolver::class)->recordShopifyLabel($offer, $manager, 'Printed directly from Shopify admin');
+
+    expect($shipped->status)->toBe(PackageStatus::Shipped)
+        ->and($shipped->tracking_number)->toBe(SHOPIFY_IMPB_GROUND_ADVANTAGE)
+        ->and($shipped->carrier)->toBe('USPS')
+        ->and($shipped->service)->toBe('USPS Ground Advantage')
+        ->and($shipped->requested_service)->toBe('USPS Ground Advantage')
+        ->and($shipped->serviceIsInferred())->toBeTrue()
+        ->and($shipped->confirmedService())->toBeNull()
+        ->and($shipped->cost)->toBeNull()
+        ->and($shipped->label_data)->toBeNull()
+        ->and($shipped->postage_source)->toBe(PostageSource::PostageDataSource)
+        ->and($shipped->postage_data_source_id)->toBe($package->shipment->data_source_id)
+        ->and($shipped->isShopifyShipped())->toBeTrue()
+        ->and(app(OfferStore::class)->hasUnresolvedPurchase($shipped))->toBeFalse();
+
+    $audit = AuditLog::query()->where('action', AuditAction::PurchaseResolvedByHand)->latest('id')->first();
+    expect($audit->user_id)->toBe($manager->id)
+        ->and($audit->new_values['outcome'])->toBe('label_recorded')
+        ->and($audit->new_values['tracking_number'])->toBe(SHOPIFY_IMPB_GROUND_ADVANTAGE)
+        ->and($audit->new_values['fulfillment_id'])->toBe('gid://shopify/Fulfillment/99');
+});
+
+it('refuses to record a Shopify label when Shopify shows no active unrecorded fulfillment', function (): void {
+    [$package, $offer] = packageWithUnansweredAttempt(secondsAgo: 600);
+
+    Saloon::fake([MockResponse::make(fulfillmentLookup())]);
+
+    expect(fn () => app(UnresolvedPurchaseResolver::class)->recordShopifyLabel($offer, User::factory()->manager()->create()))
+        ->toThrow(PurchaseNotResolvableException::class, 'does not show an active unrecorded fulfillment');
+
+    expect($package->fresh()->status)->toBe(PackageStatus::Unshipped)
+        ->and($offer->refresh()->isAwaitingPurchaseConfirmation())->toBeTrue();
+});
+
+// --- Issue 31: repointing the fulfillment order after clearing a voided purchase -
+
+it('re-points the shipment onto the replacement fulfillment order when clearing a voided unsaved purchase', function (): void {
+    $package = shopifyPackageWithReplacementOrder();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+        'consumed_at' => now()->subMinutes(10),
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(fulfillmentLookup([[
+            ...unrecordedShopifyFulfillment(),
+            'status' => 'CANCELLED',
+            'displayStatus' => 'LABEL_VOIDED',
+            'createdAt' => now()->subMinutes(9)->toIso8601ZuluString(),
+        ]])),
+        MockResponse::make(replacementOrderFulfillmentOrders('gid://shopify/FulfillmentOrder/54321')),
+    ]);
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->manager()->create(), 'Voided in Shopify');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and($package->shipment->refresh()->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/54321')
+        ->and($package->shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/54321');
+});
+
+it('does not re-point the shipment when clearing an unanswered purchase where nothing was bought', function (): void {
+    $package = shopifyPackageWithReplacementOrder();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+        'consumed_at' => now()->subMinutes(10),
+    ]);
+
+    Saloon::fake([MockResponse::make(fulfillmentLookup())]);
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->manager()->create());
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and($package->shipment->refresh()->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/12345');
+
+    Saloon::assertNotSent(fn (GraphQL $request): bool => str_contains($request->body()->all()['query'], 'ShopifyOrderFulfillmentOrders'));
+});
+
+it('keeps the settlement when re-pointing the fulfillment order fails', function (): void {
+    $package = shopifyPackageWithReplacementOrder();
+    $offer = redeemedShopifyOffer($package, [
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+        'consumed_at' => now()->subMinutes(10),
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(fulfillmentLookup([[
+            ...unrecordedShopifyFulfillment(),
+            'status' => 'CANCELLED',
+            'displayStatus' => 'LABEL_VOIDED',
+            'createdAt' => now()->subMinutes(9)->toIso8601ZuluString(),
+        ]])),
+        MockResponse::make(['errors' => 'Service Unavailable'], 503),
+    ]);
+
+    app(UnresolvedPurchaseResolver::class)->recordNothingBought($offer, User::factory()->manager()->create());
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and($package->shipment->refresh()->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/12345');
+});
+
+function shopifyPackageWithReplacementOrder(): Package
+{
+    return shopifyPackage([
+        'source_record_id' => 'gid://shopify/FulfillmentOrder/12345',
+        'metadata' => [
+            'shopify_order_id' => 'gid://shopify/Order/9001',
+            'shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345',
+            'shopify_location_id' => 'gid://shopify/Location/1',
+            ShopifyGoodsFingerprint::METADATA_KEY => app(ShopifyGoodsFingerprint::class)
+                ->forLineItems([['sku' => 'WIDGET-1', 'quantity' => 1]]),
+        ],
+    ]);
+}
+
+/** @return array<string, mixed> */
+function replacementOrderFulfillmentOrders(string $replacementId): array
+{
+    return [
+        'data' => [
+            'order' => [
+                'id' => 'gid://shopify/Order/9001',
+                'fulfillmentOrders' => [
+                    'pageInfo' => ['hasNextPage' => false],
+                    'nodes' => [
+                        [
+                            'id' => 'gid://shopify/FulfillmentOrder/12345',
+                            'status' => 'CLOSED',
+                            'supportedActions' => [],
+                            'assignedLocation' => ['location' => ['id' => 'gid://shopify/Location/1']],
+                            'lineItems' => ['pageInfo' => ['hasNextPage' => false], 'nodes' => []],
+                        ],
+                        [
+                            'id' => $replacementId,
+                            'status' => 'OPEN',
+                            'supportedActions' => [['action' => 'CREATE_FULFILLMENT']],
+                            'assignedLocation' => ['location' => ['id' => 'gid://shopify/Location/1']],
+                            'lineItems' => [
+                                'pageInfo' => ['hasNextPage' => false],
+                                'nodes' => [[
+                                    'sku' => 'WIDGET-1',
+                                    'remainingQuantity' => 1,
+                                    'requiresShipping' => true,
+                                    'variant' => null,
+                                ]],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ];
+}
 
 /** @return array{Package, ShippingOffer} */
 function packageWithAcceptedPurchase(): array

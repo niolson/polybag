@@ -13,12 +13,14 @@ use App\Models\Package;
 use App\Models\ShippingOffer;
 use App\Services\PostageSources\OfferStore;
 use App\Services\PostageSources\UnresolvedPurchaseResolver;
+use App\Services\ShopifyShippingLabelService;
 use Filament\Actions\Action;
 use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\View;
+use Filament\Schemas\Schema;
 use Illuminate\Support\Collection;
 
 /**
@@ -103,8 +105,8 @@ class ResolveUnaccountedPurchaseAction
             })
             ->modalSubmitActionLabel('Ask')
             ->action(function (Package $record, array $data): void {
-                $source = self::sourceName(self::offersFor($record)->first());
-
+                $firstOffer = self::offersFor($record)->first();
+                $source = self::sourceName($firstOffer);
                 $result = app(PackageShippingWorkflow::class)->checkEarlierPurchases(
                     $record,
                     (string) ($data['label_format'] ?? 'pdf'),
@@ -114,7 +116,16 @@ class ResolveUnaccountedPurchaseAction
 
                 $record->refresh();
 
+                // Read after asking: a purchase still in progress before may
+                // have turned out to have sold a label, since voided.
+                $labelWasVoided = $firstOffer?->refresh()->isBlindPurchase() && $firstOffer->isKnownSold();
+
                 match (true) {
+                    $result === null && $labelWasVoided => Notification::make()
+                        ->title('Label was voided')
+                        ->body("{$source} says the label was voided, so the package can be bought again.")
+                        ->success()
+                        ->send(),
                     $result === null => Notification::make()
                         ->title('Nothing was bought')
                         ->body("{$source} says no label exists, so the package can be bought again.")
@@ -132,7 +143,9 @@ class ResolveUnaccountedPurchaseAction
                         ->send(),
                     ($reason = self::unrecoverableReason(self::offersFor($record)->first())) !== null => Notification::make()
                         ->title("{$source} cannot send this label again")
-                        ->body("{$reason} Void or keep the label instead.")
+                        ->body(self::offersFor($record)->first()?->isBlindPurchase()
+                            ? "{$reason} Record what you found instead."
+                            : "{$reason} Void or keep the label instead.")
                         ->warning()
                         ->send(),
                     default => Notification::make()
@@ -165,10 +178,13 @@ class ResolveUnaccountedPurchaseAction
         $blind = fn (Package $record, ?Get $get = null): bool => ($get ? $offer($record, $get) : self::offersFor($record)->first())
             ?->isBlindPurchase() ?? false;
 
+        $needsAdminConfirmation = fn (Package $record, Get $get): bool => $blind($record, $get)
+            && $get('outcome') === self::NOTHING_BOUGHT
+            && (filled($get('shopify_unverifiable_reason')) || self::shopifyVerificationGap($offer($record, $get), $record) !== null);
+
         return Action::make('recordWhatWasFound')
             ->label(fn (Package $record): string => match (true) {
-                $blind($record) && $confirmed($record) => 'No active label in Shopify',
-                $blind($record) => 'No label was bought',
+                $blind($record) => 'Record what I found',
                 $confirmed($record) => 'Void or keep the label',
                 default => 'Record what I found',
             })
@@ -178,8 +194,6 @@ class ResolveUnaccountedPurchaseAction
             // bought again.
             ->visible(fn (Package $record): bool => self::isManager() && self::offersFor($record)->isNotEmpty())
             ->modalHeading(fn (Package $record): string => match (true) {
-                $blind($record) && $confirmed($record) => 'Record that no active label remains in Shopify',
-                $blind($record) => 'Record that no label was bought',
                 $confirmed($record) => self::sourceName(self::offersFor($record)->first()).' sold this label',
                 default => 'Record what you found',
             })
@@ -187,8 +201,9 @@ class ResolveUnaccountedPurchaseAction
                 $source = self::sourceName(self::offersFor($record)->first());
 
                 if ($blind($record)) {
-                    return 'Only after checking the order in the Shopify admin. Shopify can take a while to finish a purchase, '
-                        .'so one checked moments after the attempt may not show its label yet. The package can then be bought again.';
+                    return 'Check the order in the Shopify admin first. Shopify can take a while to finish a purchase, '
+                        .'so one checked moments after the attempt may not show its label yet. If you printed the label there, '
+                        .'record it here; if no active label remains, clear it so another label can be bought.';
                 }
 
                 return $confirmed($record)
@@ -207,11 +222,10 @@ class ResolveUnaccountedPurchaseAction
                     ->required()
                     ->live(),
                 Forms\Components\Radio::make('outcome')
-                    ->label(fn (Package $record, Get $get): string => $confirmed($record, $get) ? 'What should happen to it?' : 'What did you find?')
+                    ->label(fn (Package $record, Get $get): string => $confirmed($record, $get) && ! $blind($record, $get) ? 'What should happen to it?' : 'What did you find?')
                     ->options(fn (Package $record, Get $get): array => self::outcomes($offer($record, $get)))
                     ->descriptions(fn (Package $record, Get $get): array => self::outcomeDescriptions($offer($record, $get)))
                     ->default(fn (Package $record, Get $get): string => $blind($record, $get) ? self::NOTHING_BOUGHT : self::VOID_LABEL)
-                    ->visible(fn (Package $record, Get $get): bool => ! $blind($record, $get))
                     ->required()
                     ->live(),
                 Forms\Components\TextInput::make('tracking_number')
@@ -227,13 +241,24 @@ class ResolveUnaccountedPurchaseAction
                         && filled($get('outcome'))
                         && $get('outcome') !== self::NOTHING_BOUGHT)
                     ->maxLength(255),
+                Forms\Components\Hidden::make('shopify_unverifiable_reason'),
+                Forms\Components\Checkbox::make('confirm_admin_checked')
+                    ->label('I checked the order in the Shopify admin and confirmed no active label exists')
+                    ->helperText(fn (Package $record, Get $get): ?string => filled($get('shopify_unverifiable_reason'))
+                        ? (string) $get('shopify_unverifiable_reason')
+                        : self::shopifyVerificationGap($offer($record, $get), $record))
+                    ->visible($needsAdminConfirmation)
+                    ->accepted($needsAdminConfirmation)
+                    ->validationMessages([
+                        'accepted' => 'Confirm that you checked the order in the Shopify admin before clearing this purchase.',
+                    ]),
                 Forms\Components\Textarea::make('note')
                     ->label('Note')
                     ->helperText('Optional. Kept in the audit log with your name.')
                     ->rows(2)
                     ->maxLength(1000),
             ])
-            ->action(function (Package $record, array $data, Action $action): void {
+            ->action(function (Package $record, array $data, Action $action, Schema $schema): void {
                 $offer = self::offersFor($record)->firstWhere('id', (int) ($data['offer'] ?? 0))
                     ?? self::offersFor($record)->first();
 
@@ -247,10 +272,22 @@ class ResolveUnaccountedPurchaseAction
                 $user = auth()->user();
                 $trackingNumber = (string) ($data['tracking_number'] ?? '');
                 $note = $data['note'] ?? null;
-                $outcome = $offer->isBlindPurchase() ? self::NOTHING_BOUGHT : ($data['outcome'] ?? self::NOTHING_BOUGHT);
+                $outcome = $data['outcome'] ?? ($offer->isBlindPurchase() ? self::NOTHING_BOUGHT : self::VOID_LABEL);
 
                 try {
-                    if ($outcome === self::VOID_LABEL) {
+                    if ($offer->isBlindPurchase()) {
+                        if ($outcome === self::LABEL_EXISTS) {
+                            $shipped = $resolver->recordShopifyLabel($offer, $user, $note);
+                            Notification::make()
+                                ->title('Label kept')
+                                ->body("The package is shipped on {$shipped->tracking_number}.")
+                                ->success()
+                                ->send();
+                        } else {
+                            $resolver->recordNothingBought($offer, $user, $note, (bool) ($data['confirm_admin_checked'] ?? false));
+                            Notification::make()->title('Recorded: no label')->body('The package can be bought again.')->success()->send();
+                        }
+                    } elseif ($outcome === self::VOID_LABEL) {
                         self::notifyVoid($resolver->recordLabelAndVoid($offer, $trackingNumber, $user, $note));
                     } elseif ($outcome === self::ALREADY_VOIDED) {
                         self::notifyVoid($resolver->recordLabelAlreadyVoided($offer, $trackingNumber, $user, $note));
@@ -262,6 +299,13 @@ class ResolveUnaccountedPurchaseAction
                         Notification::make()->title('Recorded: no label')->body('The package can be bought again.')->success()->send();
                     }
                 } catch (PurchaseNotResolvableException $e) {
+                    if ($e->requiresAdminConfirmation) {
+                        $schema->fill([
+                            ...$data,
+                            'shopify_unverifiable_reason' => $e->getMessage(),
+                        ]);
+                    }
+
                     Notification::make()->title('Not Recorded')->body($e->getMessage())->danger()->send();
 
                     $action->halt();
@@ -282,6 +326,7 @@ class ResolveUnaccountedPurchaseAction
 
         if ($offer?->isBlindPurchase()) {
             return [
+                self::LABEL_EXISTS => 'The label exists, and is on the parcel',
                 self::NOTHING_BOUGHT => $offer->isKnownSold()
                     ? 'There is no active label in the Shopify admin'
                     : 'There is no label',
@@ -311,12 +356,49 @@ class ResolveUnaccountedPurchaseAction
     {
         $source = self::sourceName($offer);
 
+        if ($offer?->isBlindPurchase()) {
+            return [
+                self::LABEL_EXISTS => 'Only if you printed it in the Shopify admin and put it on the parcel. PolyBag reads the tracking number and carrier from Shopify and marks the package shipped. PolyBag has no image of it, so it cannot be printed from here.',
+                self::NOTHING_BOUGHT => 'The package can be bought again.',
+            ];
+        }
+
         return [
             self::VOID_LABEL => "{$source} is asked to cancel it, or to refund it if it is too late to cancel. The package can be bought again.",
             self::LABEL_EXISTS => 'Only if it was printed some other way and is on the parcel. The package is marked shipped on it. PolyBag has no image of it, so it cannot be printed from here.',
             self::ALREADY_VOIDED => "Recorded as voided without contacting {$source}. The package can be bought again.",
             self::NOTHING_BOUGHT => 'The package can be bought again.',
         ];
+    }
+
+    /**
+     * Locally known reason Shopify cannot verify this purchase automatically
+     * (inactive connection or missing fulfillment order ID), so the
+     * confirmation checkbox is shown upfront without calling Shopify during
+     * modal render. What only Shopify can say, such as a purchase still
+     * pending after 24 hours, reveals the checkbox once it has been asked.
+     */
+    private static function shopifyVerificationGap(?ShippingOffer $offer, Package $package): ?string
+    {
+        if ($offer === null || ! $offer->isBlindPurchase()) {
+            return null;
+        }
+
+        $labelService = app(ShopifyShippingLabelService::class);
+
+        if (! $offer->isKnownSold() && ! $offer->hasShopifyRecoveryHandle()) {
+            return null;
+        }
+
+        if ($labelService->dataSourceForOffer($offer) === null) {
+            return 'The Shopify connection is inactive or missing, so PolyBag cannot check Shopify.';
+        }
+
+        if ($offer->isKnownSold() && $labelService->fulfillmentOrderIdForOffer($offer, $package) === null) {
+            return 'This purchase has no Shopify fulfillment order ID, so PolyBag cannot check Shopify.';
+        }
+
+        return null;
     }
 
     /**
@@ -367,10 +449,10 @@ class ResolveUnaccountedPurchaseAction
 
             $next = match (true) {
                 ! self::isManager() => 'A manager needs to settle this before another label can be bought.',
-                ($reason = self::unrecoverableReason($offer)) !== null => "{$reason} If no active label remains in the Shopify admin, you can record that here so another label can be bought.",
-                $confirmed && $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: it may still send the label, so it can be printed. If you voided it in the Shopify admin, you can record that here.",
-                $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: if the purchase finished, the label will be saved so you can print it. Otherwise, check the order in the Shopify admin and, if no active label exists, record that here.",
-                default => 'No other label can be bought until this is settled. Check the order in the Shopify admin: if it shows a label, print or void it there; if it shows none, record that here.',
+                ($reason = self::unrecoverableReason($offer)) !== null => "{$reason} Record it here if it is on the parcel, or if no active label remains in the Shopify admin, record that so another label can be bought.",
+                $confirmed && $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: it may still send the label, so it can be printed. Otherwise, record it here if you printed it in the Shopify admin, or clear it if you voided it there.",
+                $canBeAsked => "No other label can be bought until this is settled. Ask {$source} again first: if the purchase finished, the label will be saved so you can print it. Otherwise, check the order in the Shopify admin and record what you found here.",
+                default => 'No other label can be bought until this is settled. Check the order in the Shopify admin: if you printed a label there, record it here; if you voided it or none exists, record that so another label can be bought.',
             };
 
             return "{$happened} {$next}";

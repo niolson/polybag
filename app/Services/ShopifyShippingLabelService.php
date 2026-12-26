@@ -5,11 +5,13 @@ namespace App\Services;
 use App\DataTransferObjects\ShipmentImport\ShopifyFulfillmentOrderIdentity;
 use App\DataTransferObjects\Shipping\AddressData;
 use App\DataTransferObjects\Shipping\ShipRequest;
+use App\DataTransferObjects\Shipping\ShopifyFulfillmentInspection;
 use App\DataTransferObjects\Shipping\ShopifyFulfillmentLookup;
 use App\DataTransferObjects\Shipping\ShopifyPurchasedLabel;
 use App\Enums\PostageSource;
 use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
 use App\Exceptions\LabelNotRecoverableException;
+use App\Exceptions\ShopifyAccessTokenException;
 use App\Exceptions\ShopifyDeclaredWeightException;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
 use App\Http\Integrations\Shopify\ShopifyConnector;
@@ -211,6 +213,9 @@ class ShopifyShippingLabelService
           }
         }
         GRAPHQL."\n".self::FULFILLMENT_FRAGMENT;
+
+    /** Bad token, frozen store, access withdrawn, store gone. */
+    private const REFUSED_CONNECTION_STATUSES = [401, 402, 403, 404];
 
     /** `nodes(ids:)` takes at most 250 IDs, and its cost does not grow with them. */
     public const FULFILLMENT_LOOKUP_BATCH_SIZE = 250;
@@ -487,24 +492,41 @@ class ShopifyShippingLabelService
             $this->rememberPurchaseResult($offer, (string) $resultId, $fulfillmentOrderId);
         }
 
-        return $this->awaitLabel($connector, (string) $resultId, $result, $offer);
+        return $this->awaitLabel($connector, (string) $resultId, $result, $offer)
+            ?? throw new ShopifyLabelPurchaseException(
+                'Shopify reported the label as purchased but returned no label.',
+                purchaseMayExist: true,
+            );
     }
 
     /**
      * Resume polling an accepted purchase whose result ID was recorded on an
-     * earlier attempt.
+     * earlier attempt. Returns null when the purchase finished but the label
+     * was already voided in the Shopify admin.
      *
      * @throws ShopifyLabelPurchaseException
      */
-    public function resumePurchase(DataSource $dataSource, string $resultId, ShippingOffer $offer): ShopifyPurchasedLabel
-    {
+    public function resumePurchase(
+        DataSource $dataSource,
+        string $resultId,
+        ShippingOffer $offer,
+        ?Package $package = null,
+    ): ?ShopifyPurchasedLabel {
         logger()->info('Resuming a Shopify label purchase left in flight', [
             'package_id' => $offer->package_id,
             'offer' => $offer->public_id,
             'purchase_result_id' => $resultId,
         ]);
 
-        return $this->awaitLabel($this->connectorFor($dataSource), $resultId, null, $offer);
+        return $this->awaitLabel(
+            $this->connectorFor($dataSource),
+            $resultId,
+            null,
+            $offer,
+            checkVoided: $package !== null,
+            dataSource: $dataSource,
+            package: $package,
+        );
     }
 
     /**
@@ -528,13 +550,18 @@ class ShopifyShippingLabelService
 
     /**
      * Re-read a label an earlier attempt already bought, so a failed download
-     * or save is recovered rather than bought twice.
+     * or save is recovered rather than bought twice. Returns null when the
+     * label was already voided in the Shopify admin.
      *
      * @throws LabelNotRecoverableException when Shopify no longer returns the label
      * @throws ShopifyLabelPurchaseException on a transient error or failed download
      */
-    public function recoverPurchasedLabel(DataSource $dataSource, string $labelId, ?Package $package = null): ShopifyPurchasedLabel
-    {
+    public function recoverPurchasedLabel(
+        DataSource $dataSource,
+        string $labelId,
+        ?Package $package = null,
+        ?ShippingOffer $offer = null,
+    ): ?ShopifyPurchasedLabel {
         logger()->info('Recovering a Shopify label bought by an earlier attempt', [
             'package_id' => $package?->id,
             'shipping_label_id' => $labelId,
@@ -557,7 +584,58 @@ class ShopifyShippingLabelService
             );
         }
 
+        if ($offer !== null
+            && $package !== null
+            && $this->isRecoveredLabelVoided($dataSource, $offer, $package, $label['trackingInfo']['number'] ?? null)) {
+            return null;
+        }
+
         return $this->buildLabelFromNode($label);
+    }
+
+    /**
+     * Whether a label recovered from Shopify was voided in the Shopify admin
+     * before PolyBag saved it (`shopify-shipping-carrier/28`).
+     *
+     * Checks the fulfillment order the purchase targeted (kept under
+     * {@see FULFILLMENT_ORDER_ID_KEY}), not the shipment's current one, because
+     * a void closes it and an import may already have moved the shipment onto
+     * its replacement. Throws when Shopify cannot say, so recovery does not
+     * ship a parcel on a label whose liveness could not be confirmed.
+     *
+     * @throws ShopifyLabelPurchaseException
+     */
+    public function isRecoveredLabelVoided(
+        DataSource $dataSource,
+        ShippingOffer $offer,
+        Package $package,
+        ?string $trackingNumber,
+    ): bool {
+        $fulfillmentOrderId = $this->fulfillmentOrderIdForOffer($offer, $package);
+
+        if ($fulfillmentOrderId === null || blank($trackingNumber)) {
+            return false;
+        }
+
+        $lookup = $this->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
+
+        if (isset($lookup->failures[$fulfillmentOrderId])) {
+            throw new ShopifyLabelPurchaseException(
+                $lookup->failures[$fulfillmentOrderId],
+                purchaseMayExist: true,
+            );
+        }
+
+        if (! array_key_exists($fulfillmentOrderId, $lookup->fulfillments)) {
+            throw new ShopifyLabelPurchaseException(
+                'Shopify did not return the fulfillment order.',
+                purchaseMayExist: true,
+            );
+        }
+
+        $fulfillment = $this->fulfillmentMatching($lookup->fulfillments[$fulfillmentOrderId], $trackingNumber);
+
+        return $this->isVoided($fulfillment);
     }
 
     /**
@@ -574,6 +652,24 @@ class ShopifyShippingLabelService
         return ($source && $source->active && $source->source_type === ShopifySource::class)
             ? $source
             : null;
+    }
+
+    /**
+     * Whether Shopify refused the connection itself, so asking again will not
+     * help: the app was uninstalled, or the store is closed or frozen. A
+     * timeout, a rate limit or a server error may pass and is not a refusal.
+     *
+     * The token endpoint answers a missing app with a 400, which on the API
+     * itself would mean a bad request instead.
+     */
+    public function refusedConnection(\Throwable $e): bool
+    {
+        if ($e instanceof ShopifyAccessTokenException) {
+            return in_array($e->status, [400, ...self::REFUSED_CONNECTION_STATUSES], true);
+        }
+
+        return $e instanceof RequestException
+            && in_array($e->getResponse()->status(), self::REFUSED_CONNECTION_STATUSES, true);
     }
 
     private function connectorFor(DataSource $dataSource): ShopifyConnector
@@ -1141,8 +1237,15 @@ class ShopifyShippingLabelService
      *
      * @throws ShopifyLabelPurchaseException
      */
-    private function awaitLabel(ShopifyConnector $connector, string $resultId, ?array $initialResult, ?ShippingOffer $offer): ShopifyPurchasedLabel
-    {
+    private function awaitLabel(
+        ShopifyConnector $connector,
+        string $resultId,
+        ?array $initialResult,
+        ?ShippingOffer $offer,
+        bool $checkVoided = false,
+        ?DataSource $dataSource = null,
+        ?Package $package = null,
+    ): ?ShopifyPurchasedLabel {
         $attempts = (int) config('services.shopify.label_poll_attempts', 20);
         $intervalMs = (int) config('services.shopify.label_poll_interval_ms', 1500);
 
@@ -1165,7 +1268,7 @@ class ShopifyShippingLabelService
             // The mutation's own result never carries labels, so a PURCHASED
             // status is only actionable once a polled result brings them along.
             if ($status === 'PURCHASED' && isset($result['shippingLabels'])) {
-                return $this->buildLabel($result, $offer);
+                return $this->buildLabel($result, $offer, $checkVoided, $dataSource, $package);
             }
 
             if ($attempt > 0) {
@@ -1199,8 +1302,13 @@ class ShopifyShippingLabelService
      *
      * @throws ShopifyLabelPurchaseException
      */
-    private function buildLabel(array $result, ?ShippingOffer $offer): ShopifyPurchasedLabel
-    {
+    private function buildLabel(
+        array $result,
+        ?ShippingOffer $offer,
+        bool $checkVoided = false,
+        ?DataSource $dataSource = null,
+        ?Package $package = null,
+    ): ?ShopifyPurchasedLabel {
         $label = $result['shippingLabels'][0] ?? null;
 
         if (! $label) {
@@ -1218,7 +1326,60 @@ class ShopifyShippingLabelService
             $this->rememberPurchase($offer, $label);
         }
 
+        if ($checkVoided
+            && $offer !== null
+            && $dataSource !== null
+            && $package !== null
+            && $this->isRecoveredLabelVoided($dataSource, $offer, $package, $label['trackingInfo']['number'] ?? null)) {
+            return null;
+        }
+
         return $this->buildLabelFromNode($label);
+    }
+
+    /**
+     * Inspect a fulfillment order for fulfillments belonging to an unaccounted
+     * purchase attempt: distinguishes a missing/deleted fulfillment order from
+     * a live unrecorded fulfillment and a voided unrecorded fulfillment.
+     *
+     * @throws ShopifyLabelPurchaseException on a transient transport, GraphQL, or paging error
+     */
+    public function inspectFulfillmentOrder(
+        Package $package,
+        DataSource $dataSource,
+        string $fulfillmentOrderId,
+        ?CarbonInterface $attemptedAt,
+    ): ShopifyFulfillmentInspection {
+        $lookup = $this->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
+
+        if (isset($lookup->failures[$fulfillmentOrderId])) {
+            throw new ShopifyLabelPurchaseException($lookup->failures[$fulfillmentOrderId]);
+        }
+
+        if (! array_key_exists($fulfillmentOrderId, $lookup->fulfillments)) {
+            return new ShopifyFulfillmentInspection(fulfillmentOrderMissing: true);
+        }
+
+        $recorded = DB::table('package_labels')
+            ->whereIn('package_id', Package::query()->select('id')->where('shipment_id', $package->shipment_id))
+            ->pluck('tracking_number')
+            ->filter()
+            ->all();
+
+        $earliest = $attemptedAt?->toImmutable()->subMinutes(self::CLOCK_SKEW_MINUTES);
+
+        $candidates = collect($lookup->fulfillments[$fulfillmentOrderId])->filter(
+            fn (array $fulfillment): bool => ! ($earliest !== null
+                && filled($fulfillment['createdAt'] ?? null)
+                && CarbonImmutable::parse($fulfillment['createdAt'])->lessThan($earliest))
+                && ! in_array($fulfillment['trackingInfo'][0]['number'] ?? null, $recorded, true),
+        );
+
+        return new ShopifyFulfillmentInspection(
+            fulfillmentOrderMissing: false,
+            liveFulfillment: $candidates->first(fn (array $fulfillment): bool => ! $this->isVoided($fulfillment)),
+            voidedFulfillment: $candidates->first(fn (array $fulfillment): bool => $this->isVoided($fulfillment)),
+        );
     }
 
     /**
@@ -1238,28 +1399,13 @@ class ShopifyShippingLabelService
         string $fulfillmentOrderId,
         ?CarbonInterface $attemptedAt,
     ): ?array {
-        $lookup = $this->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
-        $fulfillments = $lookup->fulfillments[$fulfillmentOrderId] ?? null;
+        $inspection = $this->inspectFulfillmentOrder($package, $dataSource, $fulfillmentOrderId, $attemptedAt);
 
-        if (isset($lookup->failures[$fulfillmentOrderId]) || $fulfillments === null) {
+        if ($inspection->fulfillmentOrderMissing) {
             throw new ShopifyLabelPurchaseException('Shopify did not return the fulfillment order.');
         }
 
-        $recorded = DB::table('package_labels')
-            ->whereIn('package_id', Package::query()->select('id')->where('shipment_id', $package->shipment_id))
-            ->pluck('tracking_number')
-            ->filter()
-            ->all();
-
-        $earliest = $attemptedAt?->toImmutable()->subMinutes(self::CLOCK_SKEW_MINUTES);
-
-        return collect($fulfillments)->first(
-            fn (array $fulfillment): bool => ! $this->isVoided($fulfillment)
-                && ! ($earliest !== null
-                    && filled($fulfillment['createdAt'] ?? null)
-                    && CarbonImmutable::parse($fulfillment['createdAt'])->lessThan($earliest))
-                && ! in_array($fulfillment['trackingInfo'][0]['number'] ?? null, $recorded, true),
-        );
+        return $inspection->liveFulfillment;
     }
 
     /**

@@ -790,3 +790,251 @@ it('lets a manager clear a confirmed Shopify label once Shopify confirms it was 
         ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
         ->and(ShippingOffer::query()->unaccounted()->exists())->toBeFalse();
 });
+
+it('lets a manager record a printed Shopify label from the package page without typing a tracking number', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $package = unshippedPackage();
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'consumed_at' => now()->subMinutes(10),
+    ]);
+
+    Saloon::fake([
+        MockResponse::make([
+            'data' => [
+                'nodes' => [[
+                    'id' => 'gid://shopify/FulfillmentOrder/12345',
+                    'fulfillments' => [
+                        'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+                        'nodes' => [[
+                            'id' => 'gid://shopify/Fulfillment/55',
+                            'status' => 'SUCCESS',
+                            'displayStatus' => 'LABEL_PURCHASED',
+                            'createdAt' => now()->subMinutes(9)->toIso8601ZuluString(),
+                            'trackingInfo' => [['number' => '9400111899223197428490', 'company' => 'ups_shipping', 'url' => null]],
+                        ]],
+                    ],
+                ]],
+            ],
+        ]),
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->callAction(recordWhatWasFound(), data: [
+            'outcome' => ResolveUnaccountedPurchaseAction::LABEL_EXISTS,
+            'note' => 'Printed in Shopify admin',
+        ])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Label kept');
+
+    $package->refresh();
+
+    expect($package->status)->toBe(PackageStatus::Shipped)
+        ->and($package->tracking_number)->toBe('9400111899223197428490')
+        ->and($package->carrier)->toBe('UPS')
+        ->and($package->cost)->toBeNull()
+        ->and($package->label_data)->toBeNull()
+        ->and($package->isShopifyShipped())->toBeTrue()
+        ->and(ShippingOffer::query()->unaccounted()->exists())->toBeFalse();
+});
+
+it('requires explicit confirmation on the package page to clear a confirmed Shopify sale when the connection is inactive', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $source->update(['active' => false]);
+    $package = unshippedPackage();
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    $offer = ShippingOffer::factory()->priceless()->consumed()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->callAction(recordWhatWasFound(), data: [
+            'outcome' => ResolveUnaccountedPurchaseAction::NOTHING_BOUGHT,
+            'confirm_admin_checked' => false,
+        ])
+        ->assertHasActionErrors(['confirm_admin_checked']);
+
+    expect($offer->refresh()->purchase_failed_at)->toBeNull();
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->callAction(recordWhatWasFound(), data: [
+            'outcome' => ResolveUnaccountedPurchaseAction::NOTHING_BOUGHT,
+            'confirm_admin_checked' => true,
+            'note' => 'Store closed, verified no active label',
+        ])
+        ->assertHasNoActionErrors()
+        ->assertNotified('Recorded: no label');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+});
+
+it('reveals the confirmation checkbox after Shopify reports a deleted fulfillment order, then clears once confirmed', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $package = unshippedPackage();
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    $offer = ShippingOffer::factory()->priceless()->consumed()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'purchase_reference' => 'gid://shopify/ShippingLabel/1',
+        'purchase_context' => [ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    Saloon::fake([
+        MockResponse::make(['data' => ['nodes' => [null]]]),
+        MockResponse::make(['data' => ['nodes' => [null]]]),
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->mountAction(recordWhatWasFound())
+        ->fillForm(['outcome' => ResolveUnaccountedPurchaseAction::NOTHING_BOUGHT])
+        ->assertFormFieldHidden('confirm_admin_checked')
+        ->callMountedAction()
+        ->assertNotified('Not Recorded')
+        ->assertActionMounted(recordWhatWasFound())
+        ->assertFormFieldVisible('confirm_admin_checked')
+        ->assertMountedActionModalSee('Shopify no longer returns this fulfillment order')
+        ->fillForm([
+            'outcome' => ResolveUnaccountedPurchaseAction::NOTHING_BOUGHT,
+            'confirm_admin_checked' => true,
+        ])
+        ->callMountedAction()
+        ->assertHasNoActionErrors()
+        ->assertNotified('Recorded: no label');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+});
+
+/** A Shopify purchase that was accepted, whose result PolyBag has not read. */
+function acceptedShopifyOffer(Package $package, array $attributes = []): ShippingOffer
+{
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $package->shipment->update([
+        'data_source_id' => $source->id,
+        'metadata' => ['shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/12345'],
+    ]);
+
+    return ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+        'package_id' => $package->id,
+        'postage_data_source_id' => $source->id,
+        'service_code' => 'auto',
+        'consumed_at' => now()->subHour(),
+        'purchase_context' => [
+            ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY => 'gid://shopify/ShippingLabelPurchaseResult/1',
+            ShopifyShippingLabelService::FULFILLMENT_ORDER_ID_KEY => 'gid://shopify/FulfillmentOrder/12345',
+        ],
+        ...$attributes,
+    ]);
+}
+
+/** @param  list<array<string, mixed>>  $labels */
+function shopifyPurchaseResult(string $status, array $labels = []): MockResponse
+{
+    return MockResponse::make(['data' => ['node' => [
+        'id' => 'gid://shopify/ShippingLabelPurchaseResult/1',
+        'status' => $status,
+        'done' => $status !== 'PENDING_PURCHASE',
+        'errors' => [],
+        'shippingLabels' => $labels,
+    ]]]);
+}
+
+/** @param  list<array<string, mixed>>  $fulfillments */
+function shopifyFulfillmentsReply(array $fulfillments = []): MockResponse
+{
+    return MockResponse::make(['data' => ['nodes' => [[
+        'id' => 'gid://shopify/FulfillmentOrder/12345',
+        'fulfillments' => ['pageInfo' => ['hasNextPage' => false, 'endCursor' => null], 'nodes' => $fulfillments],
+    ]]]]);
+}
+
+it('says the label was voided when asking again about a purchase that was still in progress', function (): void {
+    $package = unshippedPackage();
+    $offer = acceptedShopifyOffer($package);
+
+    Saloon::fake([
+        shopifyPurchaseResult('PURCHASED', [[
+            'id' => 'gid://shopify/ShippingLabel/1',
+            'trackingInfo' => ['company' => 'USPS', 'number' => '9400111899223197428490', 'url' => null],
+            'shippingDocuments' => [['documentType' => 'LABEL', 'format' => 'PDF', 'url' => 'https://cdn.shopify.test/1.pdf']],
+        ]]),
+        shopifyFulfillmentsReply([[
+            'id' => 'gid://shopify/Fulfillment/9',
+            'status' => 'CANCELLED',
+            'displayStatus' => 'LABEL_VOIDED',
+            'trackingInfo' => [['number' => '9400111899223197428490', 'company' => 'USPS', 'url' => null]],
+        ]]),
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->callAction(askAgain())
+        ->assertNotified('Label was voided');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+});
+
+it('says nothing was bought when asking again about a purchase Shopify failed', function (): void {
+    $package = unshippedPackage();
+    acceptedShopifyOffer($package);
+
+    Saloon::fake([shopifyPurchaseResult('PURCHASE_FAILED')]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->callAction(askAgain())
+        ->assertNotified('Nothing was bought');
+});
+
+it('asks Shopify about an old purchase before calling it pending or requiring confirmation', function (): void {
+    $package = unshippedPackage();
+    $offer = acceptedShopifyOffer($package, ['consumed_at' => now()->subHours(25)]);
+
+    Saloon::fake([
+        shopifyPurchaseResult('PENDING_PURCHASE'),
+        shopifyFulfillmentsReply(),
+        shopifyPurchaseResult('PENDING_PURCHASE'),
+        shopifyFulfillmentsReply(),
+    ]);
+
+    $this->actingAs(User::factory()->manager()->create());
+
+    Livewire::test(ViewPackage::class, ['record' => $package->id])
+        ->mountAction(recordWhatWasFound())
+        ->fillForm(['outcome' => ResolveUnaccountedPurchaseAction::NOTHING_BOUGHT])
+        ->assertFormFieldHidden('confirm_admin_checked')
+        ->callMountedAction()
+        ->assertNotified('Not Recorded')
+        ->assertFormFieldVisible('confirm_admin_checked')
+        ->assertMountedActionModalSee('still reports this purchase as pending after 24 hours')
+        ->fillForm(['confirm_admin_checked' => true])
+        ->callMountedAction()
+        ->assertHasNoActionErrors()
+        ->assertNotified('Recorded: no label');
+
+    expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
+});

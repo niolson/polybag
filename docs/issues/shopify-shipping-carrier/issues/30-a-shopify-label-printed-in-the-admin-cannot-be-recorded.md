@@ -1,6 +1,6 @@
 # A Shopify label printed in the Shopify admin cannot be recorded
 
-Status: needs-triage
+Status: done — 2026-12-26
 Category: bug
 Repo: `polybag`
 
@@ -40,3 +40,12 @@ the manager follows the advice on the page.
    and a second purchase each time.
 
 ## Comments
+
+- 2026-12-26: Implemented Option 1. Added `UnresolvedPurchaseResolver::recordShopifyLabel()`
+  and enabled *The label exists, and is on the parcel* for Shopify blind purchases in
+  `ResolveUnaccountedPurchaseAction`. Tracking number and carrier come from Shopify's live
+  unrecorded fulfillment (never typed), service runs through `ServiceInferrer`, cost and
+  `label_data` stay null, and `PackageExportService` / `ShopifySource::exportPackage()` now
+  also recognize Shopify-bought labels by postage provenance (`_bought_through_shopify`) so
+  labels without `shopify_shipping_label_id` never trigger a duplicate fulfillment. Verified
+  with Pest, PHPStan, and Pint.

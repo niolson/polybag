@@ -1,6 +1,6 @@
 # Recovery can ship a package on a label voided in the Shopify admin
 
-Status: needs-triage
+Status: done — 2026-12-26
 Category: bug
 Repo: `polybag`
 
@@ -44,3 +44,19 @@ can be bought again. Look on the fulfillment order the purchase was made against
 offer keeps under `FULFILLMENT_ORDER_ID_KEY`, not the Shipment's current one.
 
 ## Comments
+
+- 2026-12-26: Implemented.
+  `ShopifyShippingLabelService::recoverPurchasedLabel()` and `resumePurchase()` now check
+  `isRecoveredLabelVoided()` against the offer's original fulfillment order
+  (`FULFILLMENT_ORDER_ID_KEY`) before downloading or returning a label. A voided label
+  settles the offer via `OfferStore::recordSettledWithoutLabel()`, re-points the shipment
+  via `ShopifyFulfillmentOrderReplacer::repoint()`, and returns a failed `ShipResponse`;
+  an unreachable fulfillment lookup refuses to ship (`null`). Verified with Pest, PHPStan,
+  and Pint.
+- 2026-12-26: Checked on the development store, read-only, against labels bought and voided
+  there in September and October. **Shopify still returns a voided label by ID, and its PDF
+  still downloads**, so the bug was real. The label reply does not say it was voided; only
+  the fulfillment does, and it keeps its tracking number. All 26 labels in the store's event
+  log were read: the new check called the 19 voided ones voided and the 7 others live. Not
+  checked: a voided label read by its purchase result, since the event log does not give
+  result IDs. That path runs the same check, and stays blocked if Shopify returns nothing.
