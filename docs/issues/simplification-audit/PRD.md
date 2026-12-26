@@ -51,9 +51,10 @@ Only `BatchLabelService` and `ProductCatalogSync` warranted follow-up in `01`.
    signed receipts preserve late-ack timestamp ordering
 5. `05-shopify-service-inference.md` (`needs-triage`, parked) — Wait for real Shopify
    label volume before trimming inference rungs
-6. `06-single-impl-contracts-and-rule-trace.md` (`needs-triage`) — Single-implementation
-   contracts (excluding `PackageShippingWorkflow` and `AddressValidationPlan`, which
-   tests replace) and `RuleTrace` / refusal-copy weight
+6. `06-single-impl-contracts-and-rule-trace.md` (`done`) — Removed dead
+   `DiscoversServices` contract and unused `AmazonBuyShippingAdapter::observationSource()`;
+   kept remaining capability markers, `PackageDraftWorkflow`/`PackageLabelWorkflow`,
+   `RuleTrace`, refusal-copy branches, `ShippingRuleSimulator`, and DTOs as justified
 7. `07-fedex-test-cases-in-app.md` (`done`) — Removed `FedexTestCases` runner,
    `FedexRunTestCases` / `FedexRunConsolidationTestCase` / `FedexRunEtdTestCase`, seven
    certification-only FedEx Saloon requests, US/CA/LAC fixtures, and their tests (US/CA/LAC
