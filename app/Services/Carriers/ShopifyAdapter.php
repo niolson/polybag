@@ -22,11 +22,13 @@ use App\Exceptions\LabelNotRecoverableException;
 use App\Models\CarrierService;
 use App\Models\DataSource;
 use App\Models\Package;
+use App\Models\ShippingOffer;
 use App\Models\SourceServiceMapping;
 use App\Services\PostageSources\OfferStore;
 use App\Services\ServiceInference\ServiceInferrer;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 use App\Services\Shipping\ContentsFilter;
+use App\Services\ShopifyFulfillmentOrderReplacer;
 use App\Services\ShopifyShippingLabelService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -499,7 +501,7 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
         // Stage 3: Shopify already sold a label and returned its GID.
         if (filled($offer->purchase_reference)) {
             try {
-                $label = $labelService->recoverPurchasedLabel($dataSource, $offer->purchase_reference, $package);
+                $label = $labelService->recoverPurchasedLabel($dataSource, $offer->purchase_reference, $package, $offer);
             } catch (LabelNotRecoverableException $e) {
                 throw $e;
             } catch (\Throwable $e) {
@@ -513,6 +515,10 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
                 return null;
             }
 
+            if ($label === null) {
+                return $this->settleVoidedRecovery($package, $offer);
+            }
+
             return $this->shipResponseFromLabel($package, $request, $label, $carrierCode, $serviceCode, $dataSource, $blindOffer);
         }
 
@@ -521,7 +527,7 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
 
         if (filled($resultId)) {
             try {
-                $label = $labelService->resumePurchase($dataSource, (string) $resultId, $offer);
+                $label = $labelService->resumePurchase($dataSource, (string) $resultId, $offer, $package);
             } catch (ShopifyLabelPurchaseException $e) {
                 if (! $e->purchaseMayExist) {
                     return ShipResponse::failure($e->getMessage());
@@ -544,6 +550,10 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
                 ]);
 
                 return null;
+            }
+
+            if ($label === null) {
+                return $this->settleVoidedRecovery($package, $offer);
             }
 
             return $this->shipResponseFromLabel($package, $request, $label, $carrierCode, $serviceCode, $dataSource, $blindOffer);
@@ -587,11 +597,42 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
             throw new LabelNotRecoverableException(
                 'Shopify shows the order fulfilled'
                 .(filled($trackingNumber) ? " with tracking number {$trackingNumber}" : '')
-                .', which PolyBag did not record. Print or void that label in the Shopify admin.'
+                .', which PolyBag did not record. Print it in the Shopify admin and record it here, or void it there.'
             );
         }
 
         return null;
+    }
+
+    /**
+     * Settle an unaccounted Shopify purchase whose label was voided in the
+     * Shopify admin before PolyBag saved it (`shopify-shipping-carrier/28`,
+     * `31`), then move the shipment off the closed fulfillment order.
+     */
+    private function settleVoidedRecovery(Package $package, ShippingOffer $offer): ShipResponse
+    {
+        logger()->info('Settled an unrecorded Shopify label that was voided in Shopify', [
+            'package_id' => $package->id,
+            'offer' => $offer->public_id,
+            'shipping_label_id' => $offer->purchase_reference,
+        ]);
+
+        app(OfferStore::class)->recordSettledWithoutLabel(
+            $offer,
+            'Label was voided in the Shopify admin before PolyBag saved it',
+        );
+
+        try {
+            app(ShopifyFulfillmentOrderReplacer::class)->repoint($package);
+        } catch (\Throwable $e) {
+            logger()->warning('Could not re-point Shopify fulfillment order after settling a voided label', [
+                'package_id' => $package->id,
+                'offer' => $offer->public_id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return ShipResponse::failure('The Shopify label was voided in the Shopify admin.');
     }
 
     /**
@@ -731,7 +772,7 @@ class ShopifyAdapter implements BlindPurchaseSource, RecoversUnresolvedPurchase
      * already, so translating only what is known to be a code leaves a real
      * name alone rather than mangling it.
      */
-    private static function carrierNameFor(?string $company): ?string
+    public static function carrierNameFor(?string $company): ?string
     {
         if (! filled($company)) {
             return null;

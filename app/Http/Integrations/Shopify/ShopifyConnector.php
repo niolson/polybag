@@ -2,6 +2,7 @@
 
 namespace App\Http\Integrations\Shopify;
 
+use App\Exceptions\ShopifyAccessTokenException;
 use App\Http\Integrations\Concerns\RetriesTransientErrors;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -108,8 +109,9 @@ class ShopifyConnector extends Connector
         );
 
         if (! $response->successful()) {
-            throw new RuntimeException(
-                'Failed to obtain Shopify access token: '.$response->body()
+            throw new ShopifyAccessTokenException(
+                'Failed to obtain Shopify access token: '.$response->body(),
+                $response->status(),
             );
         }
 

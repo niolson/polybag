@@ -1870,9 +1870,9 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
      */
     public function exportPackage(array $data): ?string
     {
-        if (filled($data['_shopify_shipping_label_id'] ?? null)) {
+        if (filled($data['_shopify_shipping_label_id'] ?? null) || ! empty($data['_bought_through_shopify'])) {
             Log::info('Skipping Shopify fulfillment for a Shopify Shipping label', [
-                'shopify_shipping_label_id' => $data['_shopify_shipping_label_id'],
+                'shopify_shipping_label_id' => $data['_shopify_shipping_label_id'] ?? null,
                 'package' => $data['_package_reference_id'] ?? null,
             ]);
 
