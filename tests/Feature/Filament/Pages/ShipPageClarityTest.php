@@ -317,34 +317,39 @@ it('frees the package when the source says the earlier purchase bought nothing',
 });
 
 describe('an unfinished Shopify purchase', function (): void {
-    beforeEach(function (): void {
-        $this->package = clarityPackage();
-        $this->package->update(['metadata' => ['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1']]);
-    });
+    it('offers Check Earlier Purchase when Shopify returned a purchase result to poll', function (): void {
+        $package = clarityPackage();
+        $source = createShopifyDataSource();
+        ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+            'package_id' => $package->id,
+            'postage_data_source_id' => $source->id,
+            'purchase_context' => ['shopify_purchase_result_id' => 'gid://shopify/ShippingLabelPurchaseResult/1'],
+        ]);
 
-    it('says to buy through Shopify again, which picks the purchase up', function (): void {
-        app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(new PackageShippingOptions(
-            rateOptions: [],
-            rateOptionLabels: [],
-            rateOptionDescriptions: [],
-            deliverByDate: null,
-            allRatesLate: false,
-            blindPurchaseOffers: [['id' => 'shopify-1', 'sourceLabel' => 'Shopify Shipping', 'selectionLabel' => 'Shopify chooses']],
-        )));
-
-        Livewire::test(Ship::class, ['package_id' => $this->package->id])
-            ->assertSeeHtml('data-testid="unfinished-purchase"')
-            ->assertSee('A Shopify label purchase was started for this package')
-            ->assertSee('Choose Shopify Shipping below and buy')
-            ->assertActionHidden('checkEarlierPurchase');
-    });
-
-    it('says not to buy another when Shopify Shipping is not offered', function (): void {
         app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(noRatesOptions()));
 
-        Livewire::test(Ship::class, ['package_id' => $this->package->id])
-            ->assertSee('Shopify Shipping is not offered now')
-            ->assertSee('Do not buy another label');
+        Livewire::test(Ship::class, ['package_id' => $package->id])
+            ->assertSeeHtml('data-testid="unfinished-purchase"')
+            ->assertSee('A Shopify label purchase was started for this package')
+            ->assertSee('Use Check Earlier Purchase')
+            ->assertActionVisible('checkEarlierPurchase');
+    });
+
+    it('tells the packer not to buy another when a Shopify purchase got no reply', function (): void {
+        $package = clarityPackage();
+        $source = createShopifyDataSource();
+        ShippingOffer::factory()->priceless()->awaitingConfirmation()->create([
+            'package_id' => $package->id,
+            'postage_data_source_id' => $source->id,
+        ]);
+
+        app()->instance(PackageShippingWorkflow::class, fixedOptionsWorkflow(noRatesOptions()));
+
+        Livewire::test(Ship::class, ['package_id' => $package->id])
+            ->assertSeeHtml('data-testid="unfinished-purchase"')
+            ->assertSee('never got a reply')
+            ->assertSee('Do not buy another label')
+            ->assertActionHidden('checkEarlierPurchase');
     });
 });
 

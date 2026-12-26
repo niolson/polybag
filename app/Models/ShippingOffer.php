@@ -10,9 +10,11 @@ use App\Enums\PostageSourceKind;
 use App\Enums\SourceEnvironment;
 use App\Exceptions\MissingDeclaredValueException;
 use App\Services\AmazonBuyShippingService;
+use App\Services\Carriers\ShopifyAdapter;
 use App\Services\PostageSources\OfferStore;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
+use App\Services\ShopifyShippingLabelService;
 use Database\Factories\ShippingOfferFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -148,6 +150,30 @@ class ShippingOffer extends Model
     }
 
     /**
+     * Whether this offer is a purchase-time record for a blind purchase
+     * (Shopify Shipping), which has no quote, price, carrier or confirmed
+     * service until the purchase returns a label.
+     */
+    public function isBlindPurchase(): bool
+    {
+        return $this->postage_source === PostageSource::PostageDataSource
+            && ($this->postageDataSource?->source_type === ShopifySource::class
+                || $this->carrier === ShopifyAdapter::CARRIER_NAME);
+    }
+
+    /**
+     * Whether a Shopify blind purchase carries a server handle Shopify can
+     * actually be asked about — an async purchase result ID to keep polling,
+     * or a purchased label ID to re-download. An unanswered mutation carries
+     * neither, so asking Shopify again cannot fetch a label.
+     */
+    public function hasShopifyRecoveryHandle(): bool
+    {
+        return $this->purchase_reference !== null
+            || filled($this->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null);
+    }
+
+    /**
      * Who sold it, as a person would look it up: the carrier for a direct
      * account, the marketplace for a channel's postage.
      */
@@ -204,7 +230,9 @@ class ShippingOffer extends Model
             null => match ($this->postageDataSource?->source_type) {
                 ShopifySource::class => PostageSourceKind::Shopify,
                 AmazonSource::class => PostageSourceKind::Amazon,
-                default => PostageSourceKind::Direct,
+                default => $this->carrier === ShopifyAdapter::CARRIER_NAME
+                    ? PostageSourceKind::Shopify
+                    : PostageSourceKind::Direct,
             },
         };
     }

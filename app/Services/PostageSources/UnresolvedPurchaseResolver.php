@@ -21,6 +21,7 @@ use App\Services\Carriers\CarrierRegistry;
 use App\Services\PackageShipping\PurchaseLock;
 use App\Services\RateQuoteLogger;
 use App\Services\ShipmentImport\Sources\AmazonSource;
+use App\Services\ShopifyShippingLabelService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -98,11 +99,13 @@ class UnresolvedPurchaseResolver
 
     /**
      * Whether the source that sold this offer can be asked what became of it
-     * — USPS, UPS and Amazon — so *Check again* has something to do.
+     * — USPS, UPS, Amazon, or a Shopify purchase carrying a result or label ID
+     * — so *Ask again* has something to do.
      */
     public function canBeAsked(ShippingOffer $offer): bool
     {
-        return app(PostageSourceDispatcher::class)->sellerFor($offer) instanceof RecoversUnresolvedPurchase;
+        return app(PostageSourceDispatcher::class)->sellerFor($offer) instanceof RecoversUnresolvedPurchase
+            && (! $offer->isBlindPurchase() || $offer->hasShopifyRecoveryHandle());
     }
 
     /**
@@ -176,17 +179,44 @@ class UnresolvedPurchaseResolver
      * Nothing was bought: settle the offer as failed, freeing the package to
      * be quoted again.
      *
-     * Refused once the source has said a label exists — it confirmed the sale,
-     * or said it will not send the label again. That label exists whatever a
-     * person finds, and the honest record is to record it and void it.
+     * Refused once a quoted source has said a label exists — it confirmed the
+     * sale, or said it will not send the label again. That label exists
+     * whatever a person finds, and the honest record is to record it and void
+     * it.
+     *
+     * For a Shopify blind purchase, PolyBag cannot record or void a label by
+     * hand, so this is also the way out after checking (or voiding in) the
+     * Shopify admin. It verifies against Shopify first and refuses while
+     * Shopify is still buying the label, holds a finished one that was not
+     * voided, or shows a live unrecorded fulfillment; when Shopify cannot be asked
+     * and nothing confirmed a sale, the manager's word stands.
      *
      * @throws PurchaseNotResolvableException
      */
     public function recordNothingBought(ShippingOffer $offer, User $user, ?string $note = null): void
     {
         $this->underPurchaseLock($offer, function () use ($offer, $user, $note): void {
+            $current = ShippingOffer::query()
+                ->whereKey($offer->id)
+                ->unaccounted()
+                ->first()
+                ?? throw PurchaseNotResolvableException::alreadyResolved();
+
+            if ($current->isBlindPurchase()) {
+                $this->assertShopifyHasNoLiveUnrecordedLabel($current);
+            }
+
             DB::transaction(function () use ($offer, $user): void {
                 $locked = $this->lockUnaccounted($offer);
+
+                if ($locked->isBlindPurchase()) {
+                    $this->offerStore->recordSettledWithoutLabel(
+                        $locked,
+                        "Resolved by hand by {$user->name}: no active label in Shopify",
+                    );
+
+                    return;
+                }
 
                 if ($locked->isKnownSold()) {
                     throw PurchaseNotResolvableException::sourceConfirmedSale();
@@ -197,6 +227,107 @@ class UnresolvedPurchaseResolver
 
             $this->audit($offer, $offer->package, 'nothing_bought', $user, $note);
         });
+    }
+
+    /**
+     * Confirm Shopify holds no live unrecorded fulfillment before clearing a
+     * Shopify blind purchase. Runs under the package purchase lock, outside
+     * the DB transaction so no row lock is held across the HTTP call.
+     *
+     * @throws PurchaseNotResolvableException
+     */
+    private function assertShopifyHasNoLiveUnrecordedLabel(ShippingOffer $offer): void
+    {
+        $labelService = app(ShopifyShippingLabelService::class);
+        $package = $offer->package;
+
+        if ($this->shopifySettlesAcceptedPurchase($offer, $labelService)) {
+            return;
+        }
+
+        $dataSource = $labelService->dataSourceForOffer($offer) ?? $labelService->dataSourceFor($package);
+        $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($offer, $package);
+
+        if (! $dataSource || ! $fulfillmentOrderId) {
+            if ($offer->isKnownSold()) {
+                throw PurchaseNotResolvableException::sourceConfirmedSale();
+            }
+
+            return;
+        }
+
+        try {
+            $unrecorded = $labelService->unrecordedFulfillment($package, $dataSource, $fulfillmentOrderId, $offer->consumed_at);
+        } catch (\Throwable) {
+            if ($offer->isKnownSold()) {
+                throw PurchaseNotResolvableException::sourceConfirmedSale();
+            }
+
+            return;
+        }
+
+        if ($unrecorded !== null) {
+            throw PurchaseNotResolvableException::shopifyShowsALabel($unrecorded['trackingInfo'][0]['number'] ?? null);
+        }
+    }
+
+    /**
+     * Whether Shopify says a purchase it accepted left no active label: it
+     * failed, or its label was voided.
+     *
+     * Shopify buys after accepting, so until it finishes there is no
+     * fulfillment to find, and an empty order proves nothing. False when there
+     * is nothing to ask about: Shopify never accepted the purchase, its
+     * connection is gone, or Shopify no longer returns the result.
+     *
+     * @throws PurchaseNotResolvableException while the purchase is running, finished with a label, or cannot be read
+     */
+    private function shopifySettlesAcceptedPurchase(ShippingOffer $offer, ShopifyShippingLabelService $labelService): bool
+    {
+        $resultId = $offer->purchase_context[ShopifyShippingLabelService::PURCHASE_RESULT_ID_KEY] ?? null;
+        $dataSource = $labelService->dataSourceForOffer($offer);
+
+        if (blank($resultId) || ! $dataSource) {
+            return false;
+        }
+
+        try {
+            $result = $labelService->purchaseResult($dataSource, (string) $resultId);
+
+            if ($result === null) {
+                return false;
+            }
+
+            if (($result['status'] ?? null) === 'PURCHASE_FAILED') {
+                return true;
+            }
+
+            if (($result['status'] ?? null) !== 'PURCHASED') {
+                throw PurchaseNotResolvableException::shopifyStillBuying();
+            }
+
+            $trackingNumber = $result['shippingLabels'][0]['trackingInfo']['number'] ?? null;
+            $fulfillmentOrderId = $labelService->fulfillmentOrderIdForOffer($offer, $offer->package);
+
+            $fulfillments = null;
+
+            if ($fulfillmentOrderId !== null) {
+                $lookup = $labelService->lookUpFulfillments($dataSource, [$fulfillmentOrderId]);
+
+                if (isset($lookup->failures[$fulfillmentOrderId])) {
+                    throw PurchaseNotResolvableException::shopifyCannotBeAsked();
+                }
+
+                $fulfillments = $lookup->fulfillments[$fulfillmentOrderId] ?? null;
+            }
+        } catch (PurchaseNotResolvableException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            throw PurchaseNotResolvableException::shopifyCannotBeAsked();
+        }
+
+        return $labelService->isVoided($labelService->fulfillmentMatching($fulfillments, $trackingNumber))
+            ?: throw PurchaseNotResolvableException::shopifyFinishedPurchase($trackingNumber);
     }
 
     /**
@@ -214,6 +345,10 @@ class UnresolvedPurchaseResolver
 
         DB::transaction(function () use ($offer, $package, $trackingNumber, $user, $announce): void {
             $locked = $this->lockUnaccounted($offer);
+
+            if ($locked->isBlindPurchase()) {
+                throw PurchaseNotResolvableException::blindPurchaseCannotBeRecordedByHand();
+            }
 
             if ($locked->postage_source === PostageSource::PostageDataSource && $locked->postage_data_source_id === null) {
                 throw PurchaseNotResolvableException::connectionGone();

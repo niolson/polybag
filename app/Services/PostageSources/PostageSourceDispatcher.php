@@ -11,6 +11,7 @@ use App\Models\Package;
 use App\Models\ShippingOffer;
 use App\Services\Carriers\AmazonBuyShippingAdapter;
 use App\Services\Carriers\CarrierRegistry;
+use App\Services\Carriers\ShopifyAdapter;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
 
@@ -69,12 +70,11 @@ class PostageSourceDispatcher
 
         $offer->loadMissing('postageDataSource');
 
-        // Shopify is deliberately absent: it sells a blind purchase and issues
-        // no offer at all, so an offer naming a Shopify source is a row that
-        // could not have been written. See `BlindPurchaseSource`.
-        return $offer->postageDataSource?->source_type === AmazonSource::class
-            ? $this->carrierRegistry->quotingAdapterFor(AmazonBuyShippingAdapter::SOURCE_NAME)
-            : null;
+        return match ($offer->postageDataSource?->source_type) {
+            AmazonSource::class => $this->carrierRegistry->quotingAdapterFor(AmazonBuyShippingAdapter::SOURCE_NAME),
+            ShopifySource::class => $this->carrierRegistry->blindPurchaseSourceFor(ShopifyAdapter::CARRIER_NAME),
+            default => null,
+        };
     }
 
     /**

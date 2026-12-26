@@ -35,6 +35,7 @@ use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
+use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
 use App\Exceptions\Carriers\UnclassifiablePackagingException;
 use App\Exceptions\Carriers\UnreadablePurchaseResponseException;
 use App\Exceptions\LabelNotRecoverableException;
@@ -55,6 +56,7 @@ use App\Models\SpecialService;
 use App\Models\User;
 use App\Notifications\LabelNotRecorded;
 use App\Services\Carriers\CarrierRegistry;
+use App\Services\Carriers\ShopifyAdapter;
 use App\Services\Customs\CustomsReadiness;
 use App\Services\Customs\CustomsTermsSnapshot;
 use App\Services\InactiveCatalog;
@@ -648,12 +650,13 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
 
         // A request has to name what it buys; recovery reads only the label
-        // format, the user and the offer's own rate from it.
+        // format, the user and the offer's own rate or blind offer from it.
         $request = new PackageShippingRequest(
-            selectedRate: $this->rateFromOffer($offer),
+            selectedRate: $offer->isBlindPurchase() ? null : $this->rateFromOffer($offer),
             labelFormat: $labelFormat,
             labelDpi: $labelDpi,
             userId: $userId,
+            blindOffer: $offer->isBlindPurchase() ? $this->blindOfferFromOffer($offer) : null,
         );
 
         $lock = PurchaseLock::for($package);
@@ -1005,7 +1008,10 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
             // The one-way door, immediately before the money is spent. The
             // inspection above was advisory; this is the claim that a
-            // concurrent attempt loses.
+            // concurrent attempt loses. A blind purchase has no quote-time
+            // offer, so its offer is issued and claimed right here to anchor
+            // recovery, cleanup protection, and by-hand resolution in the
+            // same store as every other source.
             if ($offer !== null) {
                 $claim = $this->offerStore->redeem($package, $offer->public_id, $plan);
 
@@ -1019,6 +1025,9 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
 
                 $offer = $claim->offer;
                 $offer->forceFill(['declared_customs_terms' => $declaredTerms])->save();
+            } elseif ($blindOffer !== null) {
+                $offer = $this->offerStore->issueAndRedeemBlind($package, $blindOffer, $declaredTerms);
+                $shipRequest = $shipRequest->withOffer($offer);
             }
 
             $response = $adapter->createShipment($shipRequest);
@@ -1053,12 +1062,19 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             // is claimed: nothing was bought.
             return PackageShippingResult::failed('Exchange Rate Needed', $e->getMessage());
         } catch (ShopifyDeclaredWeightException $e) {
-            // Nothing was bought and nothing was claimed — the seller's own
-            // declaration would have made the purchase fail, and it was
-            // withheld before the mutation. The packer is shown both numbers
-            // and may insist; only they can, since the remedy is a catalog
-            // PolyBag does not own.
+            // Nothing was bought — Shopify's own declaration would have made
+            // the purchase fail, and it was withheld before the mutation.
+            // Settle the purchase-time blind offer so the confirmed retry is
+            // not blocked by it.
+            $this->resolveOfferAsFailed($offer, $e->getMessage());
+
             return PackageShippingResult::declaredWeightOverrideRequired($e->getMessage());
+        } catch (ShopifyLabelPurchaseException $e) {
+            // Only thrown when Shopify may have started or completed buying
+            // the label (poll timeout, internal error, download failed); leave
+            // the offer unresolved so recovery asks Shopify before anything
+            // else is bought.
+            return PackageShippingResult::failed('Shipping Error', $e->getMessage());
         } catch (UnreadablePurchaseResponseException $e) {
             // The carrier answered 2xx — the label exists and is paid for — but
             // the adapter could not read the reply. Like a timeout, nothing
@@ -1509,11 +1525,13 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $unrecoverable = $offer->purchase_context[OfferStore::UNRECOVERABLE_REASON] ?? null;
 
         $message = match (true) {
-            is_string($unrecoverable) => "{$seller} sold a label for this package earlier that PolyBag failed to save, and it cannot be fetched: {$unrecoverable} "
-                .'No other label can be bought until a manager records it on the package page and, if it should not be used, voids it.',
+            is_string($unrecoverable) => $offer->isBlindPurchase()
+                ? "{$unrecoverable} No other label can be bought until a manager settles this on the package page."
+                : "{$seller} sold a label for this package earlier that PolyBag failed to save, and it cannot be fetched: {$unrecoverable} "
+                    .'No other label can be bought until a manager records it on the package page and, if it should not be used, voids it.',
             $offer->purchase_reference !== null => "{$seller} sold a label for this package earlier, but PolyBag failed to save it. "
                 .'No other label can be bought until it is recorded, which a manager can do on the package page.',
-            $this->postageSources->sellerFor($offer) instanceof RecoversUnresolvedPurchase => "PolyBag tried to buy a label for this package earlier and never heard back from {$seller}, so it may already exist. "
+            $this->canBeAsked($offer) => "PolyBag tried to buy a label for this package earlier and never heard back from {$seller}, so it may already exist. "
                 ."No other label can be bought until that is settled. Try again in a few minutes, since each try asks {$seller} again. "
                 .'If it keeps happening, a manager can settle it on the package page.',
             default => "PolyBag tried to buy a label for this package earlier and never heard back from {$seller}, so it may already exist. "
@@ -1591,14 +1609,24 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         $plan = $this->freshPlanFor($package);
 
         try {
-            $response = $seller->recoverPurchase(ShipRequest::fromPackageAndRate(
-                $package,
-                $this->rateFromOffer($offer),
-                $request->labelFormat,
-                $request->labelDpi,
-                $offer,
-                $plan,
-            ));
+            $shipRequest = $offer->isBlindPurchase()
+                ? ShipRequest::fromPackageAndBlindOffer(
+                    $package,
+                    $this->blindOfferFromOffer($offer),
+                    $request->labelFormat,
+                    $request->labelDpi,
+                    $offer,
+                )
+                : ShipRequest::fromPackageAndRate(
+                    $package,
+                    $this->rateFromOffer($offer),
+                    $request->labelFormat,
+                    $request->labelDpi,
+                    $offer,
+                    $plan,
+                );
+
+            $response = $seller->recoverPurchase($shipRequest);
         } catch (LabelNotRecoverableException $e) {
             $this->offerStore->recordUnrecoverableLabel($offer, $e->sourceReason);
 
@@ -1834,9 +1862,28 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
         }
 
         return rescue(
-            fn (): bool => $this->postageSources->sellerFor($offer) instanceof RecoversUnresolvedPurchase,
+            fn (): bool => $this->canBeAsked($offer),
             false,
             report: false,
+        );
+    }
+
+    private function canBeAsked(ShippingOffer $offer): bool
+    {
+        return $this->postageSources->sellerFor($offer) instanceof RecoversUnresolvedPurchase
+            && (! $offer->isBlindPurchase() || $offer->hasShopifyRecoveryHandle());
+    }
+
+    private function blindOfferFromOffer(ShippingOffer $offer): BlindPurchaseOffer
+    {
+        return new BlindPurchaseOffer(
+            source: $offer->carrier,
+            sourceLabel: ShopifyAdapter::SOURCE_LABEL,
+            serviceCode: $offer->service_code ?? ShopifyAdapter::AUTO_SERVICE_CODE,
+            selectionLabel: $offer->service_name ?? ShopifyAdapter::AUTO_SELECTION_LABEL,
+            postageDataSourceId: $offer->postage_data_source_id,
+            carrierServiceId: $offer->carrier_service_id,
+            carrierId: $offer->carrier_id,
         );
     }
 
