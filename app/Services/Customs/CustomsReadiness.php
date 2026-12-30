@@ -11,6 +11,7 @@ use App\DataTransferObjects\Shipping\RateResponse;
 use App\Enums\AmazonChannelType;
 use App\Enums\CustomsFindingSeverity;
 use App\Enums\DutiesTerms;
+use App\Enums\PackageStatus;
 use App\Enums\TaxRegistrationRegime;
 use App\Filament\Pages\Settings;
 use App\Filament\Resources\Clients\ClientResource;
@@ -188,6 +189,15 @@ class CustomsReadiness
             $terms = $terms->asSourceDecided();
         }
 
+        $declaresNothingOfOurs = $blindOffer !== null || $channel === AmazonChannelType::Amazon;
+        $shipmentLines = ! $declaresNothingOfOurs
+            && $terms->applies
+            && blank($shipment->export_itn)
+            && strtoupper(trim($origin->country)) === 'US'
+            && strtoupper(trim($destination->country)) !== 'CA'
+            ? $this->shipmentExportLines($shipment, $package, $lines)
+            : null;
+
         return $this->evaluate(
             $shipment,
             $lines,
@@ -198,7 +208,8 @@ class CustomsReadiness
             blindPurchase: $blindOffer !== null,
             offerChannel: $channel,
             carrier: $rate?->carrier,
-            declaresNothingOfOurs: $blindOffer !== null || $channel === AmazonChannelType::Amazon,
+            declaresNothingOfOurs: $declaresNothingOfOurs,
+            shipmentLines: $shipmentLines,
         );
     }
 
@@ -209,6 +220,7 @@ class CustomsReadiness
      * @param  array<int, Product|null>  $products  The product behind each line, by the line's position
      * @param  string|null  $carrier  The carrier of the rate being bought, or null before one is chosen, when carrier-specific warnings are shown for every carrier they might concern
      * @param  bool  $declaresNothingOfOurs  The source builds its own declaration (blind purchase, Amazon Buy Shipping), so only the guards with their own gates apply
+     * @param  list<CustomsItem>|null  $shipmentLines  Every customs line across the whole Shipment for the $2,500 export filing (EEI) rule; defaults to `$lines` when omitted
      * @return list<CustomsFinding>
      */
     public function evaluate(
@@ -222,6 +234,7 @@ class CustomsReadiness
         ?AmazonChannelType $offerChannel = null,
         ?string $carrier = null,
         bool $declaresNothingOfOurs = false,
+        ?array $shipmentLines = null,
     ): array {
         $findings = [];
 
@@ -243,7 +256,7 @@ class CustomsReadiness
             $findings,
             ...$this->termsFindings($terms, $destination),
             ...$this->lineFindings($lines, $products, $destination, $origin),
-            ...$this->exportFilingFindings($shipment, $lines, $products, $origin, $destination),
+            ...$this->exportFilingFindings($shipment, $shipmentLines ?? $lines, $origin, $destination),
             ...$this->recipientTaxIdFindings($shipment, $destination),
             ...$this->registrationFindings($terms, $destination),
             ...$this->carrierFindings($shipment, $lines, $products, $terms, $origin, $destination, $carrier),
@@ -413,25 +426,91 @@ class CustomsReadiness
     }
 
     /**
+     * Every customs line on the Package's Shipment, for the $2,500 export
+     * filing (EEI) threshold (`international-customs-terms/14`).
+     *
+     * 15 CFR 30.1 defines a shipment as all merchandise from one USPPI to one
+     * consignee leaving on one exporting conveyance on the same day. PolyBag
+     * records neither the conveyance nor the export day, so it totals each
+     * classification over the whole Shipment — the current Package's lines,
+     * every other non-void Package on the Shipment (unshipped or already
+     * shipped), and any unpacked remainder of the Shipment's own items —
+     * erring toward requiring the ITN, as the rule already does for
+     * unclassified lines.
+     *
+     * @param  list<CustomsItem>  $currentPackageLines
+     * @return list<CustomsItem>
+     */
+    private function shipmentExportLines(Shipment $shipment, Package $package, array $currentPackageLines): array
+    {
+        $shipment->loadMissing([
+            'packages.packageItems.product',
+            'packages.packageItems.shipmentItem',
+            'shipmentItems.product',
+        ]);
+
+        $exportLines = $currentPackageLines;
+
+        /** @var array<int, int> $packedByShipmentItem */
+        $packedByShipmentItem = [];
+
+        foreach ($package->packageItems as $item) {
+            if ($item->shipment_item_id !== null && $item->quantity > 0) {
+                $packedByShipmentItem[$item->shipment_item_id] = ($packedByShipmentItem[$item->shipment_item_id] ?? 0) + (int) $item->quantity;
+            }
+        }
+
+        foreach ($shipment->packages as $otherPackage) {
+            if ($otherPackage->is($package) || $otherPackage === $package || $otherPackage->status === PackageStatus::Void) {
+                continue;
+            }
+
+            foreach ($otherPackage->packageItems as $item) {
+                if ($item->quantity <= 0) {
+                    continue;
+                }
+
+                $exportLines[] = CustomsItem::fromPackageItem($item);
+
+                if ($item->shipment_item_id !== null) {
+                    $packedByShipmentItem[$item->shipment_item_id] = ($packedByShipmentItem[$item->shipment_item_id] ?? 0) + (int) $item->quantity;
+                }
+            }
+        }
+
+        foreach ($shipment->shipmentItems as $shipmentItem) {
+            $unpacked = (int) $shipmentItem->quantity - ($packedByShipmentItem[$shipmentItem->id] ?? 0);
+
+            if ($unpacked <= 0 || $shipmentItem->product === null) {
+                continue;
+            }
+
+            $exportLines[] = CustomsItem::fromShipmentItem($shipmentItem, $unpacked);
+        }
+
+        return $exportLines;
+    }
+
+    /**
      * The export ITN rules: EEI for any classification over $2,500 or any
      * destination that always needs it, and the client's EIN once there is
      * an ITN to file under.
      *
      * 15 CFR 30.37(a) exempts commodities classified under an individual
      * Schedule B number or HTSUSA code worth $2,500 or less, summed over every
-     * line with that classification, "regardless of the total shipment value".
-     * So lines are grouped by their full HS code as stored, digits only, and
-     * the group is what is measured. A shorter code that prefixes a longer one
-     * cannot be told apart from it and shares its group. A line with no code
-     * could belong to any group, so when one exists and the parcel is over the
-     * limit the exemption cannot be shown. A missed filing is a false
-     * exemption claim, so every doubt resolves toward requiring the ITN.
+     * line with that classification across the shipment (15 CFR 30.1),
+     * "regardless of the total shipment value". So lines are grouped by their
+     * full HS code as stored, digits only, and the group is what is measured.
+     * A shorter code that prefixes a longer one cannot be told apart from it
+     * and shares its group. A line with no code could belong to any group, so
+     * when one exists and the shipment is over the limit the exemption cannot
+     * be shown. A missed filing is a false exemption claim, so every doubt
+     * resolves toward requiring the ITN.
      *
      * @param  list<CustomsItem>  $lines
-     * @param  array<int, Product|null>  $products
      * @return list<CustomsFinding>
      */
-    private function exportFilingFindings(Shipment $shipment, array $lines, array $products, AddressData $origin, AddressData $destination): array
+    private function exportFilingFindings(Shipment $shipment, array $lines, AddressData $origin, AddressData $destination): array
     {
         $findings = [];
         $country = strtoupper(trim($destination->country));
@@ -483,22 +562,27 @@ class CustomsReadiness
             $rate = $dollarsPerUnit->amount;
             $total = round(array_sum(array_map(fn (CustomsItem $line): float => $line->unitValue * $line->quantity, $lines)), 2);
             $overLimit = $this->classificationsOverLimit($lines, $rate);
-            $unclassified = array_filter($lines, fn (CustomsItem $line): bool => self::hsDigits($line) === '');
+            $unclassified = array_filter(
+                $lines,
+                fn (CustomsItem $line): bool => $line->quantity > 0 && self::hsDigits($line) === '',
+            );
 
             if ($overLimit !== []) {
                 $reason = sprintf(
-                    'This order needs an export filing (EEI, which gives an ITN) because it ships more than $2,500 of one classification (15 CFR 30.37(a)): %s.',
+                    'This order needs an export filing (EEI, which gives an ITN) because the shipment totals more than $2,500 of one classification (15 CFR 30.37(a)): %s.',
                     implode('; ', array_map(
                         fn (array $group): string => sprintf('%s totals %s', implode('/', $group['codes']), $this->inDollars($group['value'], $currency, $rate)),
                         $overLimit,
                     )),
                 );
             } elseif ($unclassified !== [] && $total * $rate > self::ITN_THRESHOLD) {
+                $unclassifiedNames = array_values(array_unique($this->lineNames($unclassified)));
+
                 $reason = sprintf(
-                    'The customs total is %s and %s no HS code, so PolyBag cannot show the order is exempt from an export filing (the exemption is up to $2,500 per classification): %s. Add HS codes to the products, or enter an ITN.',
+                    'The shipment\'s customs total is %s and %s no HS code, so PolyBag cannot show the order is exempt from an export filing (the exemption is up to $2,500 per classification): %s. Add HS codes to the products, or enter an ITN.',
                     $this->inDollars($total, $currency, $rate),
-                    count($unclassified) === 1 ? 'one line has' : count($unclassified).' lines have',
-                    $this->describeLines($unclassified),
+                    count($unclassifiedNames) === 1 ? 'one line has' : count($unclassifiedNames).' lines have',
+                    implode(', ', $unclassifiedNames),
                 );
             }
         }
@@ -544,7 +628,7 @@ class CustomsReadiness
         $codes = [];
 
         foreach ($lines as $line) {
-            if (($digits = self::hsDigits($line)) !== '') {
+            if ($line->quantity > 0 && ($digits = self::hsDigits($line)) !== '') {
                 $codes[$digits] = ($codes[$digits] ?? 0.0) + $line->unitValue * $line->quantity;
             }
         }

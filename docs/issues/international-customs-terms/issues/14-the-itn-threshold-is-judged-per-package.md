@@ -4,7 +4,7 @@
 
 Moved from `release-polish/09` on 2026-10-14: deferred out of the release, as off the demo path.
 
-Status: ready-for-agent
+Status: done — 2026-12-30
 
 Pass: 4 — bug (review of customs terms resolution)
 
@@ -50,3 +50,5 @@ Same-day, same-carrier purchase is only a proxy for it. Two options:
   rule already does for unclassified lines.
 
 ## Comments
+
+- **2026-12-30 — Implemented Option 2 (sum over the whole Shipment).** `CustomsReadiness::check()` now builds whole-Shipment export lines via `shipmentExportLines()` (the current Package's lines, every other non-void Package on the Shipment whether unshipped or already shipped, plus any unpacked `ShipmentItem` remainder) and passes them to `evaluate()` for `exportFilingFindings()` / `classificationsOverLimit()`. Other readiness checks remain per-Package. Added `CustomsItem::fromShipmentItem()` and split-Shipment tests in `CustomsReadinessTest`.

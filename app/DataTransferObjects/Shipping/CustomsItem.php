@@ -3,6 +3,8 @@
 namespace App\DataTransferObjects\Shipping;
 
 use App\Models\PackageItem;
+use App\Models\Product;
+use App\Models\ShipmentItem;
 use App\Support\Gtin;
 
 readonly class CustomsItem
@@ -26,13 +28,29 @@ readonly class CustomsItem
 
     public static function fromPackageItem(PackageItem $packageItem): self
     {
-        $product = $packageItem->product;
+        return self::fromProduct(
+            $packageItem->product,
+            $packageItem->quantity,
+            // No value is 0, never a stand-in: `CustomsReadiness` blocks it.
+            $packageItem->declaredUnitValue(),
+        );
+    }
 
+    public static function fromShipmentItem(ShipmentItem $shipmentItem, ?int $quantity = null): self
+    {
+        return self::fromProduct(
+            $shipmentItem->product,
+            $quantity ?? $shipmentItem->quantity,
+            $shipmentItem->value === null ? null : (float) $shipmentItem->value,
+        );
+    }
+
+    private static function fromProduct(Product $product, int $quantity, ?float $unitValue): self
+    {
         return new self(
             description: $product->description ?? $product->name,
-            quantity: $packageItem->quantity,
-            // No value is 0, never a stand-in: `CustomsReadiness` blocks it.
-            unitValue: $packageItem->declaredUnitValue() ?? 0.0,
+            quantity: $quantity,
+            unitValue: $unitValue ?? 0.0,
             weight: (float) ($product->weight ?? 0.1),
             hsTariffNumber: $product->hs_tariff_number,
             countryOfOrigin: self::blankToNull($product->country_of_origin),
