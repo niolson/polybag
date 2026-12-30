@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Notifications\TrackingExceptionDetected;
 use App\Services\PostageSources\PostageSourceDispatcher;
 use Carbon\CarbonInterface;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -76,9 +77,21 @@ class TrackingService
      * request again to store it: the Shopify fulfillment poll reads the void
      * state and the delivery state out of one response, and records the second
      * here.
+     *
+     * Written conditionally on `status = shipped` and the same tracking number
+     * so a Label voided (or voided and re-shipped) while the carrier check was
+     * in flight loses the race rather than stamping dead tracking data onto an
+     * unshipped or replacement Package (`release-polish/12`).
+     *
+     * @return bool Whether the tracking answer was recorded on the package
      */
-    public function record(Package $package, TrackShipmentResponse $response): void
+    public function record(Package $package, TrackShipmentResponse $response): bool
     {
+        if (! $package->exists || $package->status !== PackageStatus::Shipped || ! filled($package->tracking_number)) {
+            return false;
+        }
+
+        $trackingNumber = $package->tracking_number;
         $previousStatus = $package->tracking_status;
         $details = $package->tracking_details ?? [];
 
@@ -89,33 +102,64 @@ class TrackingService
         $details['events'] = $response->eventsToArray();
         $details['raw'] = $response->details['raw'] ?? ($details['raw'] ?? null);
 
-        $package->forceFill([
-            'tracking_checked_at' => now(),
-            'tracking_updated_at' => $response->success ? now() : ($package->tracking_updated_at ?? now()),
+        $now = now();
+        $trackingUpdatedAt = $response->success ? $now : ($package->tracking_updated_at ?? $now);
+
+        $attributes = [
+            'tracking_checked_at' => $now,
+            'tracking_updated_at' => $trackingUpdatedAt,
             'tracking_details' => $details,
-        ]);
+        ];
+
+        $columns = [
+            'tracking_checked_at' => $package->fromDateTime($now),
+            'tracking_updated_at' => $package->fromDateTime($trackingUpdatedAt),
+            'tracking_details' => json_encode($details, JSON_THROW_ON_ERROR),
+            'updated_at' => $package->fromDateTime($now),
+        ];
 
         if ($response->success && $response->status) {
-            $package->tracking_status = $response->status;
+            $attributes['tracking_status'] = $response->status;
+            $columns['tracking_status'] = $response->status->value;
 
             // Only ever set a delivery date; never clear an existing one. A later
             // poll can resolve a null date (e.g. a delivered event without a
             // parseable timestamp) and must not wipe a date recorded earlier.
             if ($response->status === TrackingStatus::Delivered && $response->deliveredAt !== null) {
-                $package->delivered_at = $response->deliveredAt->toMutable();
+                $deliveredAt = $response->deliveredAt->toMutable();
+                $attributes['delivered_at'] = $deliveredAt;
+                $columns['delivered_at'] = $package->fromDateTime($deliveredAt);
             }
         }
 
-        $package->save();
+        $updated = DB::table('packages')
+            ->where('id', $package->id)
+            ->where('status', PackageStatus::Shipped->value)
+            ->where('tracking_number', $trackingNumber)
+            ->update($columns);
 
-        if ($response->success && $response->status && $previousStatus !== $response->status) {
-            TrackingStatusUpdated::dispatch($package->fresh(), $previousStatus, $response->status);
+        if ($updated === 0) {
+            return false;
         }
 
-        $this->notifyIfNeeded($package->fresh(), $previousStatus, $response);
+        $package->forceFill($attributes)->syncOriginal();
+
+        $fresh = $package->fresh();
+
+        if ($fresh === null) {
+            return true;
+        }
+
+        if ($response->success && $response->status && $previousStatus !== $response->status) {
+            TrackingStatusUpdated::dispatch($fresh, $previousStatus, $response->status);
+        }
+
+        $this->notifyIfNeeded($fresh, $trackingNumber, $previousStatus, $response);
+
+        return true;
     }
 
-    private function notifyIfNeeded(Package $package, ?TrackingStatus $previousStatus, TrackShipmentResponse $response): void
+    private function notifyIfNeeded(Package $package, string $trackingNumber, ?TrackingStatus $previousStatus, TrackShipmentResponse $response): void
     {
         if (! $response->success || ! $response->status) {
             return;
@@ -123,7 +167,7 @@ class TrackingService
 
         if ($response->status === TrackingStatus::Exception && $previousStatus !== TrackingStatus::Exception) {
             $this->notifyOperations($package, 'Carrier reported an exception for this package.');
-            $this->markAlertSent($package, 'exception_notified_at');
+            $this->markAlertSent($package, $trackingNumber, 'exception_notified_at');
         }
 
         if (
@@ -133,7 +177,7 @@ class TrackingService
             && ! data_get($package->tracking_details, 'alerts.pre_transit_48h_notified_at')
         ) {
             $this->notifyOperations($package, 'Package has remained in pre-transit for more than 48 hours.');
-            $this->markAlertSent($package, 'pre_transit_48h_notified_at');
+            $this->markAlertSent($package, $trackingNumber, 'pre_transit_48h_notified_at');
         }
     }
 
@@ -146,10 +190,18 @@ class TrackingService
             ->each(fn (User $user) => $user->notify(new TrackingExceptionDetected($package, $reason)));
     }
 
-    private function markAlertSent(Package $package, string $key): void
+    private function markAlertSent(Package $package, string $trackingNumber, string $key): void
     {
         $details = $package->tracking_details ?? [];
         data_set($details, "alerts.{$key}", now()->toIso8601String());
-        $package->forceFill(['tracking_details' => $details])->save();
+
+        DB::table('packages')
+            ->where('id', $package->id)
+            ->where('status', PackageStatus::Shipped->value)
+            ->where('tracking_number', $trackingNumber)
+            ->update([
+                'tracking_details' => json_encode($details, JSON_THROW_ON_ERROR),
+                'updated_at' => $package->fromDateTime(now()),
+            ]);
     }
 }

@@ -140,8 +140,9 @@ class ShopifyFulfillmentSynchronizer
                 return;
             }
 
-            $this->trackingService->record($package, $this->postageSource->trackingFrom($fulfillment));
-            $counts['tracked']++;
+            if ($this->trackingService->record($package, $this->postageSource->trackingFrom($fulfillment))) {
+                $counts['tracked']++;
+            }
         } catch (\Exception $e) {
             $this->recordFailure($package, $e->getMessage(), $counts);
         }
