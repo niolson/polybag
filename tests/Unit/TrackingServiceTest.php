@@ -12,9 +12,12 @@ use App\DataTransferObjects\Shipping\ShipResponse;
 use App\DataTransferObjects\Tracking\TrackingEventData;
 use App\DataTransferObjects\Tracking\TrackShipmentResponse;
 use App\Enums\CustomsDocumentDelivery;
+use App\Enums\PackageStatus;
+use App\Enums\PostageSource;
 use App\Enums\Role;
 use App\Enums\ServiceCapability;
 use App\Enums\TrackingStatus;
+use App\Enums\VoidReason;
 use App\Events\TrackingStatusUpdated;
 use App\Exceptions\Carriers\CarrierUnavailableException;
 use App\Models\Package;
@@ -421,4 +424,136 @@ it('records the reason instead of throwing when the carrier is unavailable', fun
         ->and($package->tracking_status)->toBe(TrackingStatus::PreTransit)
         ->and($package->tracking_checked_at)->not->toBeNull()
         ->and(data_get($package->tracking_details, 'message'))->toContain('sandbox mode');
+});
+
+it('drops a tracking answer when the label is voided while the carrier call is in flight', function (): void {
+    Event::fake([TrackingStatusUpdated::class]);
+    Notification::fake();
+
+    User::factory()->create(['role' => Role::Manager, 'active' => true]);
+
+    $package = Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'tracking_number' => '9400111899223197428490',
+        'tracking_status' => TrackingStatus::PreTransit,
+    ]);
+
+    $adapter = new class('USPS') extends FakeCarrierAdapter
+    {
+        public function supportsTracking(): bool
+        {
+            return true;
+        }
+
+        public function trackShipment(Package $package): TrackShipmentResponse
+        {
+            // Operator voids the label on another request before the carrier replies.
+            Package::findOrFail($package->id)->clearShipping(VoidReason::Operator);
+
+            return TrackShipmentResponse::success(
+                status: TrackingStatus::Exception,
+                statusLabel: 'Exception',
+                details: ['raw' => ['provider' => 'usps']],
+            );
+        }
+    };
+
+    app(CarrierRegistry::class)->registerInstance('USPS', $adapter);
+
+    app(TrackingService::class)->refreshPackage($package);
+
+    $fresh = $package->fresh();
+
+    expect($fresh->status)->toBe(PackageStatus::Unshipped)
+        ->and($fresh->tracking_number)->toBeNull()
+        ->and($fresh->tracking_status)->toBeNull()
+        ->and($fresh->tracking_details)->toBeNull()
+        ->and($fresh->tracking_checked_at)->toBeNull()
+        ->and($fresh->tracking_updated_at)->toBeNull()
+        ->and($fresh->delivered_at)->toBeNull();
+
+    Event::assertNotDispatched(TrackingStatusUpdated::class);
+    Notification::assertNothingSent();
+});
+
+it('drops a stale tracking answer when the label is voided and re-shipped with a new tracking number', function (): void {
+    Event::fake([TrackingStatusUpdated::class]);
+    Notification::fake();
+
+    User::factory()->create(['role' => Role::Manager, 'active' => true]);
+
+    $package = Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'tracking_number' => 'OLD-TRACKING-100',
+        'tracking_status' => TrackingStatus::PreTransit,
+    ]);
+
+    $adapter = new class('USPS') extends FakeCarrierAdapter
+    {
+        public function supportsTracking(): bool
+        {
+            return true;
+        }
+
+        public function trackShipment(Package $package): TrackShipmentResponse
+        {
+            $other = Package::findOrFail($package->id);
+            $other->clearShipping(VoidReason::Operator);
+            $other->markShipped(
+                ShipResponse::success(
+                    trackingNumber: 'NEW-TRACKING-200',
+                    labelData: base64_encode('NEW-LABEL'),
+                    carrier: 'USPS',
+                    service: 'Ground Advantage',
+                    cost: 6.25,
+                ),
+                PostageSource::CarrierAccount,
+            );
+
+            return TrackShipmentResponse::success(
+                status: TrackingStatus::Delivered,
+                statusLabel: 'Delivered',
+                deliveredAt: CarbonImmutable::parse('2026-04-11T15:00:00Z'),
+                details: ['raw' => ['provider' => 'usps']],
+            );
+        }
+    };
+
+    app(CarrierRegistry::class)->registerInstance('USPS', $adapter);
+
+    app(TrackingService::class)->refreshPackage($package);
+
+    $fresh = $package->fresh();
+
+    expect($fresh->status)->toBe(PackageStatus::Shipped)
+        ->and($fresh->tracking_number)->toBe('NEW-TRACKING-200')
+        ->and($fresh->tracking_status)->toBe(TrackingStatus::PreTransit)
+        ->and($fresh->tracking_details)->toBeNull()
+        ->and($fresh->tracking_checked_at)->toBeNull()
+        ->and($fresh->delivered_at)->toBeNull();
+
+    Event::assertNotDispatched(TrackingStatusUpdated::class);
+    Notification::assertNothingSent();
+});
+
+it('returns false from record() when a loaded package was already voided', function (): void {
+    $package = Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'tracking_number' => '9400111899223197428499',
+        'tracking_status' => TrackingStatus::PreTransit,
+    ]);
+
+    Package::findOrFail($package->id)->clearShipping(VoidReason::Operator);
+
+    $recorded = app(TrackingService::class)->record(
+        $package,
+        TrackShipmentResponse::success(status: TrackingStatus::InTransit, statusLabel: 'In transit'),
+    );
+
+    $fresh = $package->fresh();
+
+    expect($recorded)->toBeFalse()
+        ->and($fresh->status)->toBe(PackageStatus::Unshipped)
+        ->and($fresh->tracking_status)->toBeNull()
+        ->and($fresh->tracking_details)->toBeNull();
 });
