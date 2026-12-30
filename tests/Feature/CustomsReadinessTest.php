@@ -43,6 +43,7 @@ use App\Services\Carriers\FedexAdapter;
 use App\Services\Customs\CustomsReadiness;
 use App\Services\Customs\CustomsReferenceData;
 use App\Services\SettingsService;
+use App\Services\ShipDateService;
 use App\Support\FedexRecipientEmail;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Livewire\Livewire;
@@ -421,10 +422,10 @@ describe('export ITN', function (): void {
             ->and(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
     });
 
-    it('counts an already-shipped sibling Package when checking the next Package of a split Shipment', function (): void {
+    it('counts a sibling Package shipped the same day when checking the next Package of a split Shipment', function (): void {
         $client = Client::factory()->withExporterEin()->create();
         $shipped = readinessPackage('GB', [['value' => 2000.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], $client);
-        $shipped->update(['status' => PackageStatus::Shipped]);
+        $shipped->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($shipped->location_id)->toDateString()]);
 
         $second = addReadinessPackage($shipped->shipment, [['value' => 2000.0, 'hs' => '610910']]);
 
@@ -435,6 +436,50 @@ describe('export ITN', function (): void {
 
         $shipped->shipment->update(['export_itn' => 'X00000000000001']);
 
+        expect(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('does not hold a replacement for the Package that shipped on an earlier day', function (): void {
+        $original = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        $original->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($original->location_id)->subDay()->toDateString()]);
+
+        $item = $original->packageItems()->firstOrFail();
+        $replacement = Package::factory()->for($original->shipment)->create([
+            'box_size_id' => $original->box_size_id,
+            'weight' => 2.0,
+            'status' => PackageStatus::Unshipped,
+        ]);
+        $replacement->packageItems()->create($item->only(['shipment_item_id', 'product_id', 'quantity']));
+
+        expect(findingCodes(readinessFor($replacement->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('does not count a Package shipped on an earlier day as unpacked when a backorder follows', function (): void {
+        $first = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        $first->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($first->location_id)->subWeeks(3)->toDateString()]);
+        $backorder = addReadinessPackage($first->shipment, [['value' => 1500.0, 'hs' => '610910']]);
+
+        expect(findingCodes(readinessFor($backorder)))->not->toContain('export_itn_required');
+
+        // Another $1,500 still to pack could leave with the backorder, so it counts.
+        $backorder->packageItems()->firstOrFail()->shipmentItem->update(['quantity' => 2]);
+
+        expect(findingNamed(readinessFor($backorder->fresh()), 'export_itn_required')?->message)
+            ->toContain('610910 totals $3,000.00');
+    });
+
+    it('counts a Package bought earlier whose ship date has not passed, on the location\'s calendar', function (): void {
+        $location = Location::factory()->create(['country' => 'US', 'timezone' => 'America/Los_Angeles']);
+        $first = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], from: $location);
+        $first->update(['status' => PackageStatus::Shipped, 'shipped_at' => '2026-12-11 23:00:00', 'ship_date' => '2026-12-14']);
+        $second = addReadinessPackage($first->shipment, [['value' => 1500.0, 'hs' => '610910']]);
+        $second->update(['location_id' => $location->id]);
+
+        // 9 PM on the 14th in Los Angeles, already the 15th in UTC.
+        $this->travelTo('2026-12-15 05:00:00');
+        expect(findingCodes(readinessFor($second->fresh())))->toContain('export_itn_required');
+
+        $this->travelTo('2026-12-15 09:00:00');
         expect(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
     });
 

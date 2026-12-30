@@ -26,6 +26,7 @@ use App\Models\Shipment;
 use App\Models\ShippingOffer;
 use App\Services\ExchangeRates\ShipmentAmountConverter;
 use App\Services\SettingsService;
+use App\Services\ShipDateService;
 use App\Services\Shipping\DutiesTermsFilter;
 use App\Support\FedexRecipientEmail;
 use App\Support\UspsProductIdentifier;
@@ -63,6 +64,7 @@ class CustomsReadiness
         private readonly CustomsReferenceData $referenceData,
         private readonly DutiesTermsFilter $dutiesTermsFilter,
         private readonly ShipmentAmountConverter $amounts,
+        private readonly ShipDateService $shipDates,
     ) {}
 
     /**
@@ -220,7 +222,7 @@ class CustomsReadiness
      * @param  array<int, Product|null>  $products  The product behind each line, by the line's position
      * @param  string|null  $carrier  The carrier of the rate being bought, or null before one is chosen, when carrier-specific warnings are shown for every carrier they might concern
      * @param  bool  $declaresNothingOfOurs  The source builds its own declaration (blind purchase, Amazon Buy Shipping), so only the guards with their own gates apply
-     * @param  list<CustomsItem>|null  $shipmentLines  Every customs line across the whole Shipment for the $2,500 export filing (EEI) rule; defaults to `$lines` when omitted
+     * @param  list<CustomsItem>|null  $shipmentLines  Every customs line on the Shipment that could leave with this Package, for the $2,500 export filing (EEI) rule; defaults to `$lines` when omitted
      * @return list<CustomsFinding>
      */
     public function evaluate(
@@ -432,11 +434,15 @@ class CustomsReadiness
      * 15 CFR 30.1 defines a shipment as all merchandise from one USPPI to one
      * consignee leaving on one exporting conveyance on the same day. PolyBag
      * records neither the conveyance nor the export day, so it totals each
-     * classification over the whole Shipment — the current Package's lines,
-     * every other non-void Package on the Shipment (unshipped or already
-     * shipped), and any unpacked remainder of the Shipment's own items —
-     * erring toward requiring the ITN, as the rule already does for
+     * classification over everything that could still leave with this Package:
+     * its own lines, every other non-void Package on the Shipment that did not
+     * ship on an earlier day, and any unpacked remainder of the Shipment's own
+     * items. That errs toward requiring the ITN, as the rule already does for
      * unclassified lines.
+     *
+     * A Package whose ship date has passed is a separate export, so a
+     * replacement or a late backorder is not held for what left before it. Its
+     * items still count as packed, or they would return as unpacked remainder.
      *
      * @param  list<CustomsItem>  $currentPackageLines
      * @return list<CustomsItem>
@@ -450,6 +456,7 @@ class CustomsReadiness
         ]);
 
         $exportLines = $currentPackageLines;
+        $today = $this->shipDates->today($package->location_id)->toDateString();
 
         /** @var array<int, int> $packedByShipmentItem */
         $packedByShipmentItem = [];
@@ -465,12 +472,18 @@ class CustomsReadiness
                 continue;
             }
 
+            $shippedEarlier = $otherPackage->status === PackageStatus::Shipped
+                && $otherPackage->ship_date !== null
+                && $otherPackage->ship_date->toDateString() < $today;
+
             foreach ($otherPackage->packageItems as $item) {
                 if ($item->quantity <= 0) {
                     continue;
                 }
 
-                $exportLines[] = CustomsItem::fromPackageItem($item);
+                if (! $shippedEarlier) {
+                    $exportLines[] = CustomsItem::fromPackageItem($item);
+                }
 
                 if ($item->shipment_item_id !== null) {
                     $packedByShipmentItem[$item->shipment_item_id] = ($packedByShipmentItem[$item->shipment_item_id] ?? 0) + (int) $item->quantity;
