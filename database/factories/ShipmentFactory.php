@@ -47,6 +47,7 @@ class ShipmentFactory extends Factory
             'channel_reference' => null,
             'channel_id' => Channel::factory(),
             'status' => 'open',
+            'reopened_by_manager' => false,
             'picking_status' => PickingStatus::Pending,
         ];
     }
@@ -127,6 +128,15 @@ class ShipmentFactory extends Factory
         return $this->state(fn (): array => [
             'status' => 'cancelled',
             'status_origin' => 'manager',
+        ]);
+    }
+
+    public function reopenedByManager(): static
+    {
+        return $this->state(fn (): array => [
+            'status' => 'open',
+            'status_origin' => 'manager',
+            'reopened_by_manager' => true,
         ]);
     }
 

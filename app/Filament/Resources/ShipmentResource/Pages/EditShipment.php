@@ -99,6 +99,9 @@ class EditShipment extends EditRecord
     /**
      * A status set here is a manager's (`order-reconciliation/02`), whoever
      * set it before. Only Managers and Admins can edit a Shipment at all.
+     * Reopening also records `reopened_by_manager` so a later ship and void
+     * (or partial ship) restores the manager origin until a manager closes it
+     * again (`order-reconciliation/13`).
      *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
@@ -116,6 +119,7 @@ class EditShipment extends EditRecord
 
         if ($incoming !== null && $incoming !== $shipment->status) {
             $data['status_origin'] = ShipmentStatusOrigin::Manager;
+            $data['reopened_by_manager'] = $incoming === ShipmentStatus::Open;
         }
 
         return $data;
