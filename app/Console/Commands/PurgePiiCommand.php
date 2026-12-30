@@ -149,7 +149,14 @@ class PurgePiiCommand extends Command
             ->all();
 
         DB::transaction(function () use ($shipmentIds, $nullFields): void {
-            Shipment::whereIn('id', $shipmentIds)->update([...$nullFields, 'pii_purged_at' => now()]);
+            // Earlier imports wrote raw phone numbers and rejected emails into
+            // `validation_message`, so clear it on purge even though it is not
+            // itself a recipient PII column (`pii-retention/05`).
+            Shipment::whereIn('id', $shipmentIds)->update([
+                ...$nullFields,
+                'validation_message' => null,
+                'pii_purged_at' => now(),
+            ]);
 
             // Null out the documents on associated packages (they carry embedded PII).
             // The customs form goes with the label: a commercial invoice names both

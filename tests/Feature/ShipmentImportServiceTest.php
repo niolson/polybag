@@ -753,7 +753,8 @@ it('imports shipment with invalid phone number and stores warning', function ():
         ->and($shipment->phone)->toBe('not-a-phone')
         ->and($shipment->phone_e164)->toBeNull()
         ->and($shipment->phone_extension)->toBeNull()
-        ->and($shipment->validation_message)->toContain('Invalid phone number could not be normalized');
+        ->and($shipment->validation_message)->toBe('Phone number could not be normalized')
+        ->and($shipment->validation_message)->not->toContain('not-a-phone');
 });
 
 it('imports shipment with invalid email and stores warning', function (): void {
@@ -782,7 +783,8 @@ it('imports shipment with invalid email and stores warning', function (): void {
     $shipment = Shipment::where('shipment_reference', 'ORD-EMAIL-001')->first();
     expect($shipment)->not->toBeNull()
         ->and($shipment->email)->toBeNull()
-        ->and($shipment->validation_message)->toContain('Invalid email removed');
+        ->and($shipment->validation_message)->toBe('Invalid email removed')
+        ->and($shipment->validation_message)->not->toContain('not-a-valid-email');
 });
 
 it('imports shipment with both invalid phone and email', function (): void {
@@ -814,8 +816,10 @@ it('imports shipment with both invalid phone and email', function (): void {
         ->and($shipment->phone)->toBe('not-a-phone')
         ->and($shipment->phone_e164)->toBeNull()
         ->and($shipment->email)->toBeNull()
-        ->and($shipment->validation_message)->toContain('Invalid phone number could not be normalized')
-        ->and($shipment->validation_message)->toContain('Invalid email removed');
+        ->and($shipment->validation_message)->toContain('Phone number could not be normalized')
+        ->and($shipment->validation_message)->toContain('Invalid email removed')
+        ->and($shipment->validation_message)->not->toContain('not-a-phone')
+        ->and($shipment->validation_message)->not->toContain('bad@@email');
 });
 
 it('imports shipment with valid phone and email without warnings', function (): void {
