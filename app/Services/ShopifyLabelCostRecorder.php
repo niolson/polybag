@@ -303,17 +303,19 @@ class ShopifyLabelCostRecorder
     }
 
     /**
-     * Record the cost on the label and, while it is the active one, on the
-     * package that projects it. Returns whether the package changed.
+     * Record the cost on the label, on the package that projects it while the
+     * label is still active, and on its originating batch rows when bought
+     * through Batch Ship. Returns whether the package changed.
      */
     private function write(PackageLabel $label, string $cost): bool
     {
         return DB::transaction(function () use ($label, $cost): bool {
             $now = now();
 
-            // Package before label, the order clearShipping() and the print
-            // acknowledgments take them in; the reverse can deadlock against a
-            // void running at the same moment.
+            // Lock order: packages -> package_labels -> label_batch_items ->
+            // label_batches. Package before label matches clearShipping() and
+            // print acknowledgments; batch item before batch matches
+            // GenerateLabelJob::settle().
             DB::table('packages')->where('id', $label->package_id)->lockForUpdate()->first();
 
             $updated = DB::table('package_labels')
@@ -328,7 +330,7 @@ class ShopifyLabelCostRecorder
             // Re-checked here rather than trusted from the loaded model: a void
             // landing since the candidates were read must not project a dead
             // label's cost onto a package that is unshipped or re-shipped.
-            return DB::table('packages')
+            $projected = DB::table('packages')
                 ->where('id', $label->package_id)
                 ->whereNull('cost')
                 ->whereExists(fn (QueryBuilder $query): QueryBuilder => $query
@@ -336,6 +338,26 @@ class ShopifyLabelCostRecorder
                     ->where('id', $label->id)
                     ->whereNull('voided_at'))
                 ->update(['cost' => $cost, 'updated_at' => $now]) > 0;
+
+            // A batch label's cost belongs on its batch even if the label has
+            // since been voided: that batch bought it. The conditional update
+            // prevents double-counting if the batch item already holds a cost.
+            if ($label->label_batch_id !== null && $label->tracking_number !== null) {
+                $batchItemUpdated = DB::table('label_batch_items')
+                    ->where('label_batch_id', $label->label_batch_id)
+                    ->where('package_id', $label->package_id)
+                    ->where('tracking_number', $label->tracking_number)
+                    ->whereNull('cost')
+                    ->update(['cost' => $cost, 'updated_at' => $now]);
+
+                if ($batchItemUpdated === 1) {
+                    DB::table('label_batches')
+                        ->where('id', $label->label_batch_id)
+                        ->increment('total_cost', (float) $cost, ['updated_at' => $now]);
+                }
+            }
+
+            return $projected;
         });
     }
 }
