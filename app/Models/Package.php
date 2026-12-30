@@ -1049,7 +1049,7 @@ class Package extends Model
      * @throws \RuntimeException If the package state changed (optimistic locking)
      * @throws \LogicException If the package is shipped but has no active label to void
      */
-    public function clearShipping(VoidReason $reason, ?int $voidedByUserId = null): void
+    public function clearShipping(VoidReason $reason, ?int $voidedByUserId = null): VoidedLabel
     {
         $voidedLabel = DB::transaction(function () use ($reason, $voidedByUserId): VoidedLabel {
             // Snapshot the row under its own lock rather than trusting $this: the
@@ -1063,7 +1063,6 @@ class Package extends Model
                 throw new \RuntimeException('Package no longer exists.');
             }
 
-            $voidedLabel = VoidedLabel::fromRow($row);
             $metadata = json_decode((string) $row->metadata, true);
 
             // Optimistic locking - ensure package is still shipped
@@ -1113,6 +1112,15 @@ class Package extends Model
             // Package row first, then its label: the lock order every writer
             // keeps. A shipped package with no active label is a broken
             // invariant, not a void — `app:verify-label-integrity` reports it.
+            // Reading the fulfillment ID under this same lock serializes the
+            // handoff with a concurrent Shopify export (`release-polish/11`):
+            // whichever transaction commits second cancels the fulfillment,
+            // never both and never neither.
+            $shopifyFulfillmentId = DB::table('package_labels')
+                ->where('package_id', $this->id)
+                ->whereNull('voided_at')
+                ->value('shopify_fulfillment_id');
+
             $voided = DB::table('package_labels')
                 ->where('package_id', $this->id)
                 ->whereNull('voided_at')
@@ -1126,6 +1134,11 @@ class Package extends Model
             if ($voided !== 1) {
                 throw new \LogicException("Package {$this->id} is shipped but has no active label to void.");
             }
+
+            $voidedLabel = VoidedLabel::fromRow(
+                $row,
+                filled($shopifyFulfillmentId) ? (string) $shopifyFulfillmentId : null,
+            );
 
             $this->assertLabelStateIsConsistent();
 
@@ -1141,5 +1154,7 @@ class Package extends Model
         $this->shipment->updateShippedStatus();
 
         PackageCancelled::dispatch($this, $this->shipment, $voidedLabel);
+
+        return $voidedLabel;
     }
 }
