@@ -71,7 +71,7 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
         }
 
         try {
-            $package->clearShipping(VoidReason::Operator, $user->id);
+            $voided = $package->clearShipping(VoidReason::Operator, $user->id);
         } catch (\PDOException|\LogicException $e) {
             // The source has voided the label, and asking it again would be
             // refused, so "try again" is the wrong advice (`project-review/10`).
@@ -91,7 +91,7 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
             return LabelVoidResult::failure('Package Changed', 'Someone else changed this package. Refresh the page and try again.');
         }
 
-        return LabelVoidResult::success($response->message, $this->takeBackFromChannel($package));
+        return LabelVoidResult::success($response->message, $this->takeBackFromChannel($package, $voided->shopifyFulfillmentId));
     }
 
     public function recordVoid(Package $package, User $user): LabelVoidResult
@@ -105,7 +105,7 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
         }
 
         try {
-            $package->clearShipping(VoidReason::Recorded, $user->id);
+            $voided = $package->clearShipping(VoidReason::Recorded, $user->id);
         } catch (\PDOException $e) {
             logger()->error('Could not record a void', ['package_id' => $package->id, 'error' => $e->getMessage()]);
 
@@ -116,26 +116,25 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
 
         return LabelVoidResult::success(
             'The void was recorded and the package can be shipped again. Nothing was sent to the postage source.',
-            $this->takeBackFromChannel($package),
+            $this->takeBackFromChannel($package, $voided->shopifyFulfillmentId),
         );
     }
 
     /**
      * Take the voided Label's tracking number back off the sales channel.
      *
-     * Read from the Label just voided, which is the Package's newest. Shopify
-     * is the only channel with anything to take back: an Amazon re-confirm with
-     * the same package reference replaces the number on the order, per the
-     * Orders v0 docs (not yet seen on a production order).
+     * Uses the fulfillment ID captured under `clearShipping()`'s lock rather
+     * than re-reading after commit, so a Shopify export finishing in that gap
+     * cannot cause both paths to cancel the same fulfillment (`release-polish/11`).
+     * Shopify is the only channel with anything to take back: an Amazon
+     * re-confirm with the same package reference replaces the number on the
+     * order, per the Orders v0 docs (not yet seen on a production order).
      *
      * @return string|null what the operator has to put right on the channel
      */
-    private function takeBackFromChannel(Package $package): ?string
+    private function takeBackFromChannel(Package $package, ?string $shopifyFulfillmentId): ?string
     {
-        return $this->shopifyFulfillments->cancelAfterVoid(
-            $package,
-            $package->labels()->latest('id')->value('shopify_fulfillment_id'),
-        );
+        return $this->shopifyFulfillments->cancelAfterVoid($package, $shopifyFulfillmentId);
     }
 
     public function labelForReprint(Package $package, User $user): LabelReprintResult

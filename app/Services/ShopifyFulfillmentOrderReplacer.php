@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\DataTransferObjects\ShipmentImport\ShopifyFulfillmentOrderIdentity;
 use App\Enums\AuditAction;
+use App\Enums\PackageStatus;
 use App\Models\AuditLog;
 use App\Models\Package;
 use App\Models\Shipment;
@@ -59,9 +60,19 @@ class ShopifyFulfillmentOrderReplacer
      */
     public function repoint(Package $package): void
     {
+        $package = $package->fresh(['shipment', 'activeLabel']) ?? $package;
         $shipment = $package->shipment;
 
         if (! $shipment) {
+            return;
+        }
+
+        // If the package has already been re-shipped and fulfilled on Shopify
+        // (by a Shopify Shipping label or a replacement label's export), there
+        // is no open fulfillment order for these goods — leave the shipment's
+        // fulfillment order ID alone rather than clearing it (`release-polish/11`).
+        if ($package->status === PackageStatus::Shipped
+            && ($package->exported || $package->isShopifyShipped() || filled($package->activeLabel?->shopify_fulfillment_id))) {
             return;
         }
 

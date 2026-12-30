@@ -1,19 +1,30 @@
 <?php
 
+use App\Contracts\DataSourceInterface;
 use App\Contracts\DirectCarrierAdapter;
+use App\Contracts\ExportDestinationInterface;
 use App\Contracts\PackageLabelWorkflow;
 use App\DataTransferObjects\Shipping\CancelResponse;
+use App\DataTransferObjects\Shipping\ShipResponse;
+use App\Enums\PackageExportStatus;
 use App\Enums\PackageStatus;
+use App\Enums\PostageSource;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
 use App\Models\AuditLog;
+use App\Models\DataSource;
 use App\Models\Package;
+use App\Models\PackageExport;
 use App\Models\PackageLabel;
 use App\Models\Shipment;
 use App\Models\User;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\ShipmentImport\PackageExportService;
 use App\Services\ShopifyGoodsFingerprint;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Saloon\Http\Faking\MockResponse;
+use Saloon\Http\PendingRequest;
 use Saloon\Laravel\Facades\Saloon;
 
 /*
@@ -251,4 +262,403 @@ it('exports the re-shipped label to the reopened fulfillment order, and keeps ea
     expect($result->success)->toBeTrue()
         ->and($package->labels()->orderBy('id')->pluck('shopify_fulfillment_id')->all())
         ->toBe(['gid://shopify/Fulfillment/1', 'gid://shopify/Fulfillment/2']);
+});
+
+it('remembers the fulfillment on the active label without cancelling when no void raced the export', function (): void {
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+
+    Saloon::fake([
+        GraphQL::class => MockResponse::make(['data' => ['fulfillmentCreate' => [
+            'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+            'userErrors' => [],
+        ]]]),
+    ]);
+
+    $result = app(PackageExportService::class)->exportPackage($package);
+
+    Saloon::assertSentCount(1);
+    Saloon::assertNotSent(fn (GraphQL $request): bool => str_contains(sentQuery($request), 'fulfillmentCancel'));
+
+    $label = $package->labels()->sole();
+
+    expect($result->success)->toBeTrue()
+        ->and($package->fresh()->exported)->toBeTrue()
+        ->and($label->voided_at)->toBeNull()
+        ->and($label->shopify_fulfillment_id)->toBe('gid://shopify/Fulfillment/1');
+});
+
+it('cancels the Shopify fulfillment and repoints the shipment when the label is voided while fulfillmentCreate is in flight', function (): void {
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+    $manager = User::factory()->manager()->create();
+    $voidResult = null;
+
+    Saloon::fake([
+        GraphQL::class => function (PendingRequest $pendingRequest) use ($package, $manager, &$voidResult): MockResponse {
+            $request = $pendingRequest->getRequest();
+            assert($request instanceof GraphQL);
+            $query = sentQuery($request);
+
+            if (str_contains($query, 'fulfillmentCreate')) {
+                // Simulate the operator voiding the label while Shopify is processing fulfillmentCreate.
+                $voidResult = app(PackageLabelWorkflow::class)->voidLabel($package->fresh(), $manager);
+
+                return MockResponse::make(['data' => ['fulfillmentCreate' => [
+                    'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            if (str_contains($query, 'fulfillmentCancel')) {
+                return fulfillmentCancelled();
+            }
+
+            return reopenedOn('gid://shopify/FulfillmentOrder/54321');
+        },
+    ]);
+
+    $exportResult = app(PackageExportService::class)->exportPackage($package);
+
+    Saloon::assertSent(fn (GraphQL $request): bool => str_contains(sentQuery($request), 'fulfillmentCancel')
+        && $request->body()->all()['variables']['id'] === 'gid://shopify/Fulfillment/1');
+
+    $voidedLabel = $package->labels()->sole();
+    $shipment = $package->shipment->refresh();
+
+    expect($voidResult)->not->toBeNull()
+        ->and($voidResult->success)->toBeTrue()
+        ->and($voidResult->warning)->toBeNull()
+        ->and($exportResult->success)->toBeFalse()
+        ->and($exportResult->shouldRetry())->toBeFalse()
+        ->and($exportResult->hasErrors())->toBeFalse()
+        ->and($voidedLabel->voided_at)->not->toBeNull()
+        ->and($voidedLabel->shopify_fulfillment_id)->toBe('gid://shopify/Fulfillment/1')
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped)
+        ->and($package->fresh()->exported)->toBeFalse()
+        ->and($package->packageExports()->count())->toBe(0)
+        ->and($shipment->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/54321')
+        ->and($shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/54321')
+        ->and(AuditLog::query()->where('auditable_type', Shipment::class)
+            ->where('metadata->shopify_fulfillment_id', 'gid://shopify/Fulfillment/1')
+            ->exists())->toBeTrue();
+
+    // Re-shipping and exporting the replacement label afterward succeeds on the reopened fulfillment order.
+    Event::fake();
+    $package->fresh()->markShipped(ShipResponse::success(
+        trackingNumber: '9400111899223456789999',
+        cost: 8.50,
+        carrier: 'USPS',
+        service: 'Priority Mail',
+    ), PostageSource::CarrierAccount);
+
+    Saloon::fake([
+        GraphQL::class => MockResponse::make(['data' => ['fulfillmentCreate' => [
+            'fulfillment' => ['id' => 'gid://shopify/Fulfillment/2', 'status' => 'SUCCESS', 'trackingInfo' => []],
+            'userErrors' => [],
+        ]]]),
+    ]);
+
+    $replacementResult = app(PackageExportService::class)->exportPackage($package->fresh());
+
+    Saloon::assertSent(function (GraphQL $request): bool {
+        $fulfillment = $request->body()->all()['variables']['fulfillment'] ?? [];
+
+        return ($fulfillment['lineItemsByFulfillmentOrder'][0]['fulfillmentOrderId'] ?? null) === 'gid://shopify/FulfillmentOrder/54321'
+            && ($fulfillment['trackingInfo']['number'] ?? null) === '9400111899223456789999';
+    });
+
+    expect($replacementResult->success)->toBeTrue()
+        ->and($package->fresh()->exported)->toBeTrue()
+        ->and($package->labels()->orderBy('id')->pluck('shopify_fulfillment_id')->all())
+        ->toBe(['gid://shopify/Fulfillment/1', 'gid://shopify/Fulfillment/2']);
+});
+
+it('cancels the dead fulfillment and repoints without clobbering a replacement direct label shipped mid-flight', function (): void {
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+    $manager = User::factory()->manager()->create();
+
+    Saloon::fake([
+        GraphQL::class => function (PendingRequest $pendingRequest) use ($package, $manager): MockResponse {
+            $request = $pendingRequest->getRequest();
+            assert($request instanceof GraphQL);
+            $query = sentQuery($request);
+
+            if (str_contains($query, 'fulfillmentCreate')) {
+                app(PackageLabelWorkflow::class)->voidLabel($package->fresh(), $manager);
+
+                Event::fake();
+                $package->fresh()->markShipped(ShipResponse::success(
+                    trackingNumber: '9400111899223456789999',
+                    cost: 9.25,
+                    carrier: 'USPS',
+                    service: 'Priority Mail',
+                ), PostageSource::CarrierAccount);
+
+                return MockResponse::make(['data' => ['fulfillmentCreate' => [
+                    'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            if (str_contains($query, 'fulfillmentCancel')) {
+                return fulfillmentCancelled();
+            }
+
+            return reopenedOn('gid://shopify/FulfillmentOrder/54321');
+        },
+    ]);
+
+    $lateResult = app(PackageExportService::class)->exportPackage($package);
+
+    $fresh = $package->fresh();
+    $labels = $package->labels()->orderBy('id')->get();
+    $shipment = $package->shipment->refresh();
+
+    expect($lateResult->success)->toBeFalse()
+        ->and($lateResult->shouldRetry())->toBeFalse()
+        ->and($fresh->status)->toBe(PackageStatus::Shipped)
+        ->and($fresh->tracking_number)->toBe('9400111899223456789999')
+        ->and($fresh->exported)->toBeFalse()
+        ->and($labels)->toHaveCount(2)
+        ->and($labels[0]->voided_at)->not->toBeNull()
+        ->and($labels[0]->shopify_fulfillment_id)->toBe('gid://shopify/Fulfillment/1')
+        ->and($labels[1]->voided_at)->toBeNull()
+        ->and($labels[1]->shopify_fulfillment_id)->toBeNull()
+        ->and($shipment->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/54321')
+        ->and($shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/54321');
+
+    // Exporting the replacement label now succeeds against the reopened fulfillment order.
+    Saloon::fake([
+        GraphQL::class => MockResponse::make(['data' => ['fulfillmentCreate' => [
+            'fulfillment' => ['id' => 'gid://shopify/Fulfillment/2', 'status' => 'SUCCESS', 'trackingInfo' => []],
+            'userErrors' => [],
+        ]]]),
+    ]);
+
+    $replacementResult = app(PackageExportService::class)->exportPackage($fresh);
+
+    expect($replacementResult->success)->toBeTrue()
+        ->and($fresh->fresh()->exported)->toBeTrue()
+        ->and($package->labels()->orderBy('id')->pluck('shopify_fulfillment_id')->all())
+        ->toBe(['gid://shopify/Fulfillment/1', 'gid://shopify/Fulfillment/2']);
+});
+
+it('does not clobber a replacement label that has already fulfilled the shipment when the late export cancels the dead fulfillment', function (): void {
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+    $manager = User::factory()->manager()->create();
+    $source = $package->shipment->dataSource;
+
+    Saloon::fake([
+        GraphQL::class => function (PendingRequest $pendingRequest) use ($package, $manager, $source): MockResponse {
+            $request = $pendingRequest->getRequest();
+            assert($request instanceof GraphQL);
+            $query = sentQuery($request);
+
+            if (str_contains($query, 'fulfillmentCreate')) {
+                app(PackageLabelWorkflow::class)->voidLabel($package->fresh(), $manager);
+
+                Event::fake();
+                $reshipped = $package->fresh();
+                $reshipped->markShipped(ShipResponse::success(
+                    trackingNumber: '9400111899223456789999',
+                    cost: 9.25,
+                    carrier: 'USPS',
+                    service: 'Priority Mail',
+                ), PostageSource::CarrierAccount);
+                $reshipped->update(['exported' => true]);
+                $reshipped->activeLabel()->update(['shopify_fulfillment_id' => 'gid://shopify/Fulfillment/2']);
+                PackageExport::query()->create([
+                    'package_id' => $reshipped->id,
+                    'data_source_id' => $source->id,
+                    'status' => PackageExportStatus::Succeeded,
+                    'attempts' => 1,
+                    'completed_at' => now(),
+                ]);
+                $reshipped->shipment->update([
+                    'source_record_id' => 'gid://shopify/FulfillmentOrder/99999',
+                    'metadata' => array_merge($reshipped->shipment->metadata ?? [], [
+                        'shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/99999',
+                    ]),
+                ]);
+
+                return MockResponse::make(['data' => ['fulfillmentCreate' => [
+                    'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            if (str_contains($query, 'fulfillmentCancel')) {
+                return fulfillmentCancelled();
+            }
+
+            // The replacement closed the order's last fulfillment order. Asking
+            // would find none for these goods and clear the shipment's ID.
+            return MockResponse::make(['data' => ['order' => [
+                'id' => 'gid://shopify/Order/700',
+                'fulfillmentOrders' => ['pageInfo' => ['hasNextPage' => false], 'nodes' => []],
+            ]]]);
+        },
+    ]);
+
+    $lateResult = app(PackageExportService::class)->exportPackage($package);
+
+    Saloon::assertSent(fn (GraphQL $request): bool => str_contains(sentQuery($request), 'fulfillmentCancel')
+        && $request->body()->all()['variables']['id'] === 'gid://shopify/Fulfillment/1');
+    Saloon::assertNotSent(fn (GraphQL $request): bool => str_contains(sentQuery($request), 'ShopifyOrderFulfillmentOrders'));
+
+    $fresh = $package->fresh();
+    $shipment = $package->shipment->refresh();
+    $replacementExport = PackageExport::query()
+        ->where('package_id', $package->id)
+        ->where('data_source_id', $source->id)
+        ->sole();
+
+    expect($lateResult->success)->toBeFalse()
+        ->and($fresh->status)->toBe(PackageStatus::Shipped)
+        ->and($fresh->exported)->toBeTrue()
+        ->and($package->labels()->orderBy('id')->pluck('shopify_fulfillment_id')->all())
+        ->toBe(['gid://shopify/Fulfillment/1', 'gid://shopify/Fulfillment/2'])
+        ->and($shipment->metadata['shopify_fulfillment_order_id'])->toBe('gid://shopify/FulfillmentOrder/99999')
+        ->and($shipment->source_record_id)->toBe('gid://shopify/FulfillmentOrder/99999')
+        ->and($replacementExport->status)->toBe(PackageExportStatus::Succeeded);
+});
+
+it('logs a warning and keeps the voided fulfillment ID when cancelling after a mid-flight void fails', function (): void {
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+    $manager = User::factory()->manager()->create();
+
+    $logChannel = Mockery::mock();
+    $logChannel->shouldReceive('log')
+        ->once()
+        ->with(
+            'warning',
+            'Shopify fulfillment created during a void could not be cancelled automatically',
+            Mockery::on(fn (array $context): bool => $context['package_id'] === $package->id
+                && $context['shopify_fulfillment_id'] === 'gid://shopify/Fulfillment/1'
+                && str_contains((string) $context['warning'], 'Fulfillment cannot be cancelled.')),
+        );
+
+    Log::shouldReceive('channel')->with(config('shipment-import.logging.channel', 'stack'))->andReturn($logChannel);
+    Log::shouldReceive('warning')->zeroOrMoreTimes();
+    Log::shouldReceive('info')->zeroOrMoreTimes();
+
+    Saloon::fake([
+        GraphQL::class => function (PendingRequest $pendingRequest) use ($package, $manager): MockResponse {
+            $request = $pendingRequest->getRequest();
+            assert($request instanceof GraphQL);
+
+            if (str_contains(sentQuery($request), 'fulfillmentCreate')) {
+                app(PackageLabelWorkflow::class)->voidLabel($package->fresh(), $manager);
+
+                return MockResponse::make(['data' => ['fulfillmentCreate' => [
+                    'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            return MockResponse::make(['data' => ['fulfillmentCancel' => [
+                'fulfillment' => null,
+                'userErrors' => [['field' => ['id'], 'message' => 'Fulfillment cannot be cancelled.']],
+            ]]]);
+        },
+    ]);
+
+    $exportResult = app(PackageExportService::class)->exportPackage($package);
+
+    $voidedLabel = $package->labels()->sole();
+
+    expect($exportResult->success)->toBeFalse()
+        ->and($exportResult->shouldRetry())->toBeFalse()
+        ->and($voidedLabel->voided_at)->not->toBeNull()
+        ->and($voidedLabel->shopify_fulfillment_id)->toBe('gid://shopify/Fulfillment/1')
+        ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped)
+        ->and($package->fresh()->exported)->toBeFalse();
+});
+
+it('stops before exporting to global destinations when the label was voided during the Shopify export', function (): void {
+    config()->set('features.multi_client_enabled', true);
+
+    $globalDriver = new class([]) implements DataSourceInterface, ExportDestinationInterface
+    {
+        public static int $exports = 0;
+
+        public function __construct(array $config = []) {} // @phpstan-ignore constructor.unusedParameter
+
+        public function fetchShipments(): Collection
+        {
+            return collect();
+        }
+
+        public function fetchShipmentItems(string $sourceRecordId): Collection
+        {
+            return collect();
+        }
+
+        public function validateConfiguration(): void {}
+
+        public function getFieldMapping(): array
+        {
+            return [];
+        }
+
+        public function markExported(string $sourceRecordId): bool
+        {
+            return false;
+        }
+
+        public function getDestinationName(): string
+        {
+            return 'global-test';
+        }
+
+        public function exportPackage(array $data): ?string
+        {
+            self::$exports++;
+
+            return null;
+        }
+
+        public function validateExportConfiguration(): void {}
+    };
+    $globalDriverClass = $globalDriver::class;
+    $globalDriverClass::$exports = 0;
+
+    DataSource::factory()->create([
+        'source_type' => $globalDriverClass,
+        'global_export' => true,
+        'active' => true,
+        'settings' => ['export_enabled' => true],
+    ]);
+
+    $package = directlyShippedShopifyPackage(fulfillmentId: null);
+    $manager = User::factory()->manager()->create();
+
+    Saloon::fake([
+        GraphQL::class => function (PendingRequest $pendingRequest) use ($package, $manager): MockResponse {
+            $request = $pendingRequest->getRequest();
+            assert($request instanceof GraphQL);
+            $query = sentQuery($request);
+
+            if (str_contains($query, 'fulfillmentCreate')) {
+                app(PackageLabelWorkflow::class)->voidLabel($package->fresh(), $manager);
+
+                return MockResponse::make(['data' => ['fulfillmentCreate' => [
+                    'fulfillment' => ['id' => 'gid://shopify/Fulfillment/1', 'status' => 'SUCCESS', 'trackingInfo' => []],
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            if (str_contains($query, 'fulfillmentCancel')) {
+                return fulfillmentCancelled();
+            }
+
+            return reopenedOn('gid://shopify/FulfillmentOrder/54321');
+        },
+    ]);
+
+    $result = app(PackageExportService::class)->exportPackage($package);
+
+    expect($result->success)->toBeFalse()
+        ->and($globalDriverClass::$exports)->toBe(0)
+        ->and($package->packageExports()->count())->toBe(0)
+        ->and($package->fresh()->exported)->toBeFalse();
 });

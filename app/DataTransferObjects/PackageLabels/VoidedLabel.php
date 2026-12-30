@@ -25,12 +25,13 @@ final readonly class VoidedLabel
         public ?CarbonImmutable $labelPrintedAt,
         public ?CarbonImmutable $shippedAt,
         public ?CarbonImmutable $shipDate,
+        public ?string $shopifyFulfillmentId = null,
     ) {}
 
     /**
      * @param  object{tracking_number: ?string, carrier: ?string, normalized_carrier_id: int|string|null, service: ?string, cost: float|string|null, postage_source: ?string, label_printed_at: ?string, shipped_at: ?string, ship_date: ?string}  $row
      */
-    public static function fromRow(object $row): self
+    public static function fromRow(object $row, ?string $shopifyFulfillmentId = null): self
     {
         return new self(
             trackingNumber: $row->tracking_number,
@@ -42,6 +43,7 @@ final readonly class VoidedLabel
             labelPrintedAt: filled($row->label_printed_at) ? CarbonImmutable::parse($row->label_printed_at) : null,
             shippedAt: filled($row->shipped_at) ? CarbonImmutable::parse($row->shipped_at) : null,
             shipDate: filled($row->ship_date) ? CarbonImmutable::parse($row->ship_date) : null,
+            shopifyFulfillmentId: filled($shopifyFulfillmentId) ? $shopifyFulfillmentId : null,
         );
     }
 

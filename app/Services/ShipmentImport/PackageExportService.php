@@ -20,6 +20,7 @@ use App\Services\SettingsService;
 use App\Services\ShipmentImport\Sources\AmazonSource;
 use App\Services\ShipmentImport\Sources\DatabaseSource;
 use App\Services\ShipmentImport\Sources\ShopifySource;
+use App\Services\ShopifyFulfillmentCanceller;
 use App\Services\StoreWriteGuard;
 use Carbon\CarbonInterface;
 use Closure;
@@ -246,8 +247,19 @@ class PackageExportService
 
                 $createdRecordId = $driver->exportPackage($data);
 
-                if ($createdRecordId !== null && $source->source_type === ShopifySource::class && $source->is($primary)) {
-                    $this->rememberShopifyFulfillment($package, $createdRecordId);
+                if ($createdRecordId !== null
+                    && $source->source_type === ShopifySource::class
+                    && $source->is($primary)
+                    && ! $this->rememberShopifyFulfillment($package, $createdRecordId)) {
+                    return new ExportResult(
+                        success: false,
+                        destinationsAttempted: $attempted,
+                        destinationsSucceeded: $succeeded,
+                        destinationsSkipped: $skipped,
+                        errors: $errors,
+                        retryableErrors: $retryableErrors,
+                        deferred: $errors === [],
+                    );
                 }
 
                 $export->update([
@@ -690,18 +702,46 @@ class PackageExportService
      * skipped destination counts as done rather than leaving the package to be
      * selected again on every run.
      *
+     * Re-checks the Package under its row lock (`packages` -> `package_exports`,
+     * matching `clearShipping()`'s lock order) so an export whose Label was
+     * voided or replaced mid-flight never flips `exported = true` on an
+     * unshipped Package or a newer Label.
+     *
      * @param  list<int>  $destinationIds
      */
     private function markPackageExportedWhenAllDestinationsSettled(Package $package, array $destinationIds): void
     {
-        $settledCount = PackageExport::query()
-            ->where('package_id', $package->id)
-            ->whereIn('data_source_id', $destinationIds)
-            ->whereIn('status', PackageExportStatus::settled())
-            ->count();
+        $marked = DB::transaction(function () use ($package, $destinationIds): bool {
+            $locked = DB::table('packages')
+                ->where('id', $package->id)
+                ->lockForUpdate()
+                ->first(['status', 'tracking_number']);
 
-        if ($settledCount === count($destinationIds)) {
-            $package->update(['exported' => true]);
+            if ($locked === null
+                || $locked->status !== PackageStatus::Shipped->value
+                || $locked->tracking_number !== $package->tracking_number) {
+                return false;
+            }
+
+            $settledCount = PackageExport::query()
+                ->where('package_id', $package->id)
+                ->whereIn('data_source_id', $destinationIds)
+                ->whereIn('status', PackageExportStatus::settled())
+                ->count();
+
+            if ($settledCount !== count($destinationIds)) {
+                return false;
+            }
+
+            DB::table('packages')
+                ->where('id', $package->id)
+                ->update(['exported' => true, 'updated_at' => now()]);
+
+            return true;
+        });
+
+        if ($marked) {
+            $package->forceFill(['exported' => true])->syncOriginal();
         }
     }
 
@@ -727,7 +767,18 @@ class PackageExportService
     }
 
     /**
-     * Keep the fulfillment on the Label it reports, so a void can cancel it.
+     * Keep the fulfillment on the Label it reports, so a void can cancel it;
+     * when the Label was voided while the export was in flight, record the
+     * fulfillment on that voided Label and cancel it at Shopify instead
+     * (`release-polish/11`).
+     *
+     * Serialized on the `packages` row lock — matching `clearShipping()`'s
+     * `packages` -> `package_labels` lock order — and held only for the brief
+     * database write, never across the cancel HTTP call. If this transaction
+     * commits before `clearShipping()`, the void reads `shopify_fulfillment_id`
+     * under its own lock and cancels it. If `clearShipping()` committed first,
+     * the void saw null and did nothing, so this path records the ID on the
+     * voided Label and cancels it itself.
      *
      * Only the shipment's own Shopify source is remembered. That is where the
      * fulfillment order lives, and where a void asks for the cancel.
@@ -735,21 +786,70 @@ class PackageExportService
      * Matched on the tracking number as well as on being active: a Label voided
      * while this export was in flight has gone, and its replacement's row must
      * not inherit a fulfillment that carries the old number.
+     *
+     * @return bool True when the exported Label is still active; false when it was voided mid-flight.
      */
-    private function rememberShopifyFulfillment(Package $package, string $fulfillmentId): void
+    private function rememberShopifyFulfillment(Package $package, string $fulfillmentId): bool
     {
-        $remembered = PackageLabel::query()
-            ->where('package_id', $package->id)
-            ->whereNull('voided_at')
-            ->where('tracking_number', $package->tracking_number)
-            ->update(['shopify_fulfillment_id' => $fulfillmentId]);
+        $state = DB::transaction(function () use ($package, $fulfillmentId): string {
+            DB::table('packages')
+                ->where('id', $package->id)
+                ->lockForUpdate()
+                ->first(['id']);
 
-        if ($remembered === 0) {
-            $this->log('warning', 'Shopify fulfillment created for a Label that is no longer active', [
-                'package_id' => $package->id,
-                'shopify_fulfillment_id' => $fulfillmentId,
-            ]);
+            $remembered = PackageLabel::query()
+                ->where('package_id', $package->id)
+                ->whereNull('voided_at')
+                ->where('tracking_number', $package->tracking_number)
+                ->update(['shopify_fulfillment_id' => $fulfillmentId]);
+
+            if ($remembered > 0) {
+                return 'active';
+            }
+
+            $voidedLabelId = PackageLabel::query()
+                ->where('package_id', $package->id)
+                ->whereNotNull('voided_at')
+                ->where('tracking_number', $package->tracking_number)
+                ->latest('id')
+                ->value('id');
+
+            if ($voidedLabelId !== null) {
+                PackageLabel::query()
+                    ->whereKey($voidedLabelId)
+                    ->update(['shopify_fulfillment_id' => $fulfillmentId]);
+
+                return 'voided';
+            }
+
+            return 'missing';
+        });
+
+        if ($state === 'active') {
+            return true;
         }
+
+        if ($state === 'voided') {
+            $freshPackage = $package->fresh(['shipment', 'activeLabel']) ?? $package;
+            $warning = app(ShopifyFulfillmentCanceller::class)->cancelAfterVoid($freshPackage, $fulfillmentId);
+
+            if ($warning !== null) {
+                $this->log('warning', 'Shopify fulfillment created during a void could not be cancelled automatically', [
+                    'package_id' => $package->id,
+                    'shopify_fulfillment_id' => $fulfillmentId,
+                    'warning' => $warning,
+                ]);
+            }
+
+            return false;
+        }
+
+        $this->log('warning', 'Shopify fulfillment created for a Label that is no longer active', [
+            'package_id' => $package->id,
+            'shopify_fulfillment_id' => $fulfillmentId,
+        ]);
+
+        return false;
     }
 
     private function log(string $level, string $message, array $context = []): void
