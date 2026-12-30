@@ -743,14 +743,14 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             Log::channel('usps-validation')->warning('Could not ask USPS what became of a purchase', [
                 'offer' => $offer->public_id,
                 'exception' => $e::class,
-                'error' => $e->getMessage(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
             ]);
 
             return null;
         }
 
         if (! $response->successful()) {
-            $payload = $this->decodeJsonSafely($response);
+            $payload = $this->scrubCustomsIds($this->decodeJsonSafely($response), $request);
             $codes = array_map(fn (array $error): string => (string) ($error['code'] ?? ''), $payload['error']['errors'] ?? []);
 
             Log::channel('usps-validation')->info('USPS reprint by idempotency key did not return a label', [
@@ -760,16 +760,16 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             ]);
 
             if (in_array(self::REPRINT_LABEL_CANCELLED, $codes, true)) {
-                return ShipResponse::failure($this->describeLabelError($payload));
+                return ShipResponse::failure($this->describeLabelError($payload, $request));
             }
 
             if (in_array(self::REPRINT_PAST_MAILING_DATE, $codes, true)) {
                 Log::channel('usps-validation')->warning('USPS will not reprint a label past its mailing date', [
                     'offer' => $offer->public_id,
-                    'detail' => $this->describeLabelError($payload),
+                    'detail' => $this->describeLabelError($payload, $request),
                 ]);
 
-                $mailingDate = preg_match('/mailingDate of (\d{4}-\d{2}-\d{2})/', $this->describeLabelError($payload), $matches)
+                $mailingDate = preg_match('/mailingDate of (\d{4}-\d{2}-\d{2})/', $this->describeLabelError($payload, $request), $matches)
                     ? ' of '.CarbonImmutable::parse($matches[1])->format('M j, Y')
                     : '';
 
@@ -778,7 +778,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             if (in_array(self::REPRINT_KEY_NOT_FOUND, $codes, true)) {
                 if ($this->keyLookupCovers($offer, $payload)) {
-                    return ShipResponse::failure($this->describeLabelError($payload));
+                    return ShipResponse::failure($this->describeLabelError($payload, $request));
                 }
 
                 // Older than USPS looks back: "not found" is all it can say
@@ -799,7 +799,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         } catch (\Exception $e) {
             Log::channel('usps-validation')->error('USPS reprint returned a label that could not be read', [
                 'offer' => $offer->public_id,
-                'error' => $e->getMessage(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
             ]);
 
             return null;
@@ -816,7 +816,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         Log::channel('usps-validation')->info('Recovered a USPS label by idempotency key', [
             'offer' => $offer->public_id,
             'tracking_number' => $trackingNumber,
-            'reprint' => $response->reprintInfo,
+            'reprint' => $this->scrubCustomsIds($response->reprintInfo, $request),
         ]);
 
         return ShipResponse::success(
@@ -1026,8 +1026,8 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             }
 
             if (! $response->successful()) {
-                $payload = $this->decodeJsonSafely($response);
-                $errorMessage = $this->describeLabelError($payload);
+                $payload = $this->scrubCustomsIds($this->decodeJsonSafely($response), $request);
+                $errorMessage = $this->describeLabelError($payload, $request);
                 Log::channel('usps-validation')->error('USPS createDomesticShipment API error', [
                     'status' => $response->status(),
                     'error' => $errorMessage,
@@ -1039,7 +1039,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             /** @var LabelResponse $response */
             $accepted = $response;
-            $trackingNumber = $this->readPurchasedLabel($response, 'createDomesticShipment', $idempotencyKey);
+            $trackingNumber = $this->readPurchasedLabel($response, $request, 'createDomesticShipment', $idempotencyKey);
 
             return ShipResponse::success(
                 trackingNumber: $trackingNumber,
@@ -1060,7 +1060,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             // No answer is not a refusal — see createShipment().
             Log::channel('usps-validation')->warning('USPS createDomesticShipment got no answer; the offer stays unresolved', [
                 'exception' => $e::class,
-                'error' => $e->getMessage(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
                 'idempotency_key' => $idempotencyKey,
             ]);
 
@@ -1071,7 +1071,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         } catch (\Throwable $e) {
             if ($accepted !== null) {
                 // Anything that breaks after the 2xx is still an accepted purchase.
-                $this->unreadablePurchase($accepted, 'createDomesticShipment', $idempotencyKey, $e->getMessage(), previous: $e);
+                $this->unreadablePurchase($accepted, $request, 'createDomesticShipment', $idempotencyKey, $e->getMessage(), previous: $e);
             }
 
             if (! $e instanceof \Exception) {
@@ -1080,11 +1080,11 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             Log::channel('usps-validation')->error('USPS createDomesticShipment error', [
                 'exception' => $e::class,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
+                'trace' => $this->scrubCustomsIds($e->getTraceAsString(), $request),
             ]);
 
-            return ShipResponse::failure($this->describeLabelException($e));
+            return ShipResponse::failure($this->describeLabelException($e, $request));
         }
     }
 
@@ -1160,8 +1160,8 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             }
 
             if (! $response->successful()) {
-                $payload = $this->decodeJsonSafely($response);
-                $errorMessage = $this->prepaidDutiesDeclined($payload, $request) ?? $this->describeLabelError($payload);
+                $payload = $this->scrubCustomsIds($this->decodeJsonSafely($response), $request);
+                $errorMessage = $this->prepaidDutiesDeclined($payload, $request) ?? $this->describeLabelError($payload, $request);
                 Log::channel('usps-validation')->error('USPS createInternationalShipment API error', [
                     'status' => $response->status(),
                     'error' => $errorMessage,
@@ -1173,7 +1173,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             /** @var LabelResponse $response */
             $accepted = $response;
-            $trackingNumber = $this->readPurchasedLabel($response, 'createInternationalShipment', $idempotencyKey);
+            $trackingNumber = $this->readPurchasedLabel($response, $request, 'createInternationalShipment', $idempotencyKey);
 
             return ShipResponse::success(
                 trackingNumber: $trackingNumber,
@@ -1197,7 +1197,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             // No answer is not a refusal — see createShipment().
             Log::channel('usps-validation')->warning('USPS createInternationalShipment got no answer; the offer stays unresolved', [
                 'exception' => $e::class,
-                'error' => $e->getMessage(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
                 'idempotency_key' => $idempotencyKey,
             ]);
 
@@ -1208,7 +1208,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         } catch (\Throwable $e) {
             if ($accepted !== null) {
                 // Anything that breaks after the 2xx is still an accepted purchase.
-                $this->unreadablePurchase($accepted, 'createInternationalShipment', $idempotencyKey, $e->getMessage(), previous: $e);
+                $this->unreadablePurchase($accepted, $request, 'createInternationalShipment', $idempotencyKey, $e->getMessage(), previous: $e);
             }
 
             if (! $e instanceof \Exception) {
@@ -1217,11 +1217,11 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             Log::channel('usps-validation')->error('USPS createInternationalShipment error', [
                 'exception' => $e::class,
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
+                'error' => $this->scrubCustomsIds($e->getMessage(), $request),
+                'trace' => $this->scrubCustomsIds($e->getTraceAsString(), $request),
             ]);
 
-            return ShipResponse::failure($this->describeLabelException($e));
+            return ShipResponse::failure($this->describeLabelException($e, $request));
         }
     }
 
@@ -1240,7 +1240,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
      *
      * @throws UnreadablePurchaseResponseException
      */
-    private function readPurchasedLabel(LabelResponse $response, string $operation, string $idempotencyKey): string
+    private function readPurchasedLabel(LabelResponse $response, ShipRequest $request, string $operation, string $idempotencyKey): string
     {
         try {
             $response->parseBody();
@@ -1251,6 +1251,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             $this->unreadablePurchase(
                 $response,
+                $request,
                 $operation,
                 $idempotencyKey,
                 $e->getMessage(),
@@ -1260,7 +1261,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         }
 
         Log::channel('usps-validation')->debug('LABEL RESPONSE', [
-            'metadata' => $response->metadata,
+            'metadata' => $this->scrubCustomsIds($response->metadata, $request),
         ]);
 
         // International responses use 'internationalTrackingNumber' instead of 'trackingNumber'
@@ -1269,11 +1270,11 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             ?? null;
 
         if (! is_scalar($trackingNumber) || (string) $trackingNumber === '') {
-            $this->unreadablePurchase($response, $operation, $idempotencyKey, 'USPS response missing tracking number');
+            $this->unreadablePurchase($response, $request, $operation, $idempotencyKey, 'USPS response missing tracking number');
         }
 
         if ($response->label === '') {
-            $this->unreadablePurchase($response, $operation, $idempotencyKey, 'USPS response missing label data', (string) $trackingNumber);
+            $this->unreadablePurchase($response, $request, $operation, $idempotencyKey, 'USPS response missing label data', (string) $trackingNumber);
         }
 
         return (string) $trackingNumber;
@@ -1284,22 +1285,25 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
      */
     private function unreadablePurchase(
         Response $response,
+        ShipRequest $request,
         string $operation,
         string $idempotencyKey,
         string $reason,
         ?string $trackingNumber = null,
         ?\Throwable $previous = null,
     ): never {
+        $scrubbedReason = $this->scrubCustomsIds($reason, $request);
+
         Log::channel('usps-validation')->error("USPS {$operation} accepted the purchase but its reply could not be read; the offer stays unresolved", [
-            'reason' => $reason,
+            'reason' => $scrubbedReason,
             'status' => $response->status(),
             'idempotency_key' => $idempotencyKey,
             'tracking_number' => $trackingNumber,
             'content_type' => $response->headers()->get('Content-Type'),
-            'body' => $response->body(),
+            'body' => $this->scrubCustomsIds($response->body(), $request),
         ]);
 
-        throw new UnreadablePurchaseResponseException(Carrier::USPS, $reason, $trackingNumber, $previous);
+        throw new UnreadablePurchaseResponseException(Carrier::USPS, $scrubbedReason, $trackingNumber, $previous);
     }
 
     /**
@@ -1307,8 +1311,12 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
      *
      * @param  array<array-key, mixed>|null  $payload
      */
-    private function describeLabelError(?array $payload, string $fallback = 'USPS rejected the label request.'): string
+    private function describeLabelError(?array $payload, ?ShipRequest $request = null, string $fallback = 'USPS rejected the label request.'): string
     {
+        if ($request !== null) {
+            $payload = $this->scrubCustomsIds($payload, $request);
+        }
+
         $described = [];
 
         foreach ($payload['error']['errors'] ?? [] as $error) {
@@ -1341,15 +1349,56 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
     /**
      * Recover the USPS error payload from a thrown Saloon request exception.
      */
-    private function describeLabelException(\Exception $exception): string
+    private function describeLabelException(\Exception $exception, ?ShipRequest $request = null): string
     {
         if (! $exception instanceof RequestException) {
-            return $exception->getMessage();
+            return $request !== null
+                ? $this->scrubCustomsIds($exception->getMessage(), $request)
+                : $exception->getMessage();
         }
 
         // A gateway or WAF can answer with an HTML error page. This runs inside
         // a catch block, so decoding must not be able to throw again.
-        return $this->describeLabelError($this->decodeJsonSafely($exception->getResponse()));
+        return $this->describeLabelError($this->decodeJsonSafely($exception->getResponse()), $request);
+    }
+
+    /**
+     * Take the recipient's tax ID and the client's EIN out of text bound for a
+     * log or a screen. Never applied to a value that is returned or stored as
+     * data (tracking numbers, documents): only to log lines and failure
+     * messages. USPS can echo a rejected number back in its message, and a
+     * key-based redaction cannot see it there. Whole tokens only, so a
+     * nine-digit EIN does not garble a longer identifier.
+     *
+     * @template T of string|array<array-key, mixed>|null
+     *
+     * @param  T  $value
+     * @return T
+     */
+    private function scrubCustomsIds(string|array|null $value, ShipRequest $request): string|array|null
+    {
+        $secrets = array_values(array_filter(
+            [$request->recipientTaxId?->number, $request->exporterEin],
+            fn (?string $secret): bool => filled($secret),
+        ));
+
+        if ($secrets === [] || $value === null) {
+            return $value;
+        }
+
+        $pattern = '/(?<![A-Za-z0-9])(?:'.implode('|', array_map(fn (string $secret): string => preg_quote($secret, '/'), $secrets)).')(?![A-Za-z0-9])/';
+
+        if (is_string($value)) {
+            return preg_replace($pattern, '[REDACTED]', $value) ?? $value;
+        }
+
+        array_walk_recursive($value, function (mixed &$leaf) use ($pattern): void {
+            if (is_string($leaf)) {
+                $leaf = preg_replace($pattern, '[REDACTED]', $leaf) ?? $leaf;
+            }
+        });
+
+        return $value;
     }
 
     /**

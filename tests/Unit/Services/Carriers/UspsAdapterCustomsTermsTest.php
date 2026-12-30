@@ -1,8 +1,10 @@
 <?php
 
+use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\Customs\RecipientTaxId;
 use App\DataTransferObjects\Customs\ResolvedCustomsTerms;
 use App\DataTransferObjects\Customs\SellerTaxRegistration;
+use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
 use App\DataTransferObjects\Shipping\AddressData;
 use App\DataTransferObjects\Shipping\CustomsItem;
 use App\DataTransferObjects\Shipping\PackageData;
@@ -10,17 +12,33 @@ use App\DataTransferObjects\Shipping\RateResponse;
 use App\DataTransferObjects\Shipping\ShipRequest;
 use App\Enums\CustomsTermsOrigin;
 use App\Enums\DutiesTerms;
+use App\Enums\PackageStatus;
 use App\Enums\RecipientTaxIdType;
 use App\Enums\TaxRegistrationRegime;
+use App\Exceptions\Carriers\UnreadablePurchaseResponseException;
 use App\Http\Integrations\USPS\Requests\InternationalLabel;
 use App\Http\Integrations\USPS\Requests\InternationalLabelReprint;
 use App\Http\Integrations\USPS\Requests\PaymentAuthorization;
 use App\Logging\PiiRedactor;
+use App\Models\BoxSize;
+use App\Models\Carrier;
 use App\Models\CarrierAccount;
+use App\Models\CarrierService;
+use App\Models\Client;
+use App\Models\Package;
+use App\Models\Product;
+use App\Models\Shipment;
+use App\Models\ShipmentItem;
+use App\Models\ShippingMethod;
 use App\Models\ShippingOffer;
 use App\Models\User;
+use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\UspsAdapter;
 use App\Services\Customs\CustomsTermsSnapshot;
+use Illuminate\Support\Facades\Log;
+use Monolog\Handler\TestHandler;
+use Monolog\Logger as MonologLogger;
+use Saloon\Exceptions\Request\ServerException;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\Request;
 use Saloon\Laravel\Facades\Saloon;
@@ -58,7 +76,7 @@ function uspsIoss(string $number = 'IM2760000742'): SellerTaxRegistration
     return new SellerTaxRegistration(TaxRegistrationRegime::Ioss, $number, CustomsTermsOrigin::Client);
 }
 
-function uspsTermsRequest(?ResolvedCustomsTerms $terms, ?AddressData $to = null, ?RecipientTaxId $taxId = null, ?string $itn = null, ?ShippingOffer $offer = null, ?AddressData $from = null): ShipRequest
+function uspsTermsRequest(?ResolvedCustomsTerms $terms, ?AddressData $to = null, ?RecipientTaxId $taxId = null, ?string $itn = null, ?ShippingOffer $offer = null, ?AddressData $from = null, ?string $ein = null): ShipRequest
 {
     return new ShipRequest(
         fromAddress: $from ?? new AddressData(firstName: 'Shipping', lastName: 'Center', streetAddress: '123 Warehouse St', city: 'Seattle', stateOrProvince: 'WA', postalCode: '98072'),
@@ -75,6 +93,7 @@ function uspsTermsRequest(?ResolvedCustomsTerms $terms, ?AddressData $to = null,
         exportItn: $itn,
         customsTerms: $terms,
         recipientTaxId: $taxId,
+        exporterEin: $ein,
         offer: $offer,
     );
 }
@@ -510,5 +529,286 @@ describe('contact details for destination customs', function (): void {
 
         expect($body['fromAddress'])->not->toHaveKeys(['phone', 'email'])
             ->and($body['toAddress'])->not->toHaveKey('phone');
+    });
+});
+
+describe('scrubbing echoed customs IDs from USPS errors (pii-retention/06)', function (): void {
+    it('scrubs the recipient tax ID and EIN from a USPS 400 error detail and validation log', function (): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make([
+                'error' => [
+                    'code' => '400',
+                    'message' => 'Bad Request',
+                    'errors' => [[
+                        'code' => '160999',
+                        'detail' => 'Invalid importersReference 98765432100 for Brazil; EIN 123456789 rejected',
+                    ]],
+                ],
+            ], 400),
+        ]);
+        $handler = new TestHandler;
+        Log::extend('usps-validation-scrub', fn (): MonologLogger => new MonologLogger('usps-validation', [$handler]));
+        config()->set('logging.channels.usps-validation', ['driver' => 'usps-validation-scrub']);
+        Log::forgetChannel('usps-validation');
+
+        $response = $this->adapter->createShipment(uspsTermsRequest(
+            uspsTermsFor('BR', DutiesTerms::Ddu),
+            uspsTermsAddress('BR'),
+            new RecipientTaxId(RecipientTaxIdType::Cpf, '98765432100'),
+            ein: '123456789',
+        ));
+
+        $logged = json_encode(
+            collect($handler->getRecords())
+                ->filter(fn ($record): bool => $record->message !== 'LABEL REQUEST')
+                ->map(fn ($record): array => [$record->message, $record->context])
+                ->all(),
+        );
+
+        expect($response->success)->toBeFalse()
+            ->and($response->errorMessage)->toBe('Invalid importersReference [REDACTED] for Brazil; EIN [REDACTED] rejected')
+            ->and($response->errorMessage)->not->toContain('98765432100')
+            ->and($response->errorMessage)->not->toContain('123456789')
+            ->and($logged)->toContain('USPS createInternationalShipment API error')
+            ->and($logged)->toContain('[REDACTED]')
+            ->and($logged)->not->toContain('98765432100')
+            ->and($logged)->not->toContain('123456789');
+    });
+
+    it('scrubs the recipient tax ID from a USPS 400 fallback message when no errors array is present', function (): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make([
+                'error' => [
+                    'code' => '400',
+                    'message' => 'Rejected tax ID 98765432100 on customs form',
+                ],
+            ], 400),
+        ]);
+
+        $response = $this->adapter->createShipment(uspsTermsRequest(
+            uspsTermsFor('BR', DutiesTerms::Ddu),
+            uspsTermsAddress('BR'),
+            new RecipientTaxId(RecipientTaxIdType::Cpf, '98765432100'),
+        ));
+
+        expect($response->success)->toBeFalse()
+            ->and($response->errorMessage)->toBe('Rejected tax ID [REDACTED] on customs form')
+            ->and($response->errorMessage)->not->toContain('98765432100');
+    });
+
+    it('keeps the recipient tax ID and EIN out of the log when a 5xx echoes them', function (): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make('Gateway failure for tax ID 98765432100 and EIN 123456789', 500),
+        ]);
+        $handler = new TestHandler;
+        Log::extend('usps-validation-scrub', fn (): MonologLogger => new MonologLogger('usps-validation', [$handler]));
+        config()->set('logging.channels.usps-validation', ['driver' => 'usps-validation-scrub']);
+        Log::forgetChannel('usps-validation');
+
+        $thrown = null;
+
+        try {
+            $this->adapter->createShipment(uspsTermsRequest(
+                uspsTermsFor('BR', DutiesTerms::Ddu),
+                uspsTermsAddress('BR'),
+                new RecipientTaxId(RecipientTaxIdType::Cpf, '98765432100'),
+                ein: '123456789',
+            ));
+        } catch (ServerException $e) {
+            $thrown = $e;
+        }
+
+        $logged = json_encode(
+            collect($handler->getRecords())
+                ->filter(fn ($record): bool => $record->message !== 'LABEL REQUEST')
+                ->map(fn ($record): array => [$record->message, $record->context])
+                ->all(),
+        );
+
+        expect($thrown)->not->toBeNull()
+            ->and($logged)->toContain('got no answer')
+            ->and($logged)->toContain('[REDACTED]')
+            ->and($logged)->not->toContain('98765432100')
+            ->and($logged)->not->toContain('123456789');
+    });
+
+    it('keeps the recipient tax ID and EIN out of the log and exception when a 200 reply cannot be read', function (): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make(
+                body: json_encode(['error' => ['message' => 'Accepted tax ID 98765432100 and EIN 123456789']]),
+                status: 200,
+                headers: ['Content-Type' => 'application/json'],
+            ),
+        ]);
+        $handler = new TestHandler;
+        Log::extend('usps-validation-scrub', fn (): MonologLogger => new MonologLogger('usps-validation', [$handler]));
+        config()->set('logging.channels.usps-validation', ['driver' => 'usps-validation-scrub']);
+        Log::forgetChannel('usps-validation');
+
+        $thrown = null;
+
+        try {
+            $this->adapter->createShipment(uspsTermsRequest(
+                uspsTermsFor('BR', DutiesTerms::Ddu),
+                uspsTermsAddress('BR'),
+                new RecipientTaxId(RecipientTaxIdType::Cpf, '98765432100'),
+                ein: '123456789',
+            ));
+        } catch (UnreadablePurchaseResponseException $e) {
+            $thrown = $e;
+        }
+
+        $logged = json_encode(
+            collect($handler->getRecords())
+                ->filter(fn ($record): bool => $record->message !== 'LABEL REQUEST')
+                ->map(fn ($record): array => [$record->message, $record->context])
+                ->all(),
+        );
+
+        expect($thrown)->not->toBeNull()
+            ->and($thrown->getMessage())->toContain('[REDACTED]')
+            ->and($thrown->getMessage())->not->toContain('98765432100')
+            ->and($thrown->getMessage())->not->toContain('123456789')
+            ->and($logged)->toContain('could not be read')
+            ->and($logged)->toContain('[REDACTED]')
+            ->and($logged)->not->toContain('98765432100')
+            ->and($logged)->not->toContain('123456789');
+    });
+
+    it('scrubs only whole tokens, so a number inside a longer identifier survives', function (): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make([
+                'error' => [
+                    'code' => '400',
+                    'message' => 'Bad Request',
+                    'errors' => [[
+                        'code' => '160999',
+                        'detail' => 'Bad 030388962 for label LN030388962US',
+                    ]],
+                ],
+            ], 400),
+        ]);
+
+        $response = $this->adapter->createShipment(uspsTermsRequest(
+            uspsTermsFor('DE', DutiesTerms::Ddu),
+            ein: '030388962',
+        ));
+
+        expect($response->success)->toBeFalse()
+            ->and($response->errorMessage)->toBe('Bad [REDACTED] for label LN030388962US');
+    });
+
+    it('keeps a rejected Brazil CPF out of the Offer purchase_failure_reason and the configured usps-validation log', function (): void {
+        $user = User::factory()->admin()->create();
+        $this->actingAs($user);
+
+        $carrier = Carrier::query()->where('name', Carrier::USPS)->first()
+            ?? Carrier::factory()->create(['name' => Carrier::USPS, 'active' => true]);
+        $service = CarrierService::query()->where('service_code', 'PRIORITY_MAIL_INTERNATIONAL')->first()
+            ?? CarrierService::factory()->create([
+                'carrier_id' => $carrier->id,
+                'name' => 'Priority Mail International',
+                'service_code' => 'PRIORITY_MAIL_INTERNATIONAL',
+                'active' => true,
+            ]);
+        $method = ShippingMethod::factory()->create();
+        $method->carrierServices()->attach($service->id);
+
+        $client = Client::factory()->create(['exporter_ein' => '123456789']);
+        $shipment = Shipment::factory()->create([
+            'client_id' => $client->id,
+            'company' => null,
+            'city' => 'Sao Paulo',
+            'state_or_province' => 'SP',
+            'postal_code' => '01310-100',
+            'country' => 'BR',
+            'duties_terms' => DutiesTerms::Ddu->value,
+            'recipient_tax_id_type' => RecipientTaxIdType::Cpf,
+            'recipient_tax_id' => '98765432100',
+            'shipping_method_id' => $method->id,
+        ]);
+        $package = Package::factory()->for($shipment)->create([
+            'box_size_id' => BoxSize::factory()->create()->id,
+            'weight' => 2.0,
+            'status' => PackageStatus::Unshipped,
+        ]);
+        $product = Product::factory()->create(['weight' => 0.2, 'client_id' => $client->id]);
+        $shipmentItem = ShipmentItem::factory()->create([
+            'shipment_id' => $shipment->id,
+            'product_id' => $product->id,
+            'quantity' => 1,
+            'value' => 20.0,
+            'transparency' => false,
+        ]);
+        $package->packageItems()->create([
+            'shipment_item_id' => $shipmentItem->id,
+            'product_id' => $product->id,
+            'quantity' => 1,
+        ]);
+
+        app(CarrierRegistry::class)->registerInstance(Carrier::USPS, $this->adapter);
+
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make([
+                'error' => [
+                    'code' => '400',
+                    'message' => 'Bad Request',
+                    'errors' => [[
+                        'code' => '160999',
+                        'detail' => 'Invalid importersReference 98765432100 for Brazil; EIN 123456789 rejected',
+                    ]],
+                ],
+            ], 400),
+        ]);
+
+        $quoted = quotedDirectly($package, new RateResponse(
+            carrier: Carrier::USPS,
+            serviceCode: 'PRIORITY_MAIL_INTERNATIONAL',
+            serviceName: 'Priority Mail International',
+            price: 42.50,
+            metadata: ['mailClass' => 'PRIORITY_MAIL_INTERNATIONAL', 'processingCategory' => 'MACHINABLE', 'rateIndicator' => 'SP'],
+            carrierAccountId: $this->account->id,
+            carrierServiceId: $service->id,
+        ));
+
+        Log::forgetChannel('usps-validation');
+        $log = storage_path('logs/testing.log');
+        $before = is_file($log) ? filesize($log) : 0;
+
+        try {
+            $result = app(PackageShippingWorkflow::class)->ship(
+                $package,
+                new PackageShippingRequest(selectedRate: $quoted, userId: $user->id),
+            );
+        } finally {
+            app(CarrierRegistry::class)->reset();
+        }
+
+        clearstatcache();
+        $written = (string) file_get_contents($log, offset: $before);
+        $offer = ShippingOffer::query()->where('public_id', $quoted->offerId)->firstOrFail();
+
+        expect($result->success)->toBeFalse()
+            ->and($result->message)->toContain('Invalid importersReference [REDACTED] for Brazil')
+            ->and($result->message)->not->toContain('98765432100')
+            ->and($result->message)->not->toContain('123456789')
+            ->and($offer->purchase_failure_reason)->toBe('Invalid importersReference [REDACTED] for Brazil; EIN [REDACTED] rejected')
+            ->and($offer->purchase_failure_reason)->not->toContain('98765432100')
+            ->and($offer->purchase_failure_reason)->not->toContain('123456789')
+            ->and($written)->toContain('USPS createInternationalShipment API error')
+            ->and($written)->not->toContain('98765432100')
+            ->and($written)->not->toContain('123456789');
     });
 });
