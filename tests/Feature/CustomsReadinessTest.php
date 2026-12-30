@@ -1,5 +1,6 @@
 <?php
 
+use App\Contracts\CarrierAdapterInterface;
 use App\Contracts\DirectCarrierAdapter;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\Customs\CustomsFinding;
@@ -16,6 +17,7 @@ use App\Enums\CustomsFindingSeverity;
 use App\Enums\DutiesTerms;
 use App\Enums\LabelBatchItemStatus;
 use App\Enums\PackageStatus;
+use App\Enums\PostageSource;
 use App\Enums\RecipientTaxIdType;
 use App\Enums\Role;
 use App\Filament\Pages\Ship;
@@ -27,6 +29,7 @@ use App\Models\Carrier;
 use App\Models\CarrierService;
 use App\Models\Client;
 use App\Models\ClientTaxRegistration;
+use App\Models\DataSource;
 use App\Models\ExchangeRate;
 use App\Models\LabelBatch;
 use App\Models\LabelBatchItem;
@@ -36,8 +39,11 @@ use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShipmentItem;
 use App\Models\ShippingMethod;
+use App\Models\ShippingMethodPostageSource;
 use App\Models\ShippingOffer;
 use App\Models\User;
+use App\Services\AmazonBuyShippingService;
+use App\Services\Carriers\AmazonBuyShippingAdapter;
 use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FedexAdapter;
 use App\Services\Customs\CustomsReadiness;
@@ -70,7 +76,7 @@ afterEach(function (): void {
 /**
  * A packed box with one line per entry, bound for a consumer in the country.
  *
- * @param  list<array{value?: float, quantity?: int, hs?: string|null, origin?: string|null, sku?: string, description?: string}>  $lines
+ * @param  list<array{value?: float, quantity?: int, hs?: string|null, origin?: string|null, sku?: string, mpn?: string|null, description?: string}>  $lines
  * @param  array<string, mixed>  $shipment
  */
 function readinessPackage(string $country, array $lines, array $shipment = [], ?Client $client = null, ?Location $from = null, ?ShippingMethod $method = null): Package
@@ -99,7 +105,7 @@ function readinessPackage(string $country, array $lines, array $shipment = [], ?
         $product = Product::factory()->create([
             'client_id' => $shipment->client_id,
             'sku' => $line['sku'] ?? 'SKU-'.$package->id.'-'.($index + 1),
-            'manufacturer_part_number' => 'MPN-'.($index + 1),
+            'manufacturer_part_number' => array_key_exists('mpn', $line) ? $line['mpn'] : 'MPN-'.($index + 1),
             'description' => $line['description'] ?? 'Item '.($index + 1),
             'hs_tariff_number' => array_key_exists('hs', $line) ? $line['hs'] : '610910',
             'country_of_origin' => array_key_exists('origin', $line) ? $line['origin'] : 'US',
@@ -1084,6 +1090,168 @@ describe('on the Ship page', function (): void {
         Livewire::test(Ship::class, ['package_id' => $package->id])
             ->assertSet('customsFindings', [])
             ->assertDontSeeHtml('data-testid="customs-findings"');
+    });
+
+    it('words identifier, origin, HS-code and duties-terms findings as direct rates only when the order can use Amazon Buy Shipping, while keeping direct blocked and Buy Shipping buyable', function (): void {
+        $method = readinessCarrier();
+        ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
+        $amazonSource = DataSource::factory()->amazon()->sellingPostage()->create();
+
+        $package = readinessPackage(
+            'DE',
+            [['value' => 20.0, 'sku' => 'AMZ-SKU-1', 'mpn' => null, 'origin' => null, 'hs' => null]],
+            ['data_source_id' => $amazonSource->id, 'duties_terms' => null],
+            method: $method,
+        );
+
+        $workflowMock = Mockery::mock(PackageShippingWorkflow::class);
+        $workflowMock->shouldReceive('prepareRates')->andThrow(new LockTimeoutException);
+        app()->instance(PackageShippingWorkflow::class, $workflowMock);
+
+        $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+        $findingsByCode = collect($component->get('customsFindings'))->keyBy('code');
+
+        foreach (['product_identifier_missing', 'duties_terms_unresolved', 'origin_missing', 'hs_code_missing'] as $code) {
+            expect($findingsByCode->get($code)['directRatesOnly'] ?? null)->toBeTrue();
+        }
+
+        expect($findingsByCode->get('duties_terms_unresolved')['message'])->toStartWith('No direct rates:')
+            ->and($findingsByCode->get('product_identifier_missing')['message'])->toContain('Direct rates only')
+            ->and($findingsByCode->get('origin_missing')['message'])->toContain('Direct rates only')
+            ->and($findingsByCode->get('hs_code_missing')['message'])->toContain('Direct rates only');
+
+        $component->assertSee('Product Identifier Required (blocks direct rates only)')
+            ->assertSee('Duties Terms Required (blocks direct rates only)')
+            ->assertSee('Country of Origin Required (blocks direct rates only)')
+            ->assertSee('HS Code Required (blocks direct rates only)')
+            ->assertDontSee('(blocks the label)');
+
+        // Restore the real workflow to verify authoritative purchase-time behavior:
+        // direct carrier rates are still refused, while Buy Shipping succeeds.
+        app()->forgetInstance(PackageShippingWorkflow::class);
+
+        $directRate = quotedDirectly($package, new RateResponse('MockCarrier', 'TEST', 'Test Service', 7.50));
+        $directResult = app(PackageShippingWorkflow::class)->ship($package, new PackageShippingRequest(selectedRate: $directRate));
+
+        expect($directResult->success)->toBeFalse()
+            ->and($directResult->title)->toBe('Product Identifier Required')
+            ->and($directResult->message)->not->toContain('Direct rates only')
+            ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
+
+        $buyShippingRate = new RateResponse(
+            carrier: 'UPS',
+            serviceCode: 'UPS_PTP_INTL',
+            serviceName: 'UPS International',
+            price: 18.50,
+        );
+        $amazonOffer = ShippingOffer::factory()
+            ->forRate($buyShippingRate)
+            ->quotedFor($package)
+            ->create([
+                'postage_source' => PostageSource::PostageDataSource,
+                'postage_data_source_id' => $amazonSource->id,
+                'purchase_context' => [
+                    AmazonBuyShippingService::CHANNEL_TYPE_KEY => AmazonChannelType::Amazon->value,
+                    'rateId' => 'amz-rate-1',
+                    'requestToken' => 'amz-req-1',
+                ],
+            ]);
+
+        $amazonAdapter = Mockery::mock(CarrierAdapterInterface::class);
+        $amazonAdapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+        $amazonAdapter->shouldReceive('customsDocumentDelivery')->andReturn(CustomsDocumentDelivery::FusedIntoLabel);
+        $amazonAdapter->shouldReceive('createShipment')->once()->andReturn(ShipResponse::success(
+            trackingNumber: 'AMZ-TRACK-1',
+            cost: 18.50,
+            carrier: 'UPS',
+            service: 'UPS International',
+            labelData: base64_encode('label'),
+        ));
+        app(CarrierRegistry::class)->registerInstance(AmazonBuyShippingAdapter::SOURCE_NAME, $amazonAdapter);
+
+        $amazonResult = app(PackageShippingWorkflow::class)->ship(
+            $package->fresh(),
+            new PackageShippingRequest(selectedRate: RateResponse::fromArray($buyShippingRate->withOfferId($amazonOffer->public_id)->toArray())),
+        );
+
+        expect($amazonResult->success)->toBeTrue()
+            ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
+    });
+
+    it('keeps "(blocks the label)" when Buy Shipping is not available for the package', function (string $scenario): void {
+        $method = readinessCarrier();
+
+        $dataSourceId = match ($scenario) {
+            'non_amazon' => null,
+            'sells_postage_off' => DataSource::factory()->amazon()->sellingPostage(false)->create()->id,
+            'inactive_amazon' => DataSource::factory()->amazon()->sellingPostage()->create(['active' => false])->id,
+            default => DataSource::factory()->amazon()->sellingPostage()->create()->id,
+        };
+
+        if ($scenario !== 'method_disallows_amazon') {
+            ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
+        }
+
+        $package = readinessPackage(
+            'DE',
+            [['value' => 20.0, 'sku' => 'AMZ-SKU-2', 'mpn' => null, 'origin' => null, 'hs' => null]],
+            ['data_source_id' => $dataSourceId, 'duties_terms' => null],
+            method: $method,
+        );
+
+        $workflowMock = Mockery::mock(PackageShippingWorkflow::class);
+        $workflowMock->shouldReceive('prepareRates')->andThrow(new LockTimeoutException);
+        app()->instance(PackageShippingWorkflow::class, $workflowMock);
+
+        $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+        $findingsByCode = collect($component->get('customsFindings'))->keyBy('code');
+
+        foreach (['product_identifier_missing', 'duties_terms_unresolved', 'origin_missing', 'hs_code_missing'] as $code) {
+            expect($findingsByCode->get($code)['directRatesOnly'] ?? null)->toBeFalse();
+        }
+
+        $component->assertSee('Product Identifier Required (blocks the label)')
+            ->assertSee('Duties Terms Required (blocks the label)')
+            ->assertSee('Country of Origin Required (blocks the label)')
+            ->assertSee('HS Code Required (blocks the label)')
+            ->assertDontSee('(blocks direct rates only)');
+    })->with([
+        'non-Amazon shipment' => ['non_amazon'],
+        'Amazon connection with sells_postage off' => ['sells_postage_off'],
+        'inactive Amazon connection' => ['inactive_amazon'],
+        'method without Amazon Buy Shipping' => ['method_disallows_amazon'],
+    ]);
+
+    it('still marks a zero-value line as blocking the label on an Amazon Buy Shipping order', function (): void {
+        $method = readinessCarrier();
+        ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
+        $amazonSource = DataSource::factory()->amazon()->sellingPostage()->create();
+
+        $package = readinessPackage(
+            'DE',
+            [['value' => 0.0, 'sku' => 'ZERO-SKU', 'mpn' => null]],
+            ['data_source_id' => $amazonSource->id],
+            method: $method,
+        );
+
+        $workflowMock = Mockery::mock(PackageShippingWorkflow::class);
+        $workflowMock->shouldReceive('prepareRates')->andThrow(new LockTimeoutException);
+        app()->instance(PackageShippingWorkflow::class, $workflowMock);
+
+        $component = Livewire::test(Ship::class, ['package_id' => $package->id]);
+        $findingsByCode = collect($component->get('customsFindings'))->keyBy('code');
+
+        expect($findingsByCode->get('zero_value')['directRatesOnly'])->toBeFalse()
+            ->and($findingsByCode->get('product_identifier_missing')['directRatesOnly'])->toBeTrue();
+
+        $component->assertSee('Customs Value Required (blocks the label)')
+            ->assertSee('Product Identifier Required (blocks direct rates only)');
+
+        // Buy Shipping is not exempt from the zero-value guard at purchase time either.
+        $offer = Mockery::mock(ShippingOffer::class);
+        $offer->shouldReceive('amazonChannelType')->andReturn(AmazonChannelType::Amazon);
+
+        expect(findingCodes(readinessFor($package, $offer)))->toBe(['zero_value']);
     });
 });
 

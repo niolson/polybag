@@ -106,7 +106,7 @@ class Ship extends Page
      * (ADR-0008 decision 7). The purchase runs the same check and refuses on
      * its blocks; these are what the packer sees first.
      *
-     * @var list<array{severity: string, code: string, title: string, message: string, lines: list<string>, fixUrl: string|null, fixLabel: string|null}>
+     * @var list<array{severity: string, code: string, title: string, message: string, lines: list<string>, fixUrl: string|null, fixLabel: string|null, directRatesOnly: bool}>
      */
     public array $customsFindings = [];
 
