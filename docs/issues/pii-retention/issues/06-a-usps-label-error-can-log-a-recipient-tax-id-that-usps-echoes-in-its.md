@@ -37,3 +37,5 @@ Apply the same whole-token scrub to the USPS international error log and
 failure message, with a test that a 400 echoing the CPF is redacted.
 
 ## Comments
+
+- **2026-12-30 — Closed a second path.** `LabelResponse::parseBody()` wrote an unreadable 2xx reply to the default log before the adapter could scrub it. It now logs the status with the error code or the reply's length; a purchase's scrubbed reply is still in `usps-validation`.

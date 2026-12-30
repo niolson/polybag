@@ -1040,13 +1040,18 @@ class CustomsReadiness
         return $finding;
     }
 
+    /**
+     * Says what PolyBag refuses, not what the order owes: an export filing or
+     * a recipient's tax ID can be required whoever sells the label, and
+     * PolyBag does not see what Amazon declares.
+     */
     private function asDirectRatesOnly(CustomsFinding $finding): CustomsFinding
     {
         return new CustomsFinding(
             $finding->severity,
             $finding->code,
             $finding->title,
-            'Applies to direct rates only (Amazon Buy Shipping is unaffected). '.$finding->message,
+            'PolyBag blocks only direct rates for this and does not check what Amazon Buy Shipping declares. '.$finding->message,
             $finding->lines,
             $finding->fixUrl,
             $finding->fixLabel,

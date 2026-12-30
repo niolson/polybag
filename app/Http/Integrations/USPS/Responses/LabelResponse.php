@@ -18,6 +18,12 @@ class LabelResponse extends Response
      */
     public array $reprintInfo = [];
 
+    /**
+     * The log lines here never hold the reply itself: it can echo the
+     * recipient's tax ID or the exporter's EIN, and only the adapter knows
+     * those values. It logs a scrubbed copy of a purchase's reply
+     * (`pii-retention/06`).
+     */
     public function parseBody(): void
     {
         $contentType = $this->headers()->get('Content-Type') ?? '';
@@ -25,7 +31,10 @@ class LabelResponse extends Response
         // Check if this is a JSON error response
         if (str_contains($contentType, 'application/json')) {
             $json = $this->json();
-            logger()->error('USPS Label Error Response', ['response' => $json]);
+            logger()->error('USPS Label Error Response', [
+                'status' => $this->status(),
+                'code' => $json['error']['code'] ?? null,
+            ]);
             throw new \Exception('USPS Label Error: '.($json['error']['message'] ?? 'Unknown error'));
         }
 
@@ -45,7 +54,8 @@ class LabelResponse extends Response
         if (count($parts) < 2) {
             logger()->error('USPS Label Response: Expected at least 2 parts', [
                 'parts_count' => count($parts),
-                'body_preview' => substr($this->body(), 0, 1000),
+                'status' => $this->status(),
+                'body_length' => strlen($this->body()),
             ]);
             throw new \Exception('Invalid USPS label response format: expected at least 2 parts');
         }
