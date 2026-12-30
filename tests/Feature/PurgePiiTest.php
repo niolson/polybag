@@ -230,3 +230,22 @@ it('restarts retention when a manager restores recipient data to a purged shipme
     expect($shipment->refresh()->address1)->toBeNull()
         ->and($shipment->pii_purged_at)->not->toBeNull();
 });
+
+it('purges the phone number and email an earlier import wrote into the validation message', function (): void {
+    $shipment = Shipment::factory()->shipped()->create([
+        'channel_id' => null,
+        'validation_message' => 'Invalid phone number could not be normalized: 555-0100 ext 9; Invalid email removed: someone@example',
+    ]);
+
+    Package::factory()->shipped()->create([
+        'shipment_id' => $shipment->id,
+        'shipped_at' => now()->subDays(120),
+    ]);
+
+    $this->artisan('shipments:purge-pii')->assertSuccessful();
+
+    $shipment->refresh();
+
+    expect($shipment->first_name)->toBeNull()
+        ->and($shipment->validation_message)->toBeNull();
+});

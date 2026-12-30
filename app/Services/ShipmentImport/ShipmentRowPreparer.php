@@ -53,7 +53,7 @@ class ShipmentRowPreparer
                     $phoneExtension = $phoneResult->extension;
                 }
             } else {
-                $validationWarnings[] = "Invalid phone number could not be normalized: {$data['phone']}";
+                $validationWarnings[] = 'Phone number could not be normalized';
             }
         }
 
@@ -358,7 +358,7 @@ class ShipmentRowPreparer
         }
 
         if (! empty($data['email']) && ! filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
-            $warnings[] = "Invalid email removed: {$data['email']}";
+            $warnings[] = 'Invalid email removed';
         }
 
         if (isset($data['value']) && $data['value'] !== null) {
