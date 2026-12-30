@@ -1,8 +1,16 @@
 <?php
 
+use App\DataTransferObjects\Shipping\ShipResponse;
+use App\Enums\LabelBatchItemStatus;
+use App\Enums\PackageStatus;
+use App\Enums\PostageSource;
 use App\Enums\VoidReason;
 use App\Http\Integrations\Shopify\Requests\GraphQL;
+use App\Models\DataSource;
+use App\Models\LabelBatch;
+use App\Models\LabelBatchItem;
 use App\Models\Package;
+use App\Models\Shipment;
 use App\Services\ShopifyLabelCostRecorder;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -72,6 +80,56 @@ function labelEventsResponse(array $events, string $currency = 'USD', string $mo
         'shop' => ['currencyCode' => $currency, 'currencyFormats' => ['moneyFormat' => $moneyFormat]],
         'order' => ['events' => ['nodes' => $events]],
     ]]);
+}
+
+/**
+ * A Shopify-bought package attributed to a batch, with its settled batch item.
+ *
+ * @return array{package: Package, item: LabelBatchItem}
+ */
+function batchedShopifyPackage(
+    LabelBatch $batch,
+    DataSource $source,
+    string $orderId,
+    int $labelId,
+    string $trackingNumber,
+    ?float $itemCost = null,
+): array {
+    $shipment = Shipment::factory()->create([
+        'data_source_id' => $source->id,
+        'metadata' => [
+            'shopify_fulfillment_order_id' => 'gid://shopify/FulfillmentOrder/'.$labelId,
+            'shopify_order_id' => $orderId,
+        ],
+    ]);
+
+    $package = Package::factory()->create([
+        'shipment_id' => $shipment->id,
+        'carrier' => 'USPS',
+        'service' => 'Ground Advantage',
+        'postage_source' => PostageSource::PostageDataSource,
+        'postage_data_source_id' => $source->id,
+        'tracking_number' => $trackingNumber,
+        'status' => PackageStatus::Shipped,
+        'shipped_at' => now(),
+        'label_data' => base64_encode('LABEL-BYTES'),
+        'metadata' => ['shopify_shipping_label_id' => 'gid://shopify/ShippingLabel/'.$labelId],
+    ]);
+
+    $package->labels()->sole()->update(['label_batch_id' => $batch->id]);
+
+    $item = LabelBatchItem::factory()->create([
+        'label_batch_id' => $batch->id,
+        'shipment_id' => $shipment->id,
+        'package_id' => $package->id,
+        'status' => LabelBatchItemStatus::Success,
+        'tracking_number' => $trackingNumber,
+        'carrier' => 'USPS',
+        'service' => 'Ground Advantage',
+        'cost' => $itemCost,
+    ]);
+
+    return ['package' => $package->refresh(), 'item' => $item];
 }
 
 it('records the timeline price on the label and the package', function (): void {
@@ -232,4 +290,215 @@ it('runs from the command', function (): void {
         ->assertSuccessful();
 
     expect($package->refresh()->cost)->toBe('5.97');
+});
+
+it('writes recovered costs to every batch item and sums them into the batch total', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 3,
+        'successful_shipments' => 3,
+        'total_cost' => 0,
+    ]);
+
+    ['package' => $firstPackage, 'item' => $firstItem] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/501',
+        101,
+        '9400111899223197428501',
+    );
+    ['package' => $secondPackage, 'item' => $secondItem] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/502',
+        102,
+        '9400111899223197428502',
+    );
+    ['package' => $thirdPackage, 'item' => $thirdItem] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/503',
+        103,
+        '9400111899223197428503',
+    );
+
+    Saloon::fake([
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $5.97.', 101, '9400111899223197428501')]),
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $6.23.', 102, '9400111899223197428502')]),
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $4.15.', 103, '9400111899223197428503')]),
+    ]);
+
+    $result = $this->recorder->sync();
+
+    expect($result)->toMatchArray(['checked' => 3, 'costed' => 3, 'failed' => 0])
+        ->and($firstPackage->refresh()->cost)->toBe('5.97')
+        ->and($secondPackage->refresh()->cost)->toBe('6.23')
+        ->and($thirdPackage->refresh()->cost)->toBe('4.15')
+        ->and($firstItem->refresh()->cost)->toBe('5.97')
+        ->and($secondItem->refresh()->cost)->toBe('6.23')
+        ->and($thirdItem->refresh()->cost)->toBe('4.15')
+        ->and($batch->refresh()->total_cost)->toBe('16.35');
+});
+
+it('adds only the Shopify label cost to a mixed batch total', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 2,
+        'successful_shipments' => 2,
+        'total_cost' => 8.25,
+    ]);
+
+    $directPackage = Package::factory()->usps()->create(['cost' => 8.25]);
+    $directPackage->labels()->sole()->update(['label_batch_id' => $batch->id]);
+    $directItem = LabelBatchItem::factory()->success()->create([
+        'label_batch_id' => $batch->id,
+        'shipment_id' => $directPackage->shipment_id,
+        'package_id' => $directPackage->id,
+        'tracking_number' => $directPackage->tracking_number,
+        'cost' => 8.25,
+    ]);
+
+    ['item' => $shopifyItem] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/510',
+        201,
+        '9400111899223197428601',
+    );
+
+    Saloon::fake([
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $5.97.', 201, '9400111899223197428601')]),
+    ]);
+
+    $result = $this->recorder->sync();
+
+    expect($result)->toMatchArray(['checked' => 1, 'costed' => 1, 'failed' => 0])
+        ->and($directItem->refresh()->cost)->toBe('8.25')
+        ->and($shopifyItem->refresh()->cost)->toBe('5.97')
+        ->and($batch->refresh()->total_cost)->toBe('14.22');
+});
+
+it('leaves unrelated batches untouched for a non-batch Shopify label', function (): void {
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 1,
+        'successful_shipments' => 1,
+        'total_cost' => 4.50,
+    ]);
+    $package = costlessShopifyPackage();
+
+    expect($package->labels()->sole()->label_batch_id)->toBeNull();
+
+    Saloon::fake([labelEventsResponse([labelPurchaseEvent()])]);
+
+    $result = $this->recorder->sync();
+
+    expect($result)->toMatchArray(['checked' => 1, 'costed' => 1, 'failed' => 0])
+        ->and($package->labels()->sole()->cost)->toBe('5.97')
+        ->and($package->refresh()->cost)->toBe('5.97')
+        ->and($batch->refresh()->total_cost)->toBe('4.50');
+});
+
+it('updates batch cost for a voided batch Shopify label without projecting onto the unshipped package', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 1,
+        'successful_shipments' => 1,
+        'total_cost' => 0,
+    ]);
+
+    ['package' => $package, 'item' => $item] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/520',
+        301,
+        '9400111899223197428701',
+    );
+    $package->clearShipping(VoidReason::VoidedUpstream);
+
+    Saloon::fake([
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $5.97.', 301, '9400111899223197428701')]),
+    ]);
+
+    $result = $this->recorder->sync();
+
+    expect($result)->toMatchArray(['checked' => 1, 'costed' => 1, 'failed' => 0])
+        ->and($package->labels()->sole()->cost)->toBe('5.97')
+        ->and($package->refresh()->cost)->toBeNull()
+        ->and($item->refresh()->cost)->toBe('5.97')
+        ->and($batch->refresh()->total_cost)->toBe('5.97');
+});
+
+it('updates batch cost for a voided batch Shopify label without overwriting a re-shipped package', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 1,
+        'successful_shipments' => 1,
+        'total_cost' => 0,
+    ]);
+
+    ['package' => $package, 'item' => $item] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/521',
+        302,
+        '9400111899223197428702',
+    );
+    $voidedLabel = $package->labels()->sole();
+    $package->clearShipping(VoidReason::VoidedUpstream);
+
+    $package->markShipped(
+        new ShipResponse(
+            success: true,
+            trackingNumber: '9400111899223197428799',
+            cost: 9.40,
+            carrier: 'USPS',
+            service: 'Priority Mail',
+            labelData: base64_encode('REPLACEMENT-LABEL'),
+        ),
+        PostageSource::CarrierAccount,
+    );
+
+    Saloon::fake([
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $5.97.', 302, '9400111899223197428702')]),
+    ]);
+
+    $result = $this->recorder->sync();
+
+    expect($result)->toMatchArray(['checked' => 1, 'costed' => 1, 'failed' => 0])
+        ->and($voidedLabel->refresh()->cost)->toBe('5.97')
+        ->and($package->refresh()->cost)->toBe('9.40')
+        ->and($item->refresh()->cost)->toBe('5.97')
+        ->and($batch->refresh()->total_cost)->toBe('5.97');
+});
+
+it('does not double-increment the batch total when the batch item already has a cost', function (): void {
+    $source = createShopifyDataSource([], ['oauth_access_token' => 'shpat_test_token']);
+    $batch = LabelBatch::factory()->completed()->create([
+        'total_shipments' => 1,
+        'successful_shipments' => 1,
+        'total_cost' => 5.97,
+    ]);
+
+    ['package' => $package, 'item' => $item] = batchedShopifyPackage(
+        $batch,
+        $source,
+        'gid://shopify/Order/530',
+        401,
+        '9400111899223197428801',
+        itemCost: 5.97,
+    );
+
+    Saloon::fake([
+        labelEventsResponse([labelPurchaseEvent('PolyBag purchased a shipping label for $5.97.', 401, '9400111899223197428801')]),
+    ]);
+
+    $firstRun = $this->recorder->sync();
+    $secondRun = $this->recorder->sync();
+
+    expect($firstRun)->toMatchArray(['checked' => 1, 'costed' => 1, 'failed' => 0])
+        ->and($secondRun)->toMatchArray(['checked' => 0, 'costed' => 0, 'failed' => 0])
+        ->and($package->labels()->sole()->cost)->toBe('5.97')
+        ->and($package->refresh()->cost)->toBe('5.97')
+        ->and($item->refresh()->cost)->toBe('5.97')
+        ->and($batch->refresh()->total_cost)->toBe('5.97');
 });
