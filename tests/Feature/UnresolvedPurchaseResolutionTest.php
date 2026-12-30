@@ -3,6 +3,7 @@
 use App\Contracts\PackageLabelWorkflow;
 use App\Contracts\PackageShippingWorkflow;
 use App\DataTransferObjects\PackageLabels\LabelVoidResult;
+use App\DataTransferObjects\PackageLabels\VoidedLabel;
 use App\DataTransferObjects\PackageShipping\PackageShippingRequest;
 use App\DataTransferObjects\PackageShipping\PackageShippingResult;
 use App\DataTransferObjects\Shipping\RateResponse;
@@ -561,7 +562,7 @@ it('holds a label recorded to be voided from every export path, releasing it onl
             ->and(app(PackageExportService::class)->previewUnexported()->pluck('id'))->not->toContain($shipped->id);
 
         return match ($outcome) {
-            'voided' => tap(LabelVoidResult::success(), fn () => $shipped->clearShipping(VoidReason::Operator, null)),
+            'voided' => tap(LabelVoidResult::success(), fn (): VoidedLabel => $shipped->clearShipping(VoidReason::Operator, null)),
             'voided, not recorded' => LabelVoidResult::voidedNotRecorded('The label was voided, but PolyBag could not record it.'),
             default => LabelVoidResult::failure('Void failed', 'USPS returned status 400.'),
         };

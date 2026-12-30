@@ -342,6 +342,33 @@ it('invalidates export state when a package is voided and exports new tracking a
         ->and($driverClass::$exportedData[1]['tracking_number'])->toBe('NEW-TRACKING');
 });
 
+it('does not mark a package exported from a copy loaded before its label was voided', function (bool $reshipped): void {
+    Event::fake();
+    $source = fakeDataSource(fakeExportSource(), ['tracking_number' => 'tracking_number']);
+    $package = createShippedPackage(importSource: $source);
+
+    // The scheduled sweep loads its packages up front; this one is voided before its turn.
+    $loadedBeforeVoid = Package::query()->findOrFail($package->id);
+    $package->clearShipping(VoidReason::Operator);
+
+    if ($reshipped) {
+        $package->markShipped(ShipResponse::success(
+            trackingNumber: 'NEW-TRACKING',
+            cost: 9.99,
+            carrier: 'USPS',
+            service: 'Priority Mail',
+        ), PostageSource::CarrierAccount);
+    }
+
+    $result = (new PackageExportService)->exportPackage($loadedBeforeVoid);
+
+    expect($result->success)->toBeFalse()
+        ->and($package->fresh()->exported)->toBeFalse();
+})->with([
+    'voided' => [false],
+    'voided and re-shipped' => [true],
+]);
+
 it('does not mark package as exported when a destination fails', function (): void {
     $driverClass = fakeExportSource(exportError: 'Connection refused');
     $channel = Channel::factory()->create(['name' => 'TestChannel']);

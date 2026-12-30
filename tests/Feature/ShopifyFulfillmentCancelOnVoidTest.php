@@ -490,7 +490,12 @@ it('does not clobber a replacement label that has already fulfilled the shipment
                 return fulfillmentCancelled();
             }
 
-            throw new RuntimeException('Unexpected fulfillment-order lookup after replacement already fulfilled the shipment.');
+            // The replacement closed the order's last fulfillment order. Asking
+            // would find none for these goods and clear the shipment's ID.
+            return MockResponse::make(['data' => ['order' => [
+                'id' => 'gid://shopify/Order/700',
+                'fulfillmentOrders' => ['pageInfo' => ['hasNextPage' => false], 'nodes' => []],
+            ]]]);
         },
     ]);
 
