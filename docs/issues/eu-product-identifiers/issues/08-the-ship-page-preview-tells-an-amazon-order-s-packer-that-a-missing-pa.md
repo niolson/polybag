@@ -4,7 +4,7 @@
 
 Moved from `release-polish/41` on 2026-10-14: deferred out of the release, as off the demo path.
 
-Status: ready-for-agent
+Status: done — 2026-12-30
 
 Pass: 4 — bug (review of EU product identifiers)
 

@@ -13,6 +13,7 @@ use App\Enums\CustomsFindingSeverity;
  * @param  list<string>  $lines  The offending customs lines, by description, when the finding is about lines
  * @param  string|null  $fixUrl  Where the fix is made, when there is one place to make it
  * @param  string|null  $fixLabel  The link's text
+ * @param  bool  $directRatesOnly  Preview flag: this block refuses direct rates, while Amazon Buy Shipping builds its own declaration and can still buy the label
  */
 readonly class CustomsFinding
 {
@@ -27,6 +28,7 @@ readonly class CustomsFinding
         public array $lines = [],
         public ?string $fixUrl = null,
         public ?string $fixLabel = null,
+        public bool $directRatesOnly = false,
     ) {}
 
     public function isBlock(): bool
@@ -35,7 +37,7 @@ readonly class CustomsFinding
     }
 
     /**
-     * @return array{severity: string, code: string, title: string, message: string, lines: list<string>, fixUrl: string|null, fixLabel: string|null}
+     * @return array{severity: string, code: string, title: string, message: string, lines: list<string>, fixUrl: string|null, fixLabel: string|null, directRatesOnly: bool}
      */
     public function toArray(): array
     {
@@ -47,6 +49,7 @@ readonly class CustomsFinding
             'lines' => $this->lines,
             'fixUrl' => $this->fixUrl,
             'fixLabel' => $this->fixLabel,
+            'directRatesOnly' => $this->directRatesOnly,
         ];
     }
 }

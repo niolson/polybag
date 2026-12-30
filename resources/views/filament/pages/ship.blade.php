@@ -297,16 +297,18 @@
                             @foreach($customsFindings as $finding)
                                 @php
                                     $isBlock = $finding['severity'] === 'block';
+                                    $directRatesOnly = (bool) ($finding['directRatesOnly'] ?? false);
+                                    $blocksLabel = $isBlock && ! $directRatesOnly;
                                 @endphp
-                                <div class="rounded-lg p-3 border {{ $isBlock ? 'bg-danger-50 dark:bg-danger-950 border-danger-300 dark:border-danger-700' : 'bg-warning-50 dark:bg-warning-950 border-warning-300 dark:border-warning-700' }}" data-testid="customs-finding-{{ $finding['code'] }}">
+                                <div class="rounded-lg p-3 border {{ $blocksLabel ? 'bg-danger-50 dark:bg-danger-950 border-danger-300 dark:border-danger-700' : 'bg-warning-50 dark:bg-warning-950 border-warning-300 dark:border-warning-700' }}" data-testid="customs-finding-{{ $finding['code'] }}">
                                     <div class="flex items-start gap-2">
-                                        <x-filament::icon icon="{{ $isBlock ? 'heroicon-o-x-circle' : 'heroicon-o-exclamation-triangle' }}" class="w-5 h-5 flex-shrink-0 {{ $isBlock ? 'text-danger-600 dark:text-danger-400' : 'text-warning-600 dark:text-warning-400' }}" />
-                                        <div class="text-sm {{ $isBlock ? 'text-danger-800 dark:text-danger-200' : 'text-warning-800 dark:text-warning-200' }}">
-                                            <p class="font-medium">{{ $finding['title'] }}{{ $isBlock ? ' (blocks the label)' : '' }}</p>
+                                        <x-filament::icon icon="{{ $blocksLabel ? 'heroicon-o-x-circle' : 'heroicon-o-exclamation-triangle' }}" class="w-5 h-5 flex-shrink-0 {{ $blocksLabel ? 'text-danger-600 dark:text-danger-400' : 'text-warning-600 dark:text-warning-400' }}" />
+                                        <div class="text-sm {{ $blocksLabel ? 'text-danger-800 dark:text-danger-200' : 'text-warning-800 dark:text-warning-200' }}">
+                                            <p class="font-medium">{{ $finding['title'] }}{{ $isBlock ? ($directRatesOnly ? ' (blocks direct rates only)' : ' (blocks the label)') : '' }}</p>
                                             <p>
                                                 {{ $finding['message'] }}
                                                 @if(!empty($finding['fixUrl']))
-                                                    <x-filament::link :href="$finding['fixUrl']" size="sm" :color="$isBlock ? 'danger' : 'warning'">{{ $finding['fixLabel'] ?? 'Fix this' }}</x-filament::link>
+                                                    <x-filament::link :href="$finding['fixUrl']" size="sm" :color="$blocksLabel ? 'danger' : 'warning'">{{ $finding['fixLabel'] ?? 'Fix this' }}</x-filament::link>
                                                 @endif
                                             </p>
                                         </div>

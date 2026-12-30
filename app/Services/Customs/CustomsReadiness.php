@@ -12,6 +12,7 @@ use App\Enums\AmazonChannelType;
 use App\Enums\CustomsFindingSeverity;
 use App\Enums\DutiesTerms;
 use App\Enums\PackageStatus;
+use App\Enums\PostageSourceKind;
 use App\Enums\TaxRegistrationRegime;
 use App\Filament\Pages\Settings;
 use App\Filament\Resources\Clients\ClientResource;
@@ -25,6 +26,7 @@ use App\Models\Product;
 use App\Models\Shipment;
 use App\Models\ShippingOffer;
 use App\Services\ExchangeRates\ShipmentAmountConverter;
+use App\Services\PostageSources\PostageSourceResolver;
 use App\Services\SettingsService;
 use App\Services\ShipDateService;
 use App\Services\Shipping\DutiesTermsFilter;
@@ -65,6 +67,7 @@ class CustomsReadiness
         private readonly DutiesTermsFilter $dutiesTermsFilter,
         private readonly ShipmentAmountConverter $amounts,
         private readonly ShipDateService $shipDates,
+        private readonly PostageSourceResolver $postageSourceResolver,
     ) {}
 
     /**
@@ -199,6 +202,8 @@ class CustomsReadiness
             && strtoupper(trim($destination->country)) !== 'CA'
             ? $this->shipmentExportLines($shipment, $package, $lines)
             : null;
+        $isPreview = $offer === null && $rate === null && $blindOffer === null;
+        $directRatesOnlyInPreview = $isPreview && $this->packageCanBuyAmazonBuyShipping($package);
 
         return $this->evaluate(
             $shipment,
@@ -212,7 +217,28 @@ class CustomsReadiness
             carrier: $rate?->carrier,
             declaresNothingOfOurs: $declaresNothingOfOurs,
             shipmentLines: $shipmentLines,
+            directRatesOnlyInPreview: $directRatesOnlyInPreview,
         );
+    }
+
+    /**
+     * Whether this Package can be quoted and bought through Amazon Buy
+     * Shipping on its originating connection and shipping method. In the Ship
+     * page preview, before a rate is chosen, Buy-Shipping-exempt blocks apply
+     * to direct rates only and must not claim to block Buy Shipping.
+     */
+    private function packageCanBuyAmazonBuyShipping(Package $package): bool
+    {
+        $channel = $this->postageSourceResolver->channelSourceFor($package);
+
+        if ($channel === null || ! $channel->isAmazon() || ! $channel->sellsPostage()) {
+            return false;
+        }
+
+        $package->loadMissing('shipment.shippingMethod.postageSources');
+        $method = $package->shipment?->shippingMethod;
+
+        return $method !== null && $method->allowsSource(PostageSourceKind::Amazon);
     }
 
     /**
@@ -223,6 +249,7 @@ class CustomsReadiness
      * @param  string|null  $carrier  The carrier of the rate being bought, or null before one is chosen, when carrier-specific warnings are shown for every carrier they might concern
      * @param  bool  $declaresNothingOfOurs  The source builds its own declaration (blind purchase, Amazon Buy Shipping), so only the guards with their own gates apply
      * @param  list<CustomsItem>|null  $shipmentLines  Every customs line on the Shipment that could leave with this Package, for the $2,500 export filing (EEI) rule; defaults to `$lines` when omitted
+     * @param  bool  $directRatesOnlyInPreview  Previewing an order that can buy Amazon Buy Shipping: Buy-Shipping-exempt blocks still apply to direct rates, so word them as direct rates only (never for `zero_value`, which Buy Shipping is not exempt from)
      * @return list<CustomsFinding>
      */
     public function evaluate(
@@ -237,6 +264,7 @@ class CustomsReadiness
         ?string $carrier = null,
         bool $declaresNothingOfOurs = false,
         ?array $shipmentLines = null,
+        bool $directRatesOnlyInPreview = false,
     ): array {
         $findings = [];
 
@@ -247,20 +275,33 @@ class CustomsReadiness
         }
 
         if (($unidentified = self::linesMissingProductIdentifiers($origin, $destination, $lines, $blindPurchase, $offerChannel)) !== []) {
-            $findings[] = $this->productIdentifierFinding($unidentified, $lines, $products);
+            $findings[] = $this->productIdentifierFinding($unidentified, $lines, $products, $directRatesOnlyInPreview);
         }
 
         if ($declaresNothingOfOurs || ! $terms->applies) {
             return $findings;
         }
 
-        array_push(
-            $findings,
-            ...$this->termsFindings($terms, $destination),
-            ...$this->lineFindings($lines, $products, $destination, $origin),
+        $otherFindings = [
             ...$this->exportFilingFindings($shipment, $shipmentLines ?? $lines, $origin, $destination),
             ...$this->recipientTaxIdFindings($shipment, $destination),
             ...$this->registrationFindings($terms, $destination),
+        ];
+
+        if ($directRatesOnlyInPreview) {
+            $otherFindings = array_map(
+                fn (CustomsFinding $finding): CustomsFinding => $finding->isBlock()
+                    ? $this->asDirectRatesOnly($finding)
+                    : $finding,
+                $otherFindings,
+            );
+        }
+
+        array_push(
+            $findings,
+            ...$this->termsFindings($terms, $destination, $directRatesOnlyInPreview),
+            ...$this->lineFindings($lines, $products, $destination, $origin, $directRatesOnlyInPreview),
+            ...$otherFindings,
             ...$this->carrierFindings($shipment, $lines, $products, $terms, $origin, $destination, $carrier),
         );
 
@@ -304,7 +345,7 @@ class CustomsReadiness
      * @param  list<CustomsItem>  $lines
      * @param  array<int, Product|null>  $products
      */
-    private function productIdentifierFinding(array $unidentified, array $lines, array $products): CustomsFinding
+    private function productIdentifierFinding(array $unidentified, array $lines, array $products, bool $directRatesOnly = false): CustomsFinding
     {
         $describe = function (CustomsItem $item): string {
             $missing = array_keys(array_filter([
@@ -315,17 +356,30 @@ class CustomsReadiness
             return sprintf('%s (no %s)', $item->merchantProductId ?? $item->description, implode(' or ', $missing));
         };
 
+        $itemsCount = count($unidentified) === 1 ? 'one item is' : count($unidentified).' items are';
+        $itemsList = implode('; ', array_map($describe, $unidentified));
+
+        $message = $directRatesOnly
+            ? sprintf(
+                'Direct rates only (Amazon Buy Shipping is unaffected): %s missing the product identifiers a direct-rate EU consumer label needs: %s. '
+                .'Add them on the product form (SKU, and Manufacturer Part Number under Customs) to buy a direct rate, then refresh rates.',
+                $itemsCount,
+                $itemsList,
+            )
+            : sprintf(
+                'EU customs will hold this parcel: %s missing the product identifiers an EU consumer shipment needs: %s. '
+                .'Add them on the product form (SKU, and Manufacturer Part Number under Customs), then refresh rates.',
+                $itemsCount,
+                $itemsList,
+            );
+
         return $this->withProductFix(new CustomsFinding(
             CustomsFindingSeverity::Block,
             'product_identifier_missing',
             'Product Identifier Required',
-            sprintf(
-                'EU customs will hold this parcel: %s missing the product identifiers an EU consumer shipment needs: %s. '
-                .'Add them on the product form (SKU, and Manufacturer Part Number under Customs), then refresh rates.',
-                count($unidentified) === 1 ? 'one item is' : count($unidentified).' items are',
-                implode('; ', array_map($describe, $unidentified)),
-            ),
+            $message,
             array_map(fn (CustomsItem $item): string => $item->merchantProductId ?? $item->description, $unidentified),
+            directRatesOnly: $directRatesOnly,
         ), $unidentified, $lines, $products);
     }
 
@@ -334,13 +388,17 @@ class CustomsReadiness
      *
      * @return list<CustomsFinding>
      */
-    private function termsFindings(ResolvedCustomsTerms $terms, AddressData $destination): array
+    private function termsFindings(ResolvedCustomsTerms $terms, AddressData $destination, bool $directRatesOnly = false): array
     {
         if (! $terms->isUnresolved()) {
             return [];
         }
 
-        $notice = $this->dutiesTermsFilter->unresolvedNotice($terms, withoutLead: true);
+        $notice = $this->dutiesTermsFilter->unresolvedNotice(
+            $terms,
+            otherOffersRemain: $directRatesOnly,
+            withoutLead: ! $directRatesOnly,
+        );
 
         return [new CustomsFinding(
             CustomsFindingSeverity::Block,
@@ -349,6 +407,7 @@ class CustomsReadiness
             $notice->reason,
             fixUrl: $notice->fixUrl,
             fixLabel: $notice->fixLabel,
+            directRatesOnly: $directRatesOnly,
         )];
     }
 
@@ -359,7 +418,7 @@ class CustomsReadiness
      * @param  array<int, Product|null>  $products
      * @return list<CustomsFinding>
      */
-    private function lineFindings(array $lines, array $products, AddressData $destination, AddressData $origin): array
+    private function lineFindings(array $lines, array $products, AddressData $destination, AddressData $origin, bool $directRatesOnly = false): array
     {
         $findings = [];
         $country = strtoupper(trim($destination->country));
@@ -368,17 +427,28 @@ class CustomsReadiness
         $noOrigin = array_filter($lines, fn (CustomsItem $line): bool => blank($line->countryOfOrigin));
 
         if ($noOrigin !== []) {
+            $itemsCount = count($noOrigin) === 1 ? 'one item has' : count($noOrigin).' items have';
+            $message = $directRatesOnly
+                ? sprintf(
+                    'Direct rates only (Amazon Buy Shipping is unaffected): a direct international label must declare where the goods were made, and %s no country of origin: %s. '
+                    .'Add it on the product form (Customs) to buy a direct rate, then refresh rates.',
+                    $itemsCount,
+                    $this->describeLines($noOrigin),
+                )
+                : sprintf(
+                    'An international label must declare where the goods were made, and %s no country of origin: %s. '
+                    .'Add it on the product form (Customs), then refresh rates.',
+                    $itemsCount,
+                    $this->describeLines($noOrigin),
+                );
+
             $findings[] = $this->withProductFix(new CustomsFinding(
                 CustomsFindingSeverity::Block,
                 'origin_missing',
                 'Country of Origin Required',
-                sprintf(
-                    'An international label must declare where the goods were made, and %s no country of origin: %s. '
-                    .'Add it on the product form (Customs), then refresh rates.',
-                    count($noOrigin) === 1 ? 'one item has' : count($noOrigin).' items have',
-                    $this->describeLines($noOrigin),
-                ),
+                $message,
                 $this->lineNames($noOrigin),
+                directRatesOnly: $directRatesOnly,
             ), $noOrigin, $lines, $products);
         }
 
@@ -386,22 +456,35 @@ class CustomsReadiness
             $shortHs = array_filter($lines, fn (CustomsItem $line): bool => strlen(self::hsDigits($line)) < 6);
 
             if ($shortHs !== []) {
+                $place = match ($country) {
+                    'GB' => 'the UK',
+                    'NO' => 'Norway',
+                    default => 'the EU',
+                };
+                $itemsCount = count($shortHs) === 1 ? 'one item has none' : count($shortHs).' items have none';
+                $message = $directRatesOnly
+                    ? sprintf(
+                        'Direct rates only (Amazon Buy Shipping is unaffected): a direct label to %s needs an HS code of at least 6 digits on every line, and %s: %s. '
+                        .'Add it on the product form (Customs) to buy a direct rate, then refresh rates.',
+                        $place,
+                        $itemsCount,
+                        $this->describeLines($shortHs),
+                    )
+                    : sprintf(
+                        'Customs in %s needs an HS code of at least 6 digits on every line, and %s: %s. '
+                        .'Add it on the product form (Customs), then refresh rates.',
+                        $place,
+                        $itemsCount,
+                        $this->describeLines($shortHs),
+                    );
+
                 $findings[] = $this->withProductFix(new CustomsFinding(
                     CustomsFindingSeverity::Block,
                     'hs_code_missing',
                     'HS Code Required',
-                    sprintf(
-                        'Customs in %s needs an HS code of at least 6 digits on every line, and %s: %s. '
-                        .'Add it on the product form (Customs), then refresh rates.',
-                        match ($country) {
-                            'GB' => 'the UK',
-                            'NO' => 'Norway',
-                            default => 'the EU',
-                        },
-                        count($shortHs) === 1 ? 'one item has none' : count($shortHs).' items have none',
-                        $this->describeLines($shortHs),
-                    ),
+                    $message,
                     $this->lineNames($shortHs),
+                    directRatesOnly: $directRatesOnly,
                 ), $shortHs, $lines, $products);
             }
 
@@ -957,6 +1040,20 @@ class CustomsReadiness
         return $finding;
     }
 
+    private function asDirectRatesOnly(CustomsFinding $finding): CustomsFinding
+    {
+        return new CustomsFinding(
+            $finding->severity,
+            $finding->code,
+            $finding->title,
+            'Applies to direct rates only (Amazon Buy Shipping is unaffected). '.$finding->message,
+            $finding->lines,
+            $finding->fixUrl,
+            $finding->fixLabel,
+            directRatesOnly: true,
+        );
+    }
+
     /**
      * @param  (\Closure(): (array{0: string, 1: string}|null))|null  $fix
      */
@@ -976,6 +1073,7 @@ class CustomsReadiness
             $finding->lines,
             $resolved[0],
             $resolved[1],
+            $finding->directRatesOnly,
         );
     }
 
