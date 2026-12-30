@@ -245,6 +245,7 @@ class Shipment extends Model
         'data_source_location_id',
         'status',
         'status_origin',
+        'reopened_by_manager',
         'external_carrier',
         'external_tracking_number',
         'picking_status',
@@ -274,6 +275,7 @@ class Shipment extends Model
         'validation_source' => AddressValidator::class,
         'status' => ShipmentStatus::class,
         'status_origin' => ShipmentStatusOrigin::class,
+        'reopened_by_manager' => 'boolean',
         'status_changed_at' => 'datetime',
         'picking_status' => PickingStatus::class,
         'on_hold' => 'boolean',
@@ -441,12 +443,17 @@ class Shipment extends Model
     }
 
     /**
-     * Back to open once its packages no longer ship it. An open Shipment has no
-     * origin; only a move off `open` records one.
+     * Back to open once its packages no longer ship it. Restores the manager
+     * origin when a manager had reopened this Shipment so a void or partial
+     * ship does not erase their override (`order-reconciliation/13`);
+     * otherwise an open Shipment has no origin.
      */
     private function reopen(): void
     {
-        $this->update(['status' => ShipmentStatus::Open, 'status_origin' => null]);
+        $this->update([
+            'status' => ShipmentStatus::Open,
+            'status_origin' => $this->reopened_by_manager ? ShipmentStatusOrigin::Manager : null,
+        ]);
     }
 
     /**
