@@ -42,6 +42,8 @@ use App\Services\Carriers\CarrierRegistry;
 use App\Services\Carriers\FedexAdapter;
 use App\Services\Customs\CustomsReadiness;
 use App\Services\Customs\CustomsReferenceData;
+use App\Services\SettingsService;
+use App\Services\ShipDateService;
 use App\Support\FedexRecipientEmail;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Livewire\Livewire;
@@ -114,6 +116,55 @@ function readinessPackage(string $country, array $lines, array $shipment = [], ?
             'shipment_item_id' => $shipmentItem->id,
             'product_id' => $product->id,
             'quantity' => $line['quantity'] ?? 1,
+        ]);
+    }
+
+    return $package->fresh();
+}
+
+/**
+ * Another packed box on an existing Shipment, for multi-package readiness tests.
+ *
+ * @param  list<array{value?: float, quantity?: int, hs?: string|null, origin?: string|null, sku?: string, description?: string}>  $lines
+ */
+function addReadinessPackage(
+    Shipment $shipment,
+    array $lines,
+    PackageStatus $status = PackageStatus::Unshipped,
+    bool $createShipmentItems = true,
+): Package {
+    $package = Package::factory()->for($shipment)->create([
+        'box_size_id' => BoxSize::factory()->create()->id,
+        'weight' => 2.0,
+        'status' => $status,
+    ]);
+
+    foreach ($lines as $index => $line) {
+        $product = Product::factory()->create([
+            'client_id' => $shipment->client_id,
+            'sku' => $line['sku'] ?? 'SKU-'.$package->id.'-'.($index + 1),
+            'manufacturer_part_number' => 'MPN-'.($index + 1),
+            'description' => $line['description'] ?? 'Item '.($index + 1),
+            'hs_tariff_number' => array_key_exists('hs', $line) ? $line['hs'] : '610910',
+            'country_of_origin' => array_key_exists('origin', $line) ? $line['origin'] : 'US',
+            'weight' => 0.2,
+        ]);
+
+        $shipmentItem = $createShipmentItems
+            ? ShipmentItem::factory()->create([
+                'shipment_id' => $shipment->id,
+                'product_id' => $product->id,
+                'quantity' => $line['quantity'] ?? 1,
+                'value' => $line['value'] ?? 20.0,
+                'transparency' => false,
+            ])
+            : null;
+
+        $package->packageItems()->create([
+            'shipment_item_id' => $shipmentItem?->id,
+            'product_id' => $product->id,
+            'quantity' => $line['quantity'] ?? 1,
+            'value' => $createShipmentItems ? null : ($line['value'] ?? 20.0),
         ]);
     }
 
@@ -350,6 +401,164 @@ describe('export ITN', function (): void {
 
         expect($finding?->message)->toContain('no HS code')
             ->and(findingCodes(readinessFor($under)))->not->toContain('export_itn_required');
+    });
+
+    it('sums one classification across all Packages of a split Shipment, and lets both through with an ITN', function (): void {
+        $client = Client::factory()->withExporterEin()->create();
+        $first = readinessPackage('GB', [['value' => 2000.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], $client);
+        $second = addReadinessPackage($first->shipment, [['value' => 2000.0, 'hs' => '610910']]);
+
+        $firstFinding = findingNamed(readinessFor($first->fresh()), 'export_itn_required');
+        $secondFinding = findingNamed(readinessFor($second->fresh()), 'export_itn_required');
+
+        expect($firstFinding?->severity)->toBe(CustomsFindingSeverity::Block)
+            ->and($firstFinding?->message)->toContain('610910 totals $4,000.00')
+            ->and($secondFinding?->severity)->toBe(CustomsFindingSeverity::Block)
+            ->and($secondFinding?->message)->toContain('610910 totals $4,000.00');
+
+        $first->shipment->update(['export_itn' => 'X00000000000001']);
+
+        expect(findingCodes(readinessFor($first->fresh())))->not->toContain('export_itn_required')
+            ->and(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('counts a sibling Package shipped the same day when checking the next Package of a split Shipment', function (): void {
+        $client = Client::factory()->withExporterEin()->create();
+        $shipped = readinessPackage('GB', [['value' => 2000.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], $client);
+        $shipped->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($shipped->location_id)->toDateString()]);
+
+        $second = addReadinessPackage($shipped->shipment, [['value' => 2000.0, 'hs' => '610910']]);
+
+        $finding = findingNamed(readinessFor($second), 'export_itn_required');
+
+        expect($finding?->severity)->toBe(CustomsFindingSeverity::Block)
+            ->and($finding?->message)->toContain('610910 totals $4,000.00');
+
+        $shipped->shipment->update(['export_itn' => 'X00000000000001']);
+
+        expect(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('does not hold a replacement for the Package that shipped on an earlier day', function (): void {
+        $original = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        $original->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($original->location_id)->subDay()->toDateString()]);
+
+        $item = $original->packageItems()->firstOrFail();
+        $replacement = Package::factory()->for($original->shipment)->create([
+            'box_size_id' => $original->box_size_id,
+            'weight' => 2.0,
+            'status' => PackageStatus::Unshipped,
+        ]);
+        $replacement->packageItems()->create($item->only(['shipment_item_id', 'product_id', 'quantity']));
+
+        expect(findingCodes(readinessFor($replacement->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('does not count a Package shipped on an earlier day as unpacked when a backorder follows', function (): void {
+        $first = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        $first->update(['status' => PackageStatus::Shipped, 'ship_date' => app(ShipDateService::class)->today($first->location_id)->subWeeks(3)->toDateString()]);
+        $backorder = addReadinessPackage($first->shipment, [['value' => 1500.0, 'hs' => '610910']]);
+
+        expect(findingCodes(readinessFor($backorder)))->not->toContain('export_itn_required');
+
+        // Another $1,500 still to pack could leave with the backorder, so it counts.
+        $backorder->packageItems()->firstOrFail()->shipmentItem->update(['quantity' => 2]);
+
+        expect(findingNamed(readinessFor($backorder->fresh()), 'export_itn_required')?->message)
+            ->toContain('610910 totals $3,000.00');
+    });
+
+    it('counts a Package bought earlier whose ship date has not passed, on the location\'s calendar', function (): void {
+        $location = Location::factory()->create(['country' => 'US', 'timezone' => 'America/Los_Angeles']);
+        $first = readinessPackage('GB', [['value' => 1500.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], from: $location);
+        $first->update(['status' => PackageStatus::Shipped, 'shipped_at' => '2026-12-11 23:00:00', 'ship_date' => '2026-12-14']);
+        $second = addReadinessPackage($first->shipment, [['value' => 1500.0, 'hs' => '610910']]);
+        $second->update(['location_id' => $location->id]);
+
+        // 9 PM on the 14th in Los Angeles, already the 15th in UTC.
+        $this->travelTo('2026-12-15 05:00:00');
+        expect(findingCodes(readinessFor($second->fresh())))->toContain('export_itn_required');
+
+        $this->travelTo('2026-12-15 09:00:00');
+        expect(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('counts unpacked Shipment items so the first Package of a split Shipment is blocked before the second is packed', function (): void {
+        $first = readinessPackage('GB', [['value' => 2000.0, 'quantity' => 1, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        // The order actually holds 2 units ($4,000), only 1 of which is packed so far.
+        $first->shipment->shipmentItems()->firstOrFail()->update(['quantity' => 2]);
+
+        $finding = findingNamed(readinessFor($first->fresh()), 'export_itn_required');
+
+        expect($finding?->severity)->toBe(CustomsFindingSeverity::Block)
+            ->and($finding?->message)->toContain('610910 totals $4,000.00');
+    });
+
+    it('does not block a split Shipment whose Packages hold different HS codes each under $2,500', function (): void {
+        $first = readinessPackage('GB', [['value' => 2000.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA']);
+        $second = addReadinessPackage($first->shipment, [['value' => 2000.0, 'hs' => '620342']]);
+
+        expect(findingCodes(readinessFor($first->fresh())))->not->toContain('export_itn_required')
+            ->and(findingCodes(readinessFor($second->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('blocks a split Shipment when an unclassified line leaves the Shipment total over $2,500', function (): void {
+        $overFirst = readinessPackage('JP', [['value' => 1500.0, 'hs' => '610910']]);
+        $overSecond = addReadinessPackage($overFirst->shipment, [['value' => 1500.0, 'hs' => null, 'sku' => 'NO-HS-SPLIT']]);
+
+        $firstFinding = findingNamed(readinessFor($overFirst->fresh()), 'export_itn_required');
+        $secondFinding = findingNamed(readinessFor($overSecond->fresh()), 'export_itn_required');
+
+        expect($firstFinding?->severity)->toBe(CustomsFindingSeverity::Block)
+            ->and($firstFinding?->message)->toContain('$3,000.00')
+            ->and($firstFinding?->message)->toContain('no HS code')
+            ->and($firstFinding?->message)->toContain('NO-HS-SPLIT')
+            ->and($secondFinding?->severity)->toBe(CustomsFindingSeverity::Block);
+
+        $underFirst = readinessPackage('JP', [['value' => 1000.0, 'hs' => '610910']]);
+        $underSecond = addReadinessPackage($underFirst->shipment, [['value' => 1000.0, 'hs' => null]]);
+
+        expect(findingCodes(readinessFor($underFirst->fresh())))->not->toContain('export_itn_required')
+            ->and(findingCodes(readinessFor($underSecond->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('ignores void Packages when totaling a split Shipment, and does not double-count the current Package', function (): void {
+        $active = readinessPackage('JP', [['value' => 2000.0, 'hs' => '610910']]);
+        addReadinessPackage($active->shipment, [['value' => 2000.0, 'hs' => '610910']], status: PackageStatus::Void, createShipmentItems: false);
+
+        expect(findingCodes(readinessFor($active->fresh())))->not->toContain('export_itn_required');
+    });
+
+    it('converts a non-USD split Shipment to US dollars across all Packages', function (): void {
+        // One euro is 0.80 pounds and 1.25 dollars: £1,000 + £1,000 = £2,000 (US$3,125.00).
+        $first = readinessPackage('JP', [['value' => 1000.0, 'hs' => '610910']], ['currency' => 'GBP']);
+        $second = addReadinessPackage($first->shipment, [['value' => 1000.0, 'hs' => '610910']]);
+
+        expect(findingNamed(readinessFor($first->fresh()), 'export_itn_required')?->message)
+            ->toContain('610910 totals GBP 2,000.00 (US$3,125.00)')
+            ->and(findingNamed(readinessFor($second->fresh()), 'export_itn_required')?->message)
+            ->toContain('610910 totals GBP 2,000.00 (US$3,125.00)');
+    });
+
+    it('refuses purchase on a split Shipment over $2,500 without an ITN, and allows it once set', function (): void {
+        app(SettingsService::class)->set('packing_validation_enabled', false);
+
+        $method = readinessCarrier(sales: 1);
+        $client = Client::factory()->withExporterEin()->create();
+        $first = readinessPackage('GB', [['value' => 2000.0, 'hs' => '610910']], ['postal_code' => 'SW1A 1AA'], $client, method: $method);
+        addReadinessPackage($first->shipment, [['value' => 2000.0, 'hs' => '610910']]);
+
+        $rate = quotedDirectly($first->fresh(), new RateResponse('MockCarrier', 'TEST', 'Test Service', 7.50));
+        $blocked = app(PackageShippingWorkflow::class)->ship($first->fresh(), new PackageShippingRequest(selectedRate: $rate));
+
+        expect($blocked->success)->toBeFalse()
+            ->and($blocked->title)->toBe('Export ITN Required')
+            ->and($blocked->message)->toContain('610910 totals $4,000.00');
+
+        $first->shipment->update(['export_itn' => 'X00000000000001']);
+        $allowed = app(PackageShippingWorkflow::class)->ship($first->fresh(), new PackageShippingRequest(selectedRate: $rate));
+
+        expect($allowed->success)->toBeTrue();
     });
 
     it('exempts Canada and parcels that do not leave the US', function (): void {

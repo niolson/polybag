@@ -3,6 +3,7 @@
 use App\DataTransferObjects\Shipping\CustomsItem;
 use App\Models\PackageItem;
 use App\Models\Product;
+use App\Models\ShipmentItem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
 uses(RefreshDatabase::class);
@@ -66,4 +67,31 @@ it('changes only the weight in withWeight', function (): void {
     );
 
     expect(get_object_vars($item->withWeight(0.25)))->toBe(array_replace(get_object_vars($item), ['weight' => 0.25]));
+});
+
+it('builds a customs item from a shipment item, honoring an explicit quantity override', function (): void {
+    $product = Product::factory()->create([
+        'description' => 'Wool Coat',
+        'sku' => 'COAT-1',
+        'manufacturer_part_number' => 'MFG-COAT',
+        'hs_tariff_number' => '6201.11',
+        'country_of_origin' => 'US',
+        'weight' => 1.5,
+    ]);
+    $shipmentItem = ShipmentItem::factory()->create([
+        'product_id' => $product->id,
+        'quantity' => 3,
+        'value' => 1250.0,
+    ]);
+
+    $full = CustomsItem::fromShipmentItem($shipmentItem->fresh());
+    $partial = CustomsItem::fromShipmentItem($shipmentItem->fresh(), 2);
+
+    expect($full->description)->toBe('Wool Coat')
+        ->and($full->quantity)->toBe(3)
+        ->and($full->unitValue)->toBe(1250.0)
+        ->and($full->hsTariffNumber)->toBe('6201.11')
+        ->and($full->merchantProductId)->toBe('COAT-1')
+        ->and($partial->quantity)->toBe(2)
+        ->and($partial->unitValue)->toBe(1250.0);
 });
