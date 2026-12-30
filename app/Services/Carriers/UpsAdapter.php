@@ -1301,11 +1301,12 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
     public function recoverPurchase(ShipRequest $request): ?ShipResponse
     {
         $offer = $request->offer;
-        $recoveryKey = $offer?->public_id;
 
-        if ($offer === null || $recoveryKey === null) {
+        if ($offer === null) {
             return null;
         }
+
+        $recoveryKey = $offer->public_id;
 
         if ($this->purchasingAccountChanged($offer)) {
             Log::channel('ups-validation')->warning('Cannot ask UPS about a purchase: the account it was bought on is gone or bills someone else now', [
