@@ -528,7 +528,12 @@ class Shipment extends Model
             ->when($filters->shippingMethodIds !== [], fn (Builder $query): Builder => $query->whereIn('shipments.shipping_method_id', $filters->shippingMethodIds))
             ->when($filters->shipByDue, fn (Builder $query, ShipByDue $due): Builder => $due->apply($query))
             ->when($filters->orderShape, fn (Builder $query, OrderShape $shape): Builder => $shape->apply($query))
-            ->when($filters->deliverability, fn (Builder $query, DeliverabilityGroup $group): Builder => $group->apply($query));
+            ->when($filters->deliverability, fn (Builder $query, DeliverabilityGroup $group): Builder => $group->apply($query))
+            ->when($filters->search !== null && $filters->search !== '', function (Builder $query) use ($filters): void {
+                foreach (preg_split('/\s+/u', (string) $filters->search, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $term) {
+                    $query->where('shipments.shipment_reference', 'like', "%{$term}%");
+                }
+            });
     }
 
     /**

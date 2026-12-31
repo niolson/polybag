@@ -344,3 +344,47 @@ it('explains printed Shipments left off the Printed tab for in-progress pick bat
         ->assertSee('1 Shipment left off')
         ->assertSee(route('filament.app.resources.pick-batches.view', $batch), escape: false);
 });
+
+it('honors the table search when Print next N runs', function (): void {
+    fakeQueuePdfRenderer();
+    $this->shipper->update(['pack_slip_batch_size' => 25]);
+
+    $earlier = Shipment::factory()->create(['shipment_reference' => 'ORD-100', 'created_at' => now()->subDays(3)]);
+    $alsoEarlier = Shipment::factory()->create(['shipment_reference' => 'ORD-200', 'created_at' => now()->subDays(2)]);
+    $searched = Shipment::factory()->create(['shipment_reference' => 'ORD-999', 'created_at' => now()->subDay()]);
+
+    $page = Livewire::test(PrintPackSlips::class)
+        ->searchTable('ORD-999')
+        ->assertCanSeeTableRecords([$searched])
+        ->assertCanNotSeeTableRecords([$earlier, $alsoEarlier])
+        ->callAction('printNext')
+        ->assertDispatched('print-pack-slips');
+
+    expect(dispatchedShipmentIds($page, $this->shipper))->toBe([$searched->id]);
+});
+
+it('prints nothing from Print next N when the table search matches no Shipments', function (): void {
+    Shipment::factory()->create(['shipment_reference' => 'ORD-100']);
+
+    Livewire::test(PrintPackSlips::class)
+        ->searchTable('NO-MATCH')
+        ->callAction('printNext')
+        ->assertNotDispatched('print-pack-slips')
+        ->assertNotified('No Pack Slips To Print');
+});
+
+it('honors a search for "0" in both the table and Print next N', function (): void {
+    fakeQueuePdfRenderer();
+
+    $withZero = Shipment::factory()->create(['shipment_reference' => 'ORD-101']);
+    $withoutZero = Shipment::factory()->create(['shipment_reference' => 'ORD-222']);
+
+    $page = Livewire::test(PrintPackSlips::class)
+        ->searchTable('0')
+        ->assertCanSeeTableRecords([$withZero])
+        ->assertCanNotSeeTableRecords([$withoutZero])
+        ->callAction('printNext')
+        ->assertDispatched('print-pack-slips');
+
+    expect(dispatchedShipmentIds($page, $this->shipper))->toBe([$withZero->id]);
+});

@@ -26,7 +26,22 @@ final readonly class WaveFilters
         public ?ShipByDue $shipByDue = null,
         public ?OrderShape $orderShape = null,
         public ?DeliverabilityGroup $deliverability = null,
+        public ?string $search = null,
     ) {}
+
+    /**
+     * A search term from table or form state: blank is no filter.
+     */
+    public static function search(mixed $state): ?string
+    {
+        if (! is_string($state)) {
+            return null;
+        }
+
+        $trimmed = trim($state);
+
+        return $trimmed === '' ? null : $trimmed;
+    }
 
     /**
      * One ID from form or query state: blank is no filter, anything else an ID.

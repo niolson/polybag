@@ -198,7 +198,8 @@ class PrintPackSlips extends Page implements HasTable
                 Tables\Columns\TextColumn::make('shipment_reference')
                     ->label('Reference')
                     ->url(fn (Shipment $record): string => ShipmentResource::getUrl('view', ['record' => $record]))
-                    ->searchable(),
+                    // The queue applies the search, so the table and "Print next N" read the same state.
+                    ->searchable(query: fn (Builder $query): Builder => $query),
                 Tables\Columns\TextColumn::make('pack_slip_state')
                     ->label('Pack Slip')
                     ->state(fn (Shipment $record): ?PackSlipState => $record->packSlipIsOutOfDate() ? PackSlipState::ChangedSincePrinted : null)
@@ -402,6 +403,7 @@ class PrintPackSlips extends Page implements HasTable
             shipByDue: ShipByDue::fromState($state('ship_by_due', 'value')),
             orderShape: OrderShape::fromState($state('order_shape', 'value')),
             deliverability: DeliverabilityGroup::fromState($state('deliverability', 'value')),
+            search: WaveFilters::search($this->getTableSearch()),
         );
     }
 
