@@ -18,8 +18,11 @@ use App\Services\SettingsService;
 function heldPackScan(mixed $page, string $code): mixed
 {
     $input = 'input[x-ref="scanInput"]';
+    $page->fill($input, $code)->keys($input, 'Enter');
 
-    return $page->fill($input, $code)->keys($input, 'Enter');
+    // Pack empties the input for every scan it takes, refused ones included.
+    // The banner already shows the refusal's words, so they prove nothing.
+    return heldPackAssertState($page, 'input', '');
 }
 
 /**
@@ -34,12 +37,18 @@ function heldPackAssertState(mixed $page, string $expression, mixed $expected): 
 /**
  * Release from the banner's inline modal, then wait until no modal is
  * displayed: a modal still closing covers the page and takes the next click.
+ *
+ * Then wait for the page to take focus back. A few frames after the modal
+ * closes, Filament focuses the button that opened it, if it is still there.
+ * Landing between a scan's focus and its Enter, that made Enter press the
+ * button and open the modal again.
  */
 function heldPackRelease(mixed $page, string $label): mixed
 {
     return $page->click($label)
         ->click('.fi-modal-open .fi-modal-footer-actions button[type="submit"]')
-        ->assertScript('[...document.querySelectorAll(".fi-modal")].every((modal) => ! modal.checkVisibility())', true);
+        ->assertScript('[...document.querySelectorAll(".fi-modal")].every((modal) => ! modal.checkVisibility())', true)
+        ->assertScript('document.activeElement !== document.body && ! document.activeElement.closest(".fi-modal")', true);
 }
 
 /**
