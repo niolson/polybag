@@ -1,6 +1,6 @@
 # Set the channel from where the Shopify order was placed
 
-Status: needs-triage
+Status: ready-for-agent
 Category: enhancement
 Repo: `polybag`
 
@@ -22,23 +22,33 @@ tell a Walmart order from a web order.
 Probed read-only 2026-12-31 on two development stores, Admin API 2026-10, with the connections'
 own tokens. No new scope is needed. Captures and scripts: `.scratch/shopify-order-attribution/`.
 
-| `Order` field | Holds | Seen on the development stores |
-|---|---|---|
-| `attribution { handle displayName }` | The order's source | Filled on every order: the app that created it, or Draft Orders |
-| `sourceName` | The raw source value. Shopify's documentation gives `web`, `mobile_app` and `pos` as examples | An app ID, or `shopify_draft_order` |
-| `sourceIdentifier` | The marketplace's own order number, if the app sets it | Always null |
+| `Order` field | Holds |
+|---|---|
+| `attribution { handle displayName }` | The order's source. Filled on every order seen |
+| `sourceName` | The raw source value |
+| `sourceIdentifier` | An order number from the source, if it sets one. POS puts its receipt number here |
 
-- `attribution` replaces `channelInformation`, which is deprecated in 2026-10. `publication` was
-  null on all ten orders asked.
+What real orders hold, the last three from test orders placed for this issue:
+
+| Placed through | `sourceName` | `attribution.handle` | `sourceIdentifier` | Delivery method |
+|---|---|---|---|---|
+| A custom app | The app's ID | The app's own handle | null | `SHIPPING` |
+| Draft Orders, once completed | `shopify_draft_order` | `shopify-draft-orders` | null | `SHIPPING` |
+| Online Store checkout | `web` | `web` | null | `SHIPPING` |
+| POS, shipped to the customer | `pos` | `pos` | `<location>-<register>-<number>` | `SHIPPING` |
+| POS, in store but left unfulfilled | `pos` | `pos` | `<location>-<register>-<number>` | `RETAIL`, no address |
+
+- The import already takes the right ones: it skips `RETAIL`, and a draft is not an order until it is
+  completed. No change is needed to which orders import.
+- `attribution` replaces `channelInformation`, which is deprecated in 2026-10.
 - Shopify's documentation says a handle should be stable, while the display name can be changed. A
   channel app can define one handle per marketplace or account (`amazon-us-a1b2c3` is its example).
   An app that defines none gets a single handle for all its orders.
 
-**Not known:** what a real marketplace order or an Online Store checkout order holds. Neither store
-has one. Shopify's help says the marketplace name appears in the admin's Channel field for
-Marketplace Connect orders, which suggests `attribution` tells them apart. A connector that reports
-only itself would give one reference for all its marketplaces, and this issue would not separate
-them.
+**Not known:** what a real marketplace order holds. Neither store has one. Shopify's help says the
+marketplace name appears in the admin's Channel field for Marketplace Connect orders, which suggests
+`attribution` tells them apart. A connector that reports only itself would give one reference for
+all its marketplaces, and this issue would not separate them.
 
 ### Query cost: the page must shrink to 125
 
@@ -61,41 +71,60 @@ is refused too; 100 costs the same 902 as 125. `attribution` is what costs: `sou
    metadata, leaving out blank ones.
 2. Read open fulfillment orders 125 to a page, down from 200, and update the costs in the constant's
    comment. A full read makes about 60% more requests.
-3. Choose the channel from the order's source:
+3. Send `attribution.handle` as the channel reference and resolve it through the client's channel
+   aliases, whatever the source. When there is no alias:
 
-   | Order | Channel |
+   | Order's source | Channel |
    |---|---|
-   | Placed in the Online Store (`sourceName` is `web`) | The connection's Channel, as today |
-   | No attribution, or a blank handle | The connection's Channel, as today |
-   | Anything else: marketplaces, other apps, POS, Draft Orders | `attribution.handle` as the channel reference, resolved through the client's channel aliases |
+   | Shopify's own: `sourceName` is `web`, `shopify_draft_order` or `pos` | The connection's Channel |
+   | No attribution, or a blank handle | The connection's Channel |
+   | Anything else: marketplaces and other apps | None, so it is listed for mapping |
 
-4. Keep a Shipment's channel on a re-import when its reference has no alias and has not changed. This
-   protects a channel set by hand, which a re-import overwrites today. It belongs in
+   The alias must win over the connection's Channel. `ShipmentRowPreparer` checks `_channel_id`
+   first today, which Amazon connections still rely on, so this needs a fallback of its own, as
+   `_shipping_method_fallback` is for shipping methods.
+4. On a re-import that resolves to no channel, keep the Shipment's channel if its reference has not
+   changed. This protects a channel set by hand on an order from an unmapped source. It belongs in
    `ShipmentBatchWriter::updateLocked()`, so it covers every source. A reference that did change
    still clears the channel, so the order is listed for mapping.
 5. Reword the connection form's Channel help text, which says every imported shipment gets it. It
-   should say which orders do, and point to **Map Channel References** for the rest.
+   should say that Online Store, Draft Orders and POS orders do, that other sources are mapped on
+   **Map Channel References**, and that an alias of `pos` or `shopify-draft-orders` on a channel gives
+   those orders a channel of their own.
 
 The Map Channel References page and `ChannelAlias::mapUnmappedShipments()` need no change: a new
 source is listed there, and mapping it moves the orders already waiting.
 
-## Decisions to confirm
+### POS orders on their own channel
+
+A warehouse may want to work POS orders before web ones. A *POS* channel with the alias `pos` does
+that with what is already built: pick batches, pack slips and the Shipments list filter by channel,
+and shipping rules and reports use it. Without the alias, POS orders stay with web orders.
+
+These orders are never listed on Map Channel References, since they always have a channel, so the
+help text is where an operator finds the two codes. Adding the alias moves open orders already on the
+connection's Channel at the next full read, not at once.
+
+## Decisions
+
+Settled 2026-12-31.
 
 - **No setting to turn this on.** There are no live tenants to protect, and a store that sells only
-  through its Online Store needs no mapping. With a setting, a new marketplace would keep being filed
+  through Shopify itself needs no mapping. With a setting, a new marketplace would keep being filed
   as Shopify until someone found it.
-- **An unmapped source gets no channel, not the connection's.** Shipping methods do fall back to a
-  default, but Map Channel References lists only Shipments with no channel, so a fallback would hide
-  every new source. Until a source is mapped, a *channel is* rule does not match its orders, a
+- **An unmapped marketplace gets no channel, not the connection's.** Shipping methods do fall back to
+  a default, but Map Channel References lists only Shipments with no channel, so a fallback would
+  hide every new source. Until a source is mapped, a *channel is* rule does not match its orders, a
   *channel is not* rule does, and PII retention uses the global default.
-- **POS and Draft Orders are mapped like any other source.** Each takes one mapping per client.
+- **Draft Orders and POS keep the connection's Channel** unless aliased. They are the store's own
+  sales, and mapping them would be work for little benefit.
 
 ## What happens to orders already imported
 
 Every open Shopify Shipment is updated on the next full read, within a day, because its metadata
-changes `source_checksum`. Web orders keep their channel. One from an unmapped source loses its
-channel, even one set by hand, and is listed for mapping. A closed or shipped Shipment is not
-corrected: nothing on it says where it came from.
+changes `source_checksum`. Orders from Shopify's own sources get the connection's Channel. One from an
+unmapped source loses its channel, even one set by hand, and is listed for mapping. A closed or
+shipped Shipment is not corrected: nothing on it says where it came from.
 
 ## Not in scope
 
@@ -104,10 +133,16 @@ corrected: nothing on it says where it came from.
   [`amazon-shipping-external-orders/09`](../../amazon-shipping-external-orders/issues/09-recognize-amazon-orders-imported-through-shopify.md).
 - The same order imported twice, by an Amazon connection and through Shopify.
 - Showing the display name on Map Channel References. Worth adding if real handles are unreadable.
+- Moving a channel ahead in a mixed pick batch or pack slip run. If a customer asks, prefer a
+  per-channel *ship within N days* setting that fills `ship_by`, which `Shipment::scopeInWorkOrder()`
+  already sorts by, over a separate channel priority that would compete with it.
 
 ## Tests
 
-- A `web` order gets the connection's Channel, and so does an order with no attribution.
+- With no alias, `web`, `shopify_draft_order` and `pos` orders get the connection's Channel, and so
+  does an order with no attribution.
+- With an alias of `pos`, a POS order gets that channel and a web order still gets the connection's.
+- A POS order that is `RETAIL` is not imported, and one that is `SHIPPING` is.
 - Orders from two other sources on one connection, both mapped, import onto their two channels.
 - An unmapped source imports with no channel and its handle as the reference, and is listed on Map
   Channel References. Mapping it moves the Shipment.
@@ -117,11 +152,6 @@ corrected: nothing on it says where it came from.
 - The source fields are saved in metadata, and both the full and changed-order reads request them.
 - By hand, on a development store: the full read succeeds with a product-owned part-number metafield.
   Tests use a fake Shopify, which does not enforce the limit.
-
-## Before building
-
-Place one Online Store checkout order on a development store and confirm its `sourceName` is `web`.
-If it is not, every web order would need mapping.
 
 ## Before relying on it
 
