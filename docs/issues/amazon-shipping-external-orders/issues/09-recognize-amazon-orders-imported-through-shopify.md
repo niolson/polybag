@@ -36,7 +36,8 @@ and `customAttributes` / `tags` worth inspecting in the same live capture since 
 write the Amazon order ID there instead of `sourceIdentifier`). Candidates, best first:
 
 1. **`sourceIdentifier` (or a connector custom attribute) in Amazon's order number format** (3-7-7
-   digits). It does not depend on which app imported the order, but the app has to set it.
+   digits). It does not depend on which app imported the order, but the app has to set it. Match the
+   format, not just any value: Shopify POS puts its receipt number in `sourceIdentifier`.
 2. **The attribution handle.** It is chosen by each connector app, so it means a list or pattern to
    maintain.
 3. **The mapped Channel.** A Channel is only a name an operator chose, so this would need a new
