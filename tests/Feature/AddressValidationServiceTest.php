@@ -5,7 +5,10 @@ use App\Enums\Deliverability;
 use App\Events\AddressValidationFailed;
 use App\Http\Integrations\Google\Requests\ValidateAddress as GoogleValidateAddress;
 use App\Http\Integrations\USPS\Requests\Address;
+use App\Models\Carrier;
 use App\Models\CarrierAccount;
+use App\Models\CarrierAccountScope;
+use App\Models\Location;
 use App\Models\Shipment;
 use App\Services\AddressValidationService;
 use App\Services\SettingsService;
@@ -637,4 +640,105 @@ it('records an incomplete Google verdict on an international address as unverifi
     $service->validate($shipment);
 
     expect($shipment->fresh()->deliverability)->toBe(Deliverability::Unverified);
+});
+
+it('validates a located Shipment using a location-scoped USPS account with no global scope', function (): void {
+    CarrierAccountScope::query()->delete();
+    CarrierAccount::query()->delete();
+
+    $usps = Carrier::firstOrCreate(['name' => Carrier::USPS], ['active' => true]);
+    $location = Location::factory()->create();
+
+    $locationAccount = CarrierAccount::factory()->create([
+        'carrier_id' => $usps->id,
+        'secret_credentials' => [
+            'client_id' => 'location-a-client',
+            'client_secret' => 'location-a-secret',
+        ],
+    ]);
+    CarrierAccountScope::factory()->create([
+        'carrier_account_id' => $locationAccount->id,
+        'carrier_id' => $usps->id,
+        'location_id' => $location->id,
+        'client_id' => null,
+    ]);
+
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'location_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        Address::class => MockResponse::make([
+            'matches' => [['code' => '31']],
+            'address' => [
+                'streetAddress' => '123 MAIN ST',
+                'secondaryAddress' => '',
+                'city' => 'ANYTOWN',
+                'state' => 'NY',
+                'ZIPCode' => '10001',
+            ],
+            'additionalInfo' => [
+                'DPVConfirmation' => 'Y',
+                'business' => 'N',
+            ],
+        ]),
+    ]);
+
+    $shipment = Shipment::factory()->create([
+        'country' => 'US',
+        'location_id' => $location->id,
+    ]);
+
+    $service = new AddressValidationService(new FixedValidationPlan([new UspsAddressValidator]));
+    expect($service->validate($shipment))->toBe(AddressValidationOutcome::Settled);
+
+    expect($shipment->fresh()->deliverability)->toBe(Deliverability::Yes);
+
+    Saloon::assertSent(fn ($request): bool => str_contains($request->resolveEndpoint(), '/oauth2/v3/token')
+        && $request->body()->get('client_id') === 'location-a-client');
+});
+
+it('prefers the location-scoped USPS account over a global USPS account for a located Shipment', function (): void {
+    $usps = Carrier::firstOrCreate(['name' => Carrier::USPS], ['active' => true]);
+    $location = Location::factory()->create();
+
+    $locationAccount = CarrierAccount::factory()->create([
+        'carrier_id' => $usps->id,
+        'secret_credentials' => [
+            'client_id' => 'loc-preferred-client',
+            'client_secret' => 'loc-preferred-secret',
+        ],
+    ]);
+    CarrierAccountScope::factory()->create([
+        'carrier_account_id' => $locationAccount->id,
+        'carrier_id' => $usps->id,
+        'location_id' => $location->id,
+        'client_id' => null,
+    ]);
+
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'location_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        Address::class => MockResponse::make([
+            'matches' => [['code' => '31']],
+            'address' => [
+                'streetAddress' => '123 MAIN ST',
+                'secondaryAddress' => '',
+                'city' => 'ANYTOWN',
+                'state' => 'NY',
+                'ZIPCode' => '10001',
+            ],
+            'additionalInfo' => [
+                'DPVConfirmation' => 'Y',
+                'business' => 'N',
+            ],
+        ]),
+    ]);
+
+    $shipment = Shipment::factory()->create([
+        'country' => 'US',
+        'location_id' => $location->id,
+    ]);
+
+    $service = new AddressValidationService(new FixedValidationPlan([new UspsAddressValidator]));
+    expect($service->validate($shipment))->toBe(AddressValidationOutcome::Settled);
+
+    Saloon::assertSent(fn ($request): bool => str_contains($request->resolveEndpoint(), '/oauth2/v3/token')
+        && $request->body()->get('client_id') === 'loc-preferred-client');
 });

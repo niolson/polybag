@@ -150,14 +150,14 @@ class UspsAddressValidator implements AddressValidationInterface
 
     /**
      * Resolve the USPS carrier account whose credentials should authenticate
-     * this shipment's validation request, falling back to the global default.
+     * this shipment's validation request.
      */
     protected function resolveAccount(Shipment $shipment): ?CarrierAccount
     {
         $carrierId = Carrier::where('name', Carrier::USPS)->value('id');
 
         return $carrierId
-            ? CarrierAccount::resolveForShipment($carrierId, null, $shipment->client_id)->first()
+            ? CarrierAccount::resolveForAddressValidation($carrierId, $shipment)
             : null;
     }
 
