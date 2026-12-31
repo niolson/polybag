@@ -388,3 +388,22 @@ it('honors a search for "0" in both the table and Print next N', function (): vo
 
     expect(dispatchedShipmentIds($page, $this->shipper))->toBe([$withZero->id]);
 });
+
+it('reads "_" and "%" in a search literally in both the table and Print next N', function (string $reference, string $lookalike): void {
+    fakeQueuePdfRenderer();
+
+    $other = Shipment::factory()->create(['shipment_reference' => $lookalike, 'created_at' => now()->subDay()]);
+    $searched = Shipment::factory()->create(['shipment_reference' => $reference]);
+
+    $page = Livewire::test(PrintPackSlips::class)
+        ->searchTable($reference)
+        ->assertCanSeeTableRecords([$searched])
+        ->assertCanNotSeeTableRecords([$other])
+        ->callAction('printNext')
+        ->assertDispatched('print-pack-slips');
+
+    expect(dispatchedShipmentIds($page, $this->shipper))->toBe([$searched->id]);
+})->with([
+    'underscore' => ['WEB_1001', 'WEB-1001'],
+    'percent' => ['SALE%1001', 'SALE-B-1001'],
+]);

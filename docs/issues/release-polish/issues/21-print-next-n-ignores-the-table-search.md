@@ -35,3 +35,7 @@ in `inStates()`, or hide/disable "Print next N" while a search is active and poi
 user at Print selected. Product call; the second is smaller.
 
 ## Comments
+
+- 2026-12-31 — Done. `WaveFilters` carries the search and `Shipment::scopeInWave()` applies
+  it, so the table, "Print next N" and the left-off counts read the same state. It uses
+  Filament's search helpers, so `_` and `%` in a reference are matched literally.

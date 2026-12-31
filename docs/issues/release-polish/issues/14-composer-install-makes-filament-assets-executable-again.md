@@ -28,3 +28,9 @@ Add a `post-autoload-dump` step after `filament:upgrade` that resets
 publish them at build time.
 
 ## Comments
+
+- 2026-12-31 — Fixed upstream; no change here. The bug was real on Filament 5.9.0, but the
+  locked 5.12.7 publishes assets with `0666 & ~umask()` (`AssetsCommand::copyAsset()`).
+  In a clean copy, `filament:upgrade` on its own left no mode changes. A
+  `post-autoload-dump` step that reset the modes was written and dropped before it was
+  pushed.

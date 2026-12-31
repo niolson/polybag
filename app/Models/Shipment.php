@@ -39,6 +39,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Laravel\Scout\Attributes\SearchUsingPrefix;
 use Laravel\Scout\Searchable;
 
+use function Filament\Support\apply_search_constraint;
+use function Filament\Support\generate_search_pattern;
+
 class Shipment extends Model
 {
     use HasDefaultClient, HasFactory, Searchable;
@@ -531,7 +534,12 @@ class Shipment extends Model
             ->when($filters->deliverability, fn (Builder $query, DeliverabilityGroup $group): Builder => $group->apply($query))
             ->when($filters->search !== null && $filters->search !== '', function (Builder $query) use ($filters): void {
                 foreach (preg_split('/\s+/u', (string) $filters->search, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $term) {
-                    $query->where('shipments.shipment_reference', 'like', "%{$term}%");
+                    // As Filament searches a column: `_` and `%` in a reference are not wildcards.
+                    apply_search_constraint(
+                        $query,
+                        'shipments.shipment_reference',
+                        generate_search_pattern($term, hasLeadingWildcard: true, hasTrailingWildcard: true, databaseConnection: $query->getConnection()),
+                    );
                 }
             });
     }
