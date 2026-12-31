@@ -64,3 +64,5 @@ request from it with `403 A-101`. So:
 | 06 | [Buy, track and void off-Amazon Labels](issues/06-buy-track-void-off-amazon-labels.md) | AFK — **done** | 05 |
 | 07 | [Batch ship approved off-Amazon services](issues/07-batch-ship-approved-external-services.md) | AFK — **done** | 06 |
 | 08 | [Connect an Amazon Shipping-only account](issues/08-connect-amazon-shipping-only-account.md) | HITL | — |
+| 09 | [Recognize Amazon orders imported through Shopify](issues/09-recognize-amazon-orders-imported-through-shopify.md) | HITL | `shopify-order-channels/01` |
+| 10 | [Recognize Amazon orders imported from a database](issues/10-recognize-amazon-orders-imported-from-a-database.md) | HITL | — |
