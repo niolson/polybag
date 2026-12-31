@@ -683,6 +683,34 @@ describe('scrubbing echoed customs IDs from USPS errors (pii-retention/06)', fun
             ->and($logged)->not->toContain('123456789');
     });
 
+    it('keeps the reply out of the default log when a 200 reply cannot be read', function (string $contentType, string $body): void {
+        Saloon::fake([
+            '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            PaymentAuthorization::class => MockResponse::make(['paymentAuthorizationToken' => 'test_payment_token']),
+            InternationalLabel::class => MockResponse::make(body: $body, status: 200, headers: ['Content-Type' => $contentType]),
+        ]);
+        $handler = new TestHandler;
+        Log::extend('default-capture', fn (): MonologLogger => new MonologLogger('default', [$handler]));
+        config()->set('logging.channels.default-capture', ['driver' => 'default-capture']);
+        config()->set('logging.default', 'default-capture');
+
+        expect(fn () => $this->adapter->createShipment(uspsTermsRequest(
+            uspsTermsFor('BR', DutiesTerms::Ddu),
+            uspsTermsAddress('BR'),
+            new RecipientTaxId(RecipientTaxIdType::Cpf, '98765432100'),
+            ein: '123456789',
+        )))->toThrow(UnreadablePurchaseResponseException::class);
+
+        $logged = json_encode(collect($handler->getRecords())->map(fn ($record): array => [$record->message, $record->context])->all());
+
+        expect($logged)->toContain('USPS Label')
+            ->and($logged)->not->toContain('98765432100')
+            ->and($logged)->not->toContain('123456789');
+    })->with([
+        'JSON error' => ['application/json', json_encode(['error' => ['code' => '400', 'message' => 'Accepted tax ID 98765432100 and EIN 123456789']])],
+        'multipart without a label part' => ['multipart/form-data; boundary=cut', "--cut\r\nContent-Type: application/json\r\n\r\n{\"importersReference\":\"98765432100\",\"ein\":\"123456789\"}\r\n--cut--"],
+    ]);
+
     it('scrubs only whole tokens, so a number inside a longer identifier survives', function (): void {
         Saloon::fake([
             '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),

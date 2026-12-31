@@ -1178,6 +1178,30 @@ describe('on the Ship page', function (): void {
             ->and($package->fresh()->status)->toBe(PackageStatus::Shipped);
     });
 
+    it('says PolyBag blocks only direct rates, not that the duty goes away, when the order can use Amazon Buy Shipping', function (string $code, string $country, float $value, array $shipment, string $stillSays): void {
+        $method = readinessCarrier();
+        ShippingMethodPostageSource::factory()->amazon()->for($method)->create();
+        $amazonSource = DataSource::factory()->amazon()->sellingPostage()->create();
+        $package = readinessPackage($country, [['value' => $value]], ['data_source_id' => $amazonSource->id, ...$shipment], method: $method);
+
+        $finding = findingNamed(readinessFor($package), $code);
+
+        expect($finding?->isBlock())->toBeTrue()
+            ->and($finding->directRatesOnly)->toBeTrue()
+            ->and($finding->message)->toStartWith('PolyBag blocks only direct rates for this and does not check what Amazon Buy Shipping declares.')
+            ->and($finding->message)->toContain($stillSays)
+            ->and($finding->message)->not->toContain('unaffected');
+
+        $offer = Mockery::mock(ShippingOffer::class);
+        $offer->shouldReceive('amazonChannelType')->andReturn(AmazonChannelType::Amazon);
+
+        expect(findingCodes(readinessFor($package, $offer)))->not->toContain($code);
+    })->with([
+        'export ITN' => ['export_itn_required', 'GB', 2600.0, ['postal_code' => 'SW1A 1AA'], 'File EEI in AESDirect'],
+        'exporter EIN' => ['exporter_ein_missing', 'GB', 20.0, ['postal_code' => 'SW1A 1AA', 'export_itn' => 'X00000000000001'], 'the exporter\'s EIN'],
+        'recipient tax ID' => ['recipient_tax_id_missing', 'BR', 20.0, [], 'CPF or CNPJ'],
+    ]);
+
     it('keeps "(blocks the label)" when Buy Shipping is not available for the package', function (string $scenario): void {
         $method = readinessCarrier();
 

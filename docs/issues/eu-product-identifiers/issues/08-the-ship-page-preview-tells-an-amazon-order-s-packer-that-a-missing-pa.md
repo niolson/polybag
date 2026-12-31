@@ -39,3 +39,5 @@ the identifier, origin and HS-code findings as applying to direct rates only, as
 terms block does.
 
 ## Comments
+
+- **2026-12-30 — Reworded the export filing, EIN and tax ID findings.** They said Buy Shipping was "unaffected", which read as if the filing itself was not needed. They now say PolyBag blocks only direct rates and does not check what Buy Shipping declares.
