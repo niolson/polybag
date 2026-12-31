@@ -114,6 +114,7 @@ return [
 
     'gotenberg' => [
         'url' => env('GOTENBERG_URL'),
+        'timeout' => (int) env('GOTENBERG_TIMEOUT', 15),
     ],
 
 ];
