@@ -76,7 +76,7 @@ class EndOfDay extends Page implements HasTable
     public static function getNavigationBadge(): ?string
     {
         $locationId = app(SettingsService::class)->get('multi_location_enabled', false)
-            ? self::resolveActiveLocationId()
+            ? self::resolveInitialLocationId()
             : null;
 
         $count = NavigationBadgeCache::remember(NavigationBadgeCache::endOfDayUnmanifested($locationId), fn (): int => self::unmanifestedCount($locationId));
@@ -106,20 +106,21 @@ class EndOfDay extends Page implements HasTable
 
     public function mount(): void
     {
-        $this->locationId = self::resolveActiveLocationId();
+        $this->locationId = self::resolveInitialLocationId();
         $this->loadData();
     }
 
     /**
-     * Resolve the initial active location so `locationId` always matches an
-     * option in the active-locations picker rather than an inactive or null
-     * location.
+     * The person's own location when the picker offers it, else the first
+     * active one, so `locationId` always matches an option. An inactive
+     * location is offered while it still has labels to manifest: someone still
+     * assigned there keeps shipping from it, and those labels need a form.
      */
-    private static function resolveActiveLocationId(): ?int
+    private static function resolveInitialLocationId(): ?int
     {
         $resolved = auth()->user()?->resolveLocation();
 
-        if ($resolved?->active) {
+        if ($resolved !== null && ($resolved->active || self::unmanifestedCount($resolved->id) > 0)) {
             return $resolved->id;
         }
 
@@ -514,10 +515,25 @@ class EndOfDay extends Page implements HasTable
         return self::manifestablePackages($carrier, $shipDate, $locationId);
     }
 
-    /** @return array<int|string, string> */
+    /**
+     * Active locations, and an inactive one while it has labels to manifest.
+     * The selected location stays listed after its last label goes on a form,
+     * or the picker would show another location's name over its counts.
+     *
+     * @return array<int, string>
+     */
     public function getLocationsProperty(): array
     {
-        return Location::active()->orderBy('name')->pluck('name', 'id')->all();
+        return Location::query()
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (Location $location): bool => $location->active
+                || $location->id === $this->locationId
+                || self::unmanifestedCount($location->id) > 0)
+            ->mapWithKeys(fn (Location $location): array => [
+                $location->id => $location->active ? $location->name : "{$location->name} (inactive)",
+            ])
+            ->all();
     }
 
     public function endShippingDay(int $carrierId): void

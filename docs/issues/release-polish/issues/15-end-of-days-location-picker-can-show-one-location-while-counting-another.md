@@ -31,3 +31,10 @@ In `mount()`, fall back to the first active location when the resolved
 one is null or inactive.
 
 ## Comments
+
+- 2026-12-31 — Done. The page and its sidebar badge open at the user's location if the
+  picker offers it, else at the first active one. The picker also offers an inactive
+  location, marked "(inactive)", while it has labels to manifest: a user still assigned
+  there keeps creating Packages at it, and falling back alone left those labels with no way
+  onto a SCAN form. The selected location stays listed after its last label is manifested,
+  so the picker and the counts cannot disagree.

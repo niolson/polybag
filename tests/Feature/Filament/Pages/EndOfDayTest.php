@@ -397,7 +397,6 @@ it('falls back to the first active location when the user location is inactive',
     $this->actingAs(User::factory()->admin()->create(['location_id' => $inactive->id]));
 
     Carrier::factory()->usps()->create(['active' => true]);
-    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'location_id' => $inactive->id]);
     Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400222', 'location_id' => $warehouseA->id]);
     Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400333', 'location_id' => $warehouseA->id]);
     Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400444', 'location_id' => $warehouseB->id]);
@@ -438,4 +437,54 @@ it('falls back to the first active location when no user or default location is 
         });
 
     expect(EndOfDay::getNavigationBadge())->toBe('1');
+});
+
+it('offers an inactive location while it has labels to manifest, and keeps it selected after', function (): void {
+    Location::query()->delete();
+    config()->set('features.multi_location_enabled', true);
+
+    $closed = Location::factory()->create(['name' => 'Closed Warehouse', 'active' => false]);
+    $emptyClosed = Location::factory()->create(['name' => 'Empty Closed Warehouse', 'active' => false]);
+    $open = Location::factory()->create(['name' => 'Open Warehouse', 'active' => true]);
+
+    $this->actingAs(User::factory()->admin()->create(['location_id' => $closed->id]));
+
+    Carrier::factory()->usps()->create(['active' => true]);
+    $package = Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'location_id' => $closed->id]);
+
+    $page = Livewire::test(EndOfDay::class)
+        ->assertSet('locationId', $closed->id)
+        ->assertSet('carrierSummary', fn (array $value): bool => collect($value)->firstWhere('carrier', 'USPS')['unmanifested_count'] === 1)
+        ->assertDontSee($emptyClosed->name);
+
+    $page->assertSeeInOrder(['Closed Warehouse (inactive)', 'Open Warehouse']);
+
+    expect(EndOfDay::getNavigationBadge())->toBe('1');
+
+    $package->update(['manifest_id' => Manifest::factory()->create()->id]);
+
+    $page->call('loadData')->assertSee('Closed Warehouse (inactive)');
+
+    $page->set('locationId', $open->id)->assertDontSee('Closed Warehouse');
+
+    Livewire::test(EndOfDay::class)->assertSet('locationId', $open->id);
+});
+
+it('offers another inactive location with labels to someone at an active one', function (): void {
+    Location::query()->delete();
+    config()->set('features.multi_location_enabled', true);
+
+    $closed = Location::factory()->create(['name' => 'Closed Warehouse', 'active' => false]);
+    $open = Location::factory()->create(['name' => 'Open Warehouse', 'active' => true]);
+
+    $this->actingAs(User::factory()->admin()->create(['location_id' => $open->id]));
+
+    Carrier::factory()->usps()->create(['active' => true]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'location_id' => $closed->id]);
+
+    Livewire::test(EndOfDay::class)
+        ->assertSet('locationId', $open->id)
+        ->assertSee('Closed Warehouse (inactive)')
+        ->set('locationId', $closed->id)
+        ->assertSet('carrierSummary', fn (array $value): bool => collect($value)->firstWhere('carrier', 'USPS')['unmanifested_count'] === 1);
 });
