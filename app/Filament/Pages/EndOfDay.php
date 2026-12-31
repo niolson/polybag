@@ -76,7 +76,7 @@ class EndOfDay extends Page implements HasTable
     public static function getNavigationBadge(): ?string
     {
         $locationId = app(SettingsService::class)->get('multi_location_enabled', false)
-            ? auth()->user()?->resolveLocation()?->id
+            ? self::resolveActiveLocationId()
             : null;
 
         $count = NavigationBadgeCache::remember(NavigationBadgeCache::endOfDayUnmanifested($locationId), fn (): int => self::unmanifestedCount($locationId));
@@ -106,8 +106,26 @@ class EndOfDay extends Page implements HasTable
 
     public function mount(): void
     {
-        $this->locationId = auth()->user()->resolveLocation()?->id;
+        $this->locationId = self::resolveActiveLocationId();
         $this->loadData();
+    }
+
+    /**
+     * Resolve the initial active location so `locationId` always matches an
+     * option in the active-locations picker rather than an inactive or null
+     * location.
+     */
+    private static function resolveActiveLocationId(): ?int
+    {
+        $resolved = auth()->user()?->resolveLocation();
+
+        if ($resolved?->active) {
+            return $resolved->id;
+        }
+
+        $firstActiveId = Location::active()->orderBy('name')->value('id');
+
+        return $firstActiveId !== null ? (int) $firstActiveId : null;
     }
 
     public function updatedLocationId(): void

@@ -6,6 +6,7 @@ use App\Filament\Pages\EndOfDay;
 use App\Models\Carrier;
 use App\Models\CarrierAccount;
 use App\Models\DataSource;
+use App\Models\Location;
 use App\Models\Manifest;
 use App\Models\Package;
 use App\Models\User;
@@ -383,4 +384,58 @@ it('offers a manifest number to copy, but describes a placeholder for parcels al
         ->assertTableColumnExists('manifest_number', fn (TextColumn $column): bool => ! $column->isCopyable($external->manifest_number), $external)
         ->assertSee('Already on a USPS form')
         ->assertDontSee('EXTERNAL-20270310093000');
+});
+
+it('falls back to the first active location when the user location is inactive', function (): void {
+    Location::query()->delete();
+    config()->set('features.multi_location_enabled', true);
+
+    $inactive = Location::factory()->create(['name' => 'Closed Warehouse', 'active' => false]);
+    $warehouseB = Location::factory()->create(['name' => 'Warehouse B', 'active' => true]);
+    $warehouseA = Location::factory()->create(['name' => 'Warehouse A', 'active' => true]);
+
+    $this->actingAs(User::factory()->admin()->create(['location_id' => $inactive->id]));
+
+    Carrier::factory()->usps()->create(['active' => true]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'location_id' => $inactive->id]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400222', 'location_id' => $warehouseA->id]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400333', 'location_id' => $warehouseA->id]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400444', 'location_id' => $warehouseB->id]);
+
+    Livewire::test(EndOfDay::class)
+        ->assertSet('locationId', $warehouseA->id)
+        ->assertSet('carrierSummary', function (array $value): bool {
+            $usps = collect($value)->firstWhere('carrier', 'USPS');
+
+            return $usps['package_count'] === 2
+                && $usps['unmanifested_count'] === 2;
+        });
+
+    expect(EndOfDay::getNavigationBadge())->toBe('2');
+});
+
+it('falls back to the first active location when no user or default location is set', function (): void {
+    Location::query()->delete();
+    config()->set('features.multi_location_enabled', true);
+
+    $warehouseB = Location::factory()->create(['name' => 'Warehouse B', 'active' => true, 'is_default' => false]);
+    $warehouseA = Location::factory()->create(['name' => 'Warehouse A', 'active' => true, 'is_default' => false]);
+
+    $this->actingAs(User::factory()->admin()->create(['location_id' => null]));
+
+    Carrier::factory()->usps()->create(['active' => true]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400111', 'location_id' => $warehouseA->id]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400222', 'location_id' => $warehouseB->id]);
+    Package::factory()->shipped()->create(['carrier' => 'USPS', 'tracking_number' => '9400333', 'location_id' => $warehouseB->id]);
+
+    Livewire::test(EndOfDay::class)
+        ->assertSet('locationId', $warehouseA->id)
+        ->assertSet('carrierSummary', function (array $value): bool {
+            $usps = collect($value)->firstWhere('carrier', 'USPS');
+
+            return $usps['package_count'] === 1
+                && $usps['unmanifested_count'] === 1;
+        });
+
+    expect(EndOfDay::getNavigationBadge())->toBe('1');
 });
