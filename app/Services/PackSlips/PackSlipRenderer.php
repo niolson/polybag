@@ -9,6 +9,7 @@ use App\Models\Client;
 use App\Models\Location;
 use App\Models\Shipment;
 use App\Models\User;
+use App\Services\AddressReferenceService;
 use App\Services\GotenbergService;
 use App\Services\LogoDownscaler;
 use App\Services\Scanning\ScanCode;
@@ -37,6 +38,7 @@ class PackSlipRenderer
         private readonly SettingsService $settings,
         private readonly PackSlipReceipts $receipts,
         private readonly LogoDownscaler $downscaler,
+        private readonly AddressReferenceService $addressReference,
     ) {}
 
     /**
@@ -88,11 +90,13 @@ class PackSlipRenderer
      */
     private function viewData(PackSlipRun $run): array
     {
+        $defaultLocation = Location::getDefault();
+
         return [
             'title' => $run->title,
-            'slips' => $this->slips($run),
+            'slips' => $this->slips($run, $defaultLocation),
             'generator' => new BarcodeGeneratorSVG,
-            'defaultLocation' => Location::getDefault(),
+            'defaultLocation' => $defaultLocation,
             'receipt' => null,
         ];
     }
@@ -100,10 +104,10 @@ class PackSlipRenderer
     /**
      * @return list<PackSlip>
      */
-    private function slips(PackSlipRun $run): array
+    private function slips(PackSlipRun $run, ?Location $defaultLocation): array
     {
         $shipments = Shipment::query()
-            ->with(['client', 'shipmentItems.product'])
+            ->with(['client', 'location', 'shipmentItems.product'])
             ->whereKey($run->shipmentIds)
             ->get()
             ->keyBy('id');
@@ -121,16 +125,90 @@ class PackSlipRenderer
             $logoKey = $shipment->client_id ?? 0;
             $logos[$logoKey] ??= $this->logoDataUri($shipment->client);
 
+            $warehouseCountry = $shipment->location->country ?? $defaultLocation->country ?? 'US';
+
+            $returnLocalityLine = match (true) {
+                $shipment->client?->hasReturnAddress() === true => $this->formatLocalityLine(
+                    city: $shipment->client->return_city,
+                    state: $shipment->client->return_state_or_province,
+                    postal: $shipment->client->return_postal_code,
+                    country: $shipment->client->return_country,
+                    locationCountry: $warehouseCountry,
+                ),
+                $defaultLocation !== null => $this->formatLocalityLine(
+                    city: $defaultLocation->city,
+                    state: $defaultLocation->state_or_province,
+                    postal: $defaultLocation->postal_code,
+                    country: $defaultLocation->country,
+                    locationCountry: $warehouseCountry,
+                ),
+                default => null,
+            };
+
             $slips[] = new PackSlip(
                 shipment: $shipment,
                 client: $shipment->client,
                 logoDataUri: $logos[$logoKey],
                 toteCode: $run->toteCodes[$id] ?? null,
                 scanCode: ScanCode::forShipment($shipment),
+                shipToLocalityLine: $this->formatLocalityLine(
+                    city: $shipment->city,
+                    state: $shipment->state_or_province,
+                    postal: $shipment->postal_code,
+                    country: $shipment->country,
+                    locationCountry: $warehouseCountry,
+                ),
+                returnLocalityLine: $returnLocalityLine,
             );
         }
 
         return $slips;
+    }
+
+    /**
+     * Join city, state/province and postal code using only the parts that are
+     * present, and append the country name when it differs from the Location's.
+     */
+    private function formatLocalityLine(
+        ?string $city,
+        ?string $state,
+        ?string $postal,
+        ?string $country,
+        string $locationCountry,
+    ): string {
+        $cityState = implode(', ', array_filter([
+            filled($city) ? trim($city) : null,
+            filled($state) ? trim($state) : null,
+        ]));
+
+        $line = implode(' ', array_filter([
+            $cityState !== '' ? $cityState : null,
+            filled($postal) ? trim($postal) : null,
+        ]));
+
+        $countryName = $this->foreignCountryName($country, $locationCountry);
+
+        if ($countryName !== null) {
+            return $line !== '' ? "{$line}, {$countryName}" : $countryName;
+        }
+
+        return $line;
+    }
+
+    private function foreignCountryName(?string $country, string $locationCountry): ?string
+    {
+        if (blank($country)) {
+            return null;
+        }
+
+        $normalized = $this->addressReference->normalizeCountry($country) ?? strtoupper(trim($country));
+        $normalizedLocation = $this->addressReference->normalizeCountry($locationCountry) ?? strtoupper(trim($locationCountry));
+
+        if (strcasecmp($normalized, $normalizedLocation) === 0) {
+            return null;
+        }
+
+        return $this->addressReference->getCountryOptions()[$normalized] ?? $normalized;
     }
 
     private function logoDataUri(?Client $client): ?string

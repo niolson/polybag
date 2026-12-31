@@ -17,5 +17,7 @@ final readonly class PackSlip
         public ?string $logoDataUri,
         public ?string $toteCode,
         public string $scanCode,
+        public string $shipToLocalityLine = '',
+        public ?string $returnLocalityLine = null,
     ) {}
 }

@@ -146,7 +146,6 @@
             mb_strlen($orderNumber) <= 15 => 'size-md',
             default => 'size-sm',
         };
-        $showCountry = $shipment->country && strcasecmp($shipment->country, $defaultLocation?->country ?? 'US') !== 0;
         $units = $shipment->shipmentItems->sum('quantity');
         // When the customer placed the order; a source that does not say falls back to when PolyBag imported it.
         $orderDate = ($shipment->ordered_at ?? $shipment->created_at)?->setTimezone($timezone)->format('M j, Y');
@@ -167,7 +166,7 @@
                         {{ $client->return_name }}<br>
                     @endif
                     {{ $client->return_address1 }}@if ($client->return_address2), {{ $client->return_address2 }}@endif<br>
-                    {{ $client->return_city }}, {{ $client->return_state_or_province }} {{ $client->return_postal_code }}
+                    {{ $slip->returnLocalityLine }}
                 @elseif ($client?->company_name || $client?->name)
                     <span class="co">{{ $client->company_name ?: $client->name }}</span>
                 @elseif ($defaultLocation)
@@ -177,7 +176,7 @@
                         <span class="co">{{ trim(($defaultLocation->first_name ?? '').' '.($defaultLocation->last_name ?? '')) }}</span><br>
                     @endif
                     {{ $defaultLocation->address1 }}@if ($defaultLocation->address2), {{ $defaultLocation->address2 }}@endif<br>
-                    {{ $defaultLocation->city }}, {{ $defaultLocation->state_or_province }} {{ $defaultLocation->postal_code }}
+                    {{ $slip->returnLocalityLine }}
                 @endif
             </div>
         </div>
@@ -212,7 +211,7 @@
                 <div>{{ $shipment->company }}</div>
             @endif
             <div>{{ $shipment->address1 }}@if ($shipment->address2), {{ $shipment->address2 }}@endif</div>
-            <div>{{ $shipment->city }}, {{ $shipment->state_or_province }} {{ $shipment->postal_code }}@if ($showCountry) {{ $shipment->country }}@endif</div>
+            <div>{{ $slip->shipToLocalityLine }}</div>
         </div>
 
         {{-- Row 4: Items table --}}

@@ -132,13 +132,79 @@ it('shrinks a long order number to fit the slip', function (): void {
         ->toContain('<div class="order-number size-sm">113-1234567-1234567</div>');
 });
 
-it('shows the destination country only when it differs from the warehouse', function (): void {
+it('shows the destination country name only when it differs from the warehouse', function (): void {
     Location::factory()->create(['is_default' => true, 'country' => 'US']);
     $domestic = Shipment::factory()->create(['country' => 'US', 'postal_code' => '98101']);
-    $abroad = Shipment::factory()->create(['country' => 'CA', 'postal_code' => 'M5V 2T6']);
+    $abroad = Shipment::factory()->create(['country' => 'CA', 'city' => 'Toronto', 'state_or_province' => 'ON', 'postal_code' => 'M5V 2T6']);
 
     expect(renderPackSlips(PackSlipRun::forShipment($domestic->id)))->toContain('98101</div>')
-        ->and(renderPackSlips(PackSlipRun::forShipment($abroad->id)))->toContain('M5V 2T6 CA</div>');
+        ->and(renderPackSlips(PackSlipRun::forShipment($abroad->id)))->toContain('Toronto, ON M5V 2T6, Canada</div>');
+});
+
+it('omits the comma when a ship-to address has no state and adds the country name when abroad', function (): void {
+    Location::factory()->create(['is_default' => true, 'country' => 'US']);
+    $polish = Shipment::factory()->create([
+        'city' => 'Warsaw',
+        'state_or_province' => null,
+        'postal_code' => '00-001',
+        'country' => 'PL',
+    ]);
+
+    $html = renderPackSlips(PackSlipRun::forShipment($polish->id));
+
+    expect($html)->toContain('<div>Warsaw 00-001, Poland</div>')
+        ->and($html)->not->toContain('Warsaw,');
+});
+
+it('omits the comma and country on a domestic address with no state for a non-US location', function (): void {
+    Location::factory()->create([
+        'is_default' => true,
+        'city' => 'London',
+        'state_or_province' => null,
+        'postal_code' => 'E1 6AN',
+        'country' => 'GB',
+    ]);
+
+    $client = Client::factory()->create([
+        'name' => '',
+        'company_name' => null,
+        'return_address1' => null,
+        'return_city' => null,
+        'return_postal_code' => null,
+    ]);
+
+    $shipment = Shipment::factory()->create([
+        'client_id' => $client->id,
+        'city' => 'Manchester',
+        'state_or_province' => null,
+        'postal_code' => 'M1 1AE',
+        'country' => 'GB',
+    ]);
+
+    $html = renderPackSlips(PackSlipRun::forShipment($shipment->id));
+
+    expect($html)->toContain('London E1 6AN')
+        ->and($html)->toContain('<div>Manchester M1 1AE</div>')
+        ->and($html)->not->toContain('London,')
+        ->and($html)->not->toContain('Manchester,')
+        ->and($html)->not->toContain('United Kingdom');
+});
+
+it('formats a client return address without a stray comma and appends a foreign country name', function (): void {
+    Location::factory()->create(['is_default' => true, 'country' => 'US']);
+    $client = Client::factory()->create([
+        'return_address1' => '10 Downing St',
+        'return_city' => 'London',
+        'return_state_or_province' => null,
+        'return_postal_code' => 'SW1A 2AA',
+        'return_country' => 'GB',
+    ]);
+    $shipment = Shipment::factory()->create(['client_id' => $client->id]);
+
+    $html = renderPackSlips(PackSlipRun::forShipment($shipment->id));
+
+    expect($html)->toContain('London SW1A 2AA, United Kingdom')
+        ->and($html)->not->toContain('London,');
 });
 
 it('totals units only when a slip has more than one line', function (): void {
