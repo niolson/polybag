@@ -20,6 +20,7 @@ use App\Models\ShippingMethod;
 use App\Models\ShippingMethodAlias;
 use App\Models\User;
 use App\Notifications\ImportCompleted;
+use App\Services\ShipmentImport\ImportResult;
 use App\Services\ShipmentImport\ShipmentImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
@@ -603,6 +604,27 @@ it('assigns the channel and default shipping method a connection is configured w
     expect($shipment->shipping_method_id)->toBe($default->id)
         ->and($shipment->shipping_method_reference)->toBe('Economy (unaliased)')
         ->and($shipment->channel_id)->toBe($channel->id);
+});
+
+it('keeps a channel set by hand on an order whose unmapped reference has not changed', function (): void {
+    $this->dataSource->update(['settings' => [...($this->dataSource->settings ?? []), 'on_existing' => 'update']]);
+    $channel = Channel::factory()->create();
+    $import = fn (string $reference): ImportResult => ShipmentImportService::forSource(
+        fakeSource(collect([referenceRow('ORD-HAND-001', ['channel_id' => $reference])])),
+        $this->dataSource,
+    )->import();
+
+    $import('MARKET-A');
+    $shipment = Shipment::where('shipment_reference', 'ORD-HAND-001')->sole();
+    $shipment->update(['channel_id' => $channel->id]);
+
+    $import('MARKET-A');
+    expect($shipment->fresh()->channel_id)->toBe($channel->id);
+
+    $import('MARKET-B');
+    $shipment->refresh();
+    expect($shipment->channel_id)->toBeNull()
+        ->and($shipment->channel_reference)->toBe('MARKET-B');
 });
 
 it('imports a shipment with no shipping method reference at all', function (): void {

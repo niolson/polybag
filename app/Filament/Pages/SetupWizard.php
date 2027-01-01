@@ -557,7 +557,7 @@ class SetupWizard extends Page
                             ->label('Channel')
                             ->options(fn () => Channel::query()->where('active', true)->orderBy('name')->pluck('name', 'id'))
                             ->searchable()
-                            ->helperText('Sales channel assigned to imported shipments. Leave blank to create a "Shopify" channel automatically. Add more channels in the previous step.'),
+                            ->helperText('Used for Online Store, Draft Orders and POS orders. Orders from any other source, such as a marketplace, are listed on Map Channel References until you map them. Leave blank to create a "Shopify" channel automatically. Add more channels in the previous step.'),
                         Forms\Components\Placeholder::make('shopify_oauth_hint')
                             ->label('')
                             ->content('Shopify API credentials and OAuth connection can be configured under Integrations → Connections after setup.'),

@@ -1,6 +1,6 @@
 # Set the channel from where the Shopify order was placed
 
-Status: ready-for-agent
+Status: done
 Category: enhancement
 Repo: `polybag`
 
@@ -130,7 +130,7 @@ shipped Shipment is not corrected: nothing on it says where it came from.
 
 - Amazon connections, which import only Amazon orders.
 - Recognizing an Amazon order for postage:
-  [`amazon-shipping-external-orders/09`](../../amazon-shipping-external-orders/issues/09-recognize-amazon-orders-imported-through-shopify.md).
+  [`amazon-shipping-external-orders/09`](../../../amazon-shipping-external-orders/issues/09-recognize-amazon-orders-imported-through-shopify.md).
 - The same order imported twice, by an Amazon connection and through Shopify.
 - Showing the display name on Map Channel References. Worth adding if real handles are unreadable.
 - Moving a channel ahead in a mixed pick batch or pack slip run. If a customer asks, prefer a
@@ -166,3 +166,19 @@ handle is listed for mapping.
 - [Configure order attribution](https://shopify.dev/docs/apps/build/sales-channels/order-attribution)
 - [`OrderAttribution`](https://shopify.dev/docs/api/admin-graphql/2026-10/objects/OrderAttribution)
 - [Import orders using Marketplace Connect](https://help.shopify.com/en/manual/online-sales-channels/marketplace-connect/manage-orders/import)
+
+## Comments
+
+### 2027-01-01: built
+
+As proposed, with no schema change. An order with no attribution is sent the connection's Channel as
+`_channel_id`, as before, so an alias that happens to equal that channel's ID cannot take it. An
+order with a handle sends `_channel_fallback` instead, which applies only after the aliases.
+
+Checked by hand on both development stores, reading only. With a product-owned part-number metafield
+the full read was accepted at 902 points a page, and reads by ID cost 100. Web, Draft Orders and POS
+orders carried the connection's Channel as their fallback. Orders that an app created carried the
+app's handle and no fallback, so a test store filled by an app lists that handle on Map Channel
+References until it is mapped once.
+
+Still open: what a real marketplace order holds. See *Before relying on it*.

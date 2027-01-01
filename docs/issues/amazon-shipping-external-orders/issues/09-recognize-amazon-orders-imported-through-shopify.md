@@ -31,7 +31,7 @@ No production Amazon Shipping account has run this path yet, so no such label ha
 
 What a real order holds in `Order.sourceIdentifier`, `Order.attribution`, `Order.customAttributes`,
 and `Order.tags` (with the first two already read by
-[`shopify-order-channels/01`](../../shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md),
+[`shopify-order-channels/01`](../../archive/shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md),
 and `customAttributes` / `tags` worth inspecting in the same live capture since some connectors
 write the Amazon order ID there instead of `sourceIdentifier`). Candidates, best first:
 
@@ -79,6 +79,5 @@ Add a separate check for "sold on Amazon, imported another way", and use it only
 
 ## Blocked by
 
-- [`shopify-order-channels/01`](../../shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md),
-  which imports the fields
-- A real order to read them from
+- A real order to read the fields from. The import has saved them since
+  [`shopify-order-channels/01`](../../archive/shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md)

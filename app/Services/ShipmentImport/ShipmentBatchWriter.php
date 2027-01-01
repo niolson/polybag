@@ -196,6 +196,14 @@ class ShipmentBatchWriter
             }
         }
 
+        // An order whose reference has no alias keeps the channel it has, such
+        // as one set by hand, until it reports another reference, which is then
+        // listed for mapping.
+        if (($row['channel_id'] ?? null) === null
+            && (string) ($row['channel_reference'] ?? '') === (string) $existing->channel_reference) {
+            $row['channel_id'] = $existing->channel_id;
+        }
+
         $addressChanged = Shipment::addressChanged($existing->getAttributes(), $row);
         $updatePayload = Arr::except($row, ['data_source_id', 'source_record_id', 'created_at']);
 
