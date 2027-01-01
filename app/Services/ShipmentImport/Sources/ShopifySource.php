@@ -182,6 +182,8 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
           deliveryMethod { methodType presentedName maxDeliveryDateTime }
           order {
             id name email processedAt
+            sourceName sourceIdentifier
+            attribution { handle displayName }
             shippingAddress {
               firstName lastName company address1 address2
               city provinceCode zip countryCodeV2 phone
@@ -222,16 +224,15 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
         GRAPHQL;
 
     /**
-     * Every open fulfillment order, 200 to a page. With a part-number
-     * metafield, `barcodes(first: 5)` and the line items' discount
-     * allocations (`order-currency/03`), any page from 150 to 240 requests
-     * 922 points on the development store (2026-11-02), and 249 or 250,
-     * Shopify's most, request 1,014, which Shopify refuses: 1,000 is the most
-     * one query may request. Before the allocations, 250 requested 937.
+     * Every open fulfillment order, 125 to a page. Shopify refuses a query
+     * that requests over 1,000 points. With the order's `attribution` and a
+     * product's part-number metafield, the costliest setting, 100 to 125 a
+     * page request 902 points on the development store (2026-12-31), and 149
+     * or 200 request 1,002 (`shopify-order-channels/01`).
      */
     private const FULFILLMENT_ORDERS_QUERY = <<<'GRAPHQL'
         query FulfillmentOrders($cursor: String{{partNumberVariables}}) {
-          fulfillmentOrders(first: 200, after: $cursor, includeClosed: false) {
+          fulfillmentOrders(first: 125, after: $cursor, includeClosed: false) {
             pageInfo { hasNextPage endCursor }
             nodes { ...ImportedFulfillmentOrder }
           }
@@ -366,6 +367,13 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
      * in-store sale.
      */
     private const UNSHIPPED_METHOD_TYPES = ['NONE', 'RETAIL'];
+
+    /**
+     * `Order.sourceName` of the store's own sales: Online Store, Draft Orders
+     * and POS. With no alias for their source, these orders get the
+     * connection's Channel.
+     */
+    private const SHOPIFY_SOURCE_NAMES = ['web', 'shopify_draft_order', 'pos'];
 
     /** Delivery methods whose goods do not go to the order's shipping address. */
     private const PICKUP_METHOD_TYPES = ['PICK_UP', 'PICKUP_POINT'];
@@ -1333,8 +1341,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
             'email' => $order['email'] ?? null,
             'value' => round($value, 2),
             'currency' => $currency,
-            'channel_id' => $this->config['channel_name'] ?? 'Shopify',
-            '_channel_id' => $this->config['channel_name'] ?? null,
+            ...$this->channelFields($order),
             'shipping_method_id' => filled($presentedShippingMethod) ? $presentedShippingMethod : $defaultShippingMethod,
             '_shipping_method_fallback' => $defaultShippingMethod,
             // Copied from the rate the buyer chose: set by carrier-calculated or app rates, null for merchant-defined ones.
@@ -1366,7 +1373,39 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
                 // Recorded so a replacement fulfillment order can be told from
                 // a sibling later, when this one is closed and unreadable.
                 ShopifyGoodsFingerprint::METADATA_KEY => $identity->goodsFingerprint,
+                // Where the order was placed: the raw source, its own number for the order, and what Shopify calls it.
+                ...array_filter([
+                    'shopify_source_name' => $order['sourceName'] ?? null,
+                    'shopify_source_identifier' => $order['sourceIdentifier'] ?? null,
+                    'shopify_attribution_handle' => data_get($order, 'attribution.handle'),
+                    'shopify_attribution_name' => data_get($order, 'attribution.displayName'),
+                ], filled(...)),
             ],
+        ];
+    }
+
+    /**
+     * The order's channel, from where it was placed (`shopify-order-channels/01`).
+     * The attribution handle is the reference the client's aliases resolve.
+     * With no alias, the store's own sales get the connection's Channel, and
+     * any other source gets none, so it is listed for mapping. An order with
+     * no attribution gets the connection's Channel outright.
+     *
+     * @param  array<string, mixed>  $order
+     * @return array<string, mixed>
+     */
+    private function channelFields(array $order): array
+    {
+        $connectionChannel = $this->config['channel_name'] ?? null;
+        $handle = data_get($order, 'attribution.handle');
+
+        if (blank($handle)) {
+            return ['channel_id' => $connectionChannel ?? 'Shopify', '_channel_id' => $connectionChannel];
+        }
+
+        return [
+            'channel_id' => $handle,
+            '_channel_fallback' => in_array($order['sourceName'] ?? null, self::SHOPIFY_SOURCE_NAMES, true) ? $connectionChannel : null,
         ];
     }
 

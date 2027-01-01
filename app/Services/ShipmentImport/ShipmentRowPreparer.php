@@ -86,11 +86,14 @@ class ShipmentRowPreparer
             $shippingMethodId = $this->references->existingShippingMethodId($data['_shipping_method_fallback'], $client);
         }
 
-        // Shopify and Amazon assign the PolyBag channel their connection is
-        // configured with (`_channel_id`), a real ID; everything else is the
-        // source's own reference, resolved through the client's aliases.
+        // `_channel_id` is the PolyBag channel an Amazon connection, or a
+        // Shopify order with no source, is given: a real ID, used outright.
+        // Everything else is the source's own reference, resolved through the
+        // client's aliases, then `_channel_fallback`, also a real ID, which
+        // Shopify sends for the store's own sales.
         $channelId = $this->references->existingChannelId($data['_channel_id'] ?? null, $client)
-            ?? $this->references->channelIdFor($data, $client);
+            ?? $this->references->channelIdFor($data, $client)
+            ?? $this->references->existingChannelId($data['_channel_fallback'] ?? null, $client);
 
         return new PreparedShipmentRow(
             attributes: [

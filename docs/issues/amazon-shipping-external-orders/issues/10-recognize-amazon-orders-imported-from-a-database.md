@@ -23,9 +23,9 @@ service.
 
 - **A setting on the Channel**, such as *Amazon orders*. A Database import already resolves each
   order's channel code through aliases, so nothing new is mapped. An order whose code is not mapped
-  yet would be missed. It would also cover Shopify orders once
-  [`shopify-order-channels/01`](../../shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md)
-  is built, and the rule simulator's made-up packages, which have a channel but no order.
+  yet would be missed. It would also cover Shopify orders, whose
+  channel comes from their source since
+  [`shopify-order-channels/01`](../../archive/shopify-order-channels/issues/01-set-the-channel-from-the-shopify-order-source.md), and the rule simulator's made-up packages, which have a channel but no order.
 - **A mapped column** holding the Amazon order number. It does not depend on channel mapping, but the
   operator has to know to map it.
 - **Documentation only:** tell these sellers to keep Amazon orders on a shipping method that lists no

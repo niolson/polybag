@@ -306,7 +306,10 @@ Both populate `ship_by` from their source's dispatch deadline; database imports 
 An imported shipping-method or channel reference is the source's own code and resolves
 through aliases only, never as a PolyBag ID; unresolved references appear on the Unmapped
 pages for mapping. Shopify and Amazon connections store real IDs for their channel and
-default shipping method and use an explicit ID lookup for those.
+default shipping method and use an explicit ID lookup for those. A Shopify order's channel
+reference is where it was placed (`Order.attribution`): the connection's Channel is only the
+fallback for Online Store, Draft Orders and POS orders, and any other source with no alias is
+listed for mapping.
 
 A source whose feed holds only open orders implements `ClosesRecordsClosedAtSource`: after the writes, the import looks up the open Shipments that left the feed and closes those the source closed, through `SourceClosureApplier`. Shopify does (`order-reconciliation/06`), and so does Amazon, whose import asks for every order updated since it last read through (`import_updated_through`), closed ones included, so the same search imports and closes (`07`). A Database source with a status query asks it about each of its open Shipments after the run (`08`). A Shipment a manager reopened is never closed this way.
 

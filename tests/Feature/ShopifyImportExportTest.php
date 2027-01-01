@@ -1150,13 +1150,14 @@ function discountedCadLineItem(int $quantity, array $allocations): array
 }
 
 describe('the price a Shopify order declares (order-currency/03)', function (): void {
-    it('reads open fulfillment orders 200 to a page, which Shopify does not refuse with the discount allocations', function (): void {
+    it('reads open fulfillment orders 125 to a page, which Shopify does not refuse with the discount allocations and order source', function (): void {
         mapShopifyLocation($this->dataSource);
 
         importFulfillmentOrders($this->dataSource, [sampleFulfillmentOrder('1001', '1')]);
 
-        // 249 or 250 requested 1,014 points on the development store, over Shopify's 1,000.
-        Saloon::assertSent(fn (GraphQL $request): bool => str_contains((string) $request->body()->get('query'), 'fulfillmentOrders(first: 200, after: $cursor, includeClosed: false)')
+        // 149 or more requested 1,002 points on the development store with a product's
+        // part-number metafield, over Shopify's 1,000 (`shopify-order-channels/01`).
+        Saloon::assertSent(fn (GraphQL $request): bool => str_contains((string) $request->body()->get('query'), 'fulfillmentOrders(first: 125, after: $cursor, includeClosed: false)')
             && str_contains((string) $request->body()->get('query'), 'discountAllocations'));
     });
 

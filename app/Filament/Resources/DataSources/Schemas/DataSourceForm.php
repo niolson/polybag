@@ -208,7 +208,7 @@ class DataSourceForm
                         ->options(fn () => Channel::query()->where('active', true)->orderBy('name')->pluck('name', 'id'))
                         ->required()
                         ->searchable()
-                        ->helperText('Channel assigned to imported shipments.')
+                        ->helperText('Used for Online Store, Draft Orders and POS orders. Orders from any other source, such as a marketplace, are listed on Map Channel References until you map them. To give POS or Draft Orders a channel of their own, add the alias pos or shopify-draft-orders to that channel.')
                         ->visible(self::importsOrders(...)),
 
                     Select::make('settings.shipping_method')
