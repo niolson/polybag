@@ -1030,6 +1030,18 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
             ]);
 
             return TrackShipmentResponse::failure($e->getMessage());
+        } catch (RequestException $e) {
+            $rawResponse = $this->decodeJsonSafely($e->getResponse());
+
+            Log::channel('fedex-validation')->info('TRACK RESPONSE', [
+                'status' => $e->getResponse()->status(),
+                'body' => $rawResponse,
+            ]);
+
+            return TrackShipmentResponse::failure(
+                'FedEx could not return tracking right now. Try again in a moment.',
+                ['raw' => $rawResponse],
+            );
         } catch (\Throwable $e) {
             Log::channel('fedex-validation')->error('FedEx trackShipment error', [
                 'tracking_number' => $package->tracking_number,
