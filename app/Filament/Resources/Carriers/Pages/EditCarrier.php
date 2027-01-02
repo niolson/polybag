@@ -22,7 +22,7 @@ class EditCarrier extends EditRecord
                 ->before(function (DeleteAction $action): void {
                     if ($this->carrier()->normalizedPackages()->exists()) {
                         Notification::make()
-                            ->title('Cannot delete carrier')
+                            ->title('Cannot Delete Carrier')
                             ->body('This carrier is recorded on shipped packages. Deactivate it instead.')
                             ->danger()
                             ->send();
@@ -38,7 +38,7 @@ class EditCarrier extends EditRecord
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()
-                            ->title('Cannot delete carrier')
+                            ->title('Cannot Delete Carrier')
                             ->body("The shipping rule {$rule->describe()} names this carrier or one of its services. Change the rule, or deactivate the carrier instead.")
                             ->danger()
                             ->send();
@@ -56,7 +56,7 @@ class EditCarrier extends EditRecord
 
                     if ($mapping instanceof SourceServiceMapping) {
                         Notification::make()
-                            ->title('Cannot delete carrier')
+                            ->title('Cannot Delete Carrier')
                             ->body("A {$mapping->source_kind->label()} service is mapped to one of this carrier's services. Unmap it on Map Amazon Services, or deactivate the carrier instead.")
                             ->danger()
                             ->send();

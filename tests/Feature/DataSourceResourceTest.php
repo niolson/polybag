@@ -149,7 +149,7 @@ it('dispatches an import job from the edit page header action', function (): voi
 
     Livewire::test(EditDataSource::class, ['record' => $source->id])
         ->callAction('run_import')
-        ->assertNotified('Import queued');
+        ->assertNotified('Import Queued');
 
     Queue::assertPushed(RunDataSourceImportJob::class, function (RunDataSourceImportJob $job) use ($source): bool {
         return $job->dataSourceId === $source->id && $job->userId === $this->admin->id;
@@ -187,7 +187,7 @@ it('dispatches an import job from the table row action', function (): void {
 
     Livewire::test(ListDataSources::class)
         ->callAction(TestAction::make('run_import')->table($source))
-        ->assertNotified('Import queued');
+        ->assertNotified('Import Queued');
 
     Queue::assertPushed(RunDataSourceImportJob::class, fn (RunDataSourceImportJob $job): bool => $job->dataSourceId === $source->id);
 });
@@ -469,7 +469,7 @@ it('can test the database connection before the source is created', function ():
             'settings.db_database' => ':memory:',
         ])
         ->callAction(TestAction::make('test_db_connection')->schemaComponent('database_connection'))
-        ->assertNotified('Connection successful');
+        ->assertNotified('Connection Successful');
 });
 
 it('reports a failed connection test before the source is created', function (): void {
@@ -483,7 +483,7 @@ it('reports a failed connection test before the source is created', function ():
             'settings.db_database' => '/nonexistent/path/db.sqlite',
         ])
         ->callAction(TestAction::make('test_db_connection')->schemaComponent('database_connection'))
-        ->assertNotified('Connection failed');
+        ->assertNotified('Connection Failed');
 });
 
 it('fails a connection test against an unreachable host quickly instead of hanging', function (): void {
@@ -503,7 +503,7 @@ it('fails a connection test against an unreachable host quickly instead of hangi
             'settings.db_password' => '1234',
         ])
         ->callAction(TestAction::make('test_db_connection')->schemaComponent('database_connection'))
-        ->assertNotified('Connection failed');
+        ->assertNotified('Connection Failed');
 
     // Regression guard: PDO/mysqlnd's own connect timeout doesn't reliably bound
     // an unreachable host — it's been observed to hang past a minute, long enough
@@ -603,7 +603,7 @@ it('synchronizes Shopify locations from the edit action', function (): void {
 
     Livewire::test(EditDataSource::class, ['record' => $source->id])
         ->callAction('sync_shopify_locations')
-        ->assertNotified('Shopify locations synchronized');
+        ->assertNotified('Shopify Locations Synchronized');
 
     expect($source->locations()->first()->name)->toBe('Main Warehouse');
 });
@@ -643,7 +643,7 @@ it('reports packed shipments with null locations when a Shopify mapping exists',
     expect($sourceLocation->refresh()->location_id)->toBe(Location::getDefault()->id)
         ->and($shipment->refresh()->location_id)->toBeNull();
 
-    $component->assertNotified('Packed shipments preserved');
+    $component->assertNotified('Packed Shipments Preserved');
 });
 
 it('routes db_password to secret_settings on create', function (): void {
@@ -1001,7 +1001,7 @@ it('refreshes Amazon marketplaces from the edit page', function (): void {
 
     Livewire::test(EditDataSource::class, ['record' => $source->id])
         ->callAction('amazon_refresh_marketplaces')
-        ->assertNotified('Amazon marketplaces refreshed')
+        ->assertNotified('Amazon Marketplaces Refreshed')
         ->assertFormSet(['settings.marketplace_ids' => ['ATVPDKIKX0DER']]);
 
     expect($source->fresh()->settings['marketplace_ids'])->toBe(['ATVPDKIKX0DER']);

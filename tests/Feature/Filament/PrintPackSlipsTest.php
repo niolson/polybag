@@ -75,7 +75,7 @@ it('prints the next N, and the Shipments leave the list only once the receipt is
     $shipments = collect(range(3, 1))->map(fn (int $days): Shipment => Shipment::factory()->create(['created_at' => now()->subDays($days)]));
 
     $page = Livewire::test(PrintPackSlips::class)
-        ->assertActionHasLabel('printNext', 'Print next 2')
+        ->assertActionHasLabel('printNext', 'Print Next 2')
         ->callAction('printNext')
         ->assertDispatched('print-pack-slips');
 
@@ -98,7 +98,7 @@ it('remembers the batch size per user', function (): void {
     Livewire::test(PrintPackSlips::class)
         ->callAction('batchSize', data: ['pack_slip_batch_size' => 40])
         ->assertHasNoActionErrors()
-        ->assertActionHasLabel('printNext', 'Print next 40');
+        ->assertActionHasLabel('printNext', 'Print Next 40');
 
     expect($this->shipper->fresh()->pack_slip_batch_size)->toBe(40)
         ->and($other->fresh()->pack_slip_batch_size)->toBe(25);
@@ -226,7 +226,7 @@ it('says so when there is nothing to print', function (): void {
     Livewire::test(PrintPackSlips::class)
         ->callAction('printNext')
         ->assertNotDispatched('print-pack-slips')
-        ->assertNotified('No Pack Slips To Print');
+        ->assertNotified('No Pack Slips to Print');
 });
 
 /**
@@ -370,7 +370,7 @@ it('prints nothing from Print next N when the table search matches no Shipments'
         ->searchTable('NO-MATCH')
         ->callAction('printNext')
         ->assertNotDispatched('print-pack-slips')
-        ->assertNotified('No Pack Slips To Print');
+        ->assertNotified('No Pack Slips to Print');
 });
 
 it('honors a search for "0" in both the table and Print next N', function (): void {

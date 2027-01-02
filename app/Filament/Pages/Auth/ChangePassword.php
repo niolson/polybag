@@ -86,7 +86,7 @@ class ChangePassword extends Page implements HasForms
 
         Notification::make()
             ->success()
-            ->title('Password changed successfully.')
+            ->title('Password Changed')
             ->send();
 
         $this->redirect('/');

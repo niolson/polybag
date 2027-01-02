@@ -214,7 +214,7 @@ class Login extends BaseLogin
             $this->clearSsoMfaChallenge();
 
             throw ValidationException::withMessages([
-                'data.login' => 'Your sign-in session changed. Please sign in again.',
+                'data.login' => 'Your sign-in session changed. Sign in again.',
             ]);
         }
 
@@ -224,7 +224,7 @@ class Login extends BaseLogin
             $this->clearSsoMfaChallenge();
 
             throw ValidationException::withMessages([
-                'data.login' => 'Your sign-in session expired. Please sign in again.',
+                'data.login' => 'Your sign-in session expired. Sign in again.',
             ]);
         }
 

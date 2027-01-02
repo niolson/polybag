@@ -145,7 +145,7 @@ class CreateDataSource extends CreateRecord
         } catch (RuntimeException $e) {
             Notification::make()
                 ->danger()
-                ->title('Cannot connect '.self::PROVIDER_NAMES[$provider])
+                ->title('Cannot Connect '.self::PROVIDER_NAMES[$provider])
                 ->body($e->getMessage())
                 ->send();
 
@@ -173,7 +173,7 @@ class CreateDataSource extends CreateRecord
         $message = 'Amazon SP-API connections give access to customer PII, so Multi-Factor Authentication must be required for all users before this connection can be active. Enable it in App Settings → Security first.';
 
         Notification::make()
-            ->title('Multi-Factor Authentication required')
+            ->title('Multi-Factor Authentication Required')
             ->body($message)
             ->danger()
             ->send();

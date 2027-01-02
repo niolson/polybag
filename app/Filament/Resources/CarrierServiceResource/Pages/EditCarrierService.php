@@ -24,7 +24,7 @@ class EditCarrierService extends EditRecord
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()
-                            ->title('Cannot delete carrier service')
+                            ->title('Cannot Delete Carrier Service')
                             ->body("The shipping rule {$rule->describe()} names this service. Change the rule, or deactivate the service instead.")
                             ->danger()
                             ->send();
@@ -40,7 +40,7 @@ class EditCarrierService extends EditRecord
 
                     if ($mapping instanceof SourceServiceMapping) {
                         Notification::make()
-                            ->title('Cannot delete carrier service')
+                            ->title('Cannot Delete Carrier Service')
                             ->body("A {$mapping->source_kind->label()} service is mapped to this service. Unmap it on Map Amazon Services, or deactivate the service instead.")
                             ->danger()
                             ->send();

@@ -123,18 +123,18 @@ class UnmappedObservedServices extends Page implements HasTable
                     ->boolean()
                     ->state(fn (ObservedService $record): bool => $record->hasBeenEligible()),
                 Tables\Columns\TextColumn::make('observation_count')
-                    ->label('Times seen')
+                    ->label('Times Seen')
                     ->numeric()
                     ->sortable()
                     ->summarize(
                         Tables\Columns\Summarizers\Sum::make()->label('Observations'),
                     ),
                 Tables\Columns\TextColumn::make('last_seen_at')
-                    ->label('Last seen')
+                    ->label('Last Seen')
                     ->dateTime('M j, Y g:i A', timezone: Location::timezone())
                     ->sortable(),
                 Tables\Columns\TextColumn::make('mappedCarrierService.name')
-                    ->label('Mapped to')
+                    ->label('Mapped To')
                     ->description(fn (ObservedService $record): ?string => $record->mappedCarrierService?->carrier?->label())
                     ->placeholder('Unmapped'),
             ])
@@ -200,12 +200,12 @@ class UnmappedObservedServices extends Page implements HasTable
                     }),
 
                 Actions\Action::make('author')
-                    ->label('Author service')
+                    ->label('Author Service')
                     ->icon('heroicon-o-plus-circle')
                     ->color('gray')
-                    ->modalHeading('Author a carrier service')
+                    ->modalHeading('Author a Carrier Service')
                     ->modalDescription('For a service the catalog has no row for. This creates a real Carrier Service — and, if you create one, a real Carrier — which then behaves like any other authored configuration.')
-                    ->modalSubmitActionLabel('Create and map')
+                    ->modalSubmitActionLabel('Create and Map')
                     // Aliasing onto an existing service is a manager's job; minting
                     // catalog identities is not, and CarrierServicePolicy already
                     // says so for the resource that does it the ordinary way.
@@ -219,7 +219,7 @@ class UnmappedObservedServices extends Page implements HasTable
                             ->required()
                             ->createOptionForm([
                                 Forms\Components\TextInput::make('name')
-                                    ->label('Carrier name')
+                                    ->label('Carrier Name')
                                     ->required()
                                     ->maxLength(255),
                             ])
@@ -229,20 +229,20 @@ class UnmappedObservedServices extends Page implements HasTable
                             ])->getKey())
                             ->helperText('No row for this carrier? Create one — this is catalog authorship, not discovery.'),
                         Forms\Components\TextInput::make('service_code')
-                            ->label('Service code')
+                            ->label('Service Code')
                             ->default(fn (ObservedService $record): string => $record->external_service_id)
                             ->required()
                             ->maxLength(255),
                         Forms\Components\TextInput::make('name')
-                            ->label('Service name')
+                            ->label('Service Name')
                             ->default(fn (ObservedService $record): string => $record->external_service_name ?? $record->external_service_id)
                             ->required()
                             ->maxLength(255),
                         Forms\Components\Toggle::make('can_ship_to_po_boxes')
-                            ->label('Can ship to PO Boxes')
+                            ->label('Can Ship to PO Boxes')
                             ->default(false),
                         Forms\Components\Toggle::make('can_ship_to_military_addresses')
-                            ->label('Can ship to military addresses')
+                            ->label('Can Ship to Military Addresses')
                             ->default(false),
                     ])
                     ->action(function (ObservedService $record, array $data, Actions\Action $action): void {

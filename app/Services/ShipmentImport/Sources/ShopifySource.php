@@ -1927,7 +1927,7 @@ class ShopifySource implements ClosesRecordsClosedAtSource, DataSourceInterface,
 
         if (empty($fulfillmentOrderId)) {
             throw new PermanentExportException(
-                "Cannot export package for shipment {$shipmentReference}: no fulfillment order ID in metadata."
+                "Cannot export package for shipment {$shipmentReference}: no Shopify fulfillment order ID on the shipment. Re-import the order."
             );
         }
 

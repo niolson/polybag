@@ -120,10 +120,10 @@ class VoidedLabelsReport extends Page implements HasTable
                     // none, and the sum leaves it out, so the gap is counted.
                     ->summarize([
                         Count::make()->label('Labels'),
-                        Sum::make()->money('USD')->label('Reported postage'),
+                        Sum::make()->money('USD')->label('Reported Postage'),
                         Count::make()
                             ->query(fn (QueryBuilder $query): QueryBuilder => $query->whereNull('cost'))
-                            ->label('Postage not reported'),
+                            ->label('Postage Not Reported'),
                     ])
                     ->sortable(query: fn (Builder $query, string $direction): Builder => $query->orderBy('package_labels.cost', $direction)),
                 Tables\Columns\TextColumn::make('voidedBy.name')

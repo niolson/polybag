@@ -100,7 +100,7 @@ it('records a void from the packages table without asking the postage source', f
 
     Livewire::test(ListPackages::class)
         ->callAction(TestAction::make('recordVoid')->table($package))
-        ->assertNotified('Void recorded');
+        ->assertNotified('Void Recorded');
 
     expect($package->fresh()->status)->toBe(PackageStatus::Unshipped)
         ->and($package->labels()->sole()->void_reason)->toBe(VoidReason::Recorded);

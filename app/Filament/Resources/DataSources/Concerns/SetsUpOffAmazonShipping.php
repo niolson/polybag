@@ -21,7 +21,7 @@ trait SetsUpOffAmazonShipping
         if (! $source->ensureDefaultOffAmazonShippingScope()) {
             Notification::make()
                 ->warning()
-                ->title('No assignment for Amazon Shipping')
+                ->title('No Assignment for Amazon Shipping')
                 ->body($source->client_id === null
                     ? 'Another connection already ships orders from other channels for all clients and locations. Add an assignment to say which orders this connection ships.'
                     : 'Another connection already ships this client\'s orders from other channels. Add an assignment to say which of its orders this connection ships.')
@@ -37,9 +37,9 @@ trait SetsUpOffAmazonShipping
         $notification = Notification::make()->body($result->message);
 
         match ($result->status) {
-            OffAmazonShippingStatus::Enabled => $notification->success()->title('Amazon Shipping is enabled'),
-            OffAmazonShippingStatus::NotSetUp => $notification->warning()->title('Amazon Shipping is not set up on this account')->persistent(),
-            OffAmazonShippingStatus::Unknown => $notification->warning()->title('Amazon Shipping account not checked')->persistent(),
+            OffAmazonShippingStatus::Enabled => $notification->success()->title('Amazon Shipping Enabled'),
+            OffAmazonShippingStatus::NotSetUp => $notification->warning()->title('Amazon Shipping Not Set Up')->persistent(),
+            OffAmazonShippingStatus::Unknown => $notification->warning()->title('Amazon Shipping Account Not Checked')->persistent(),
         };
 
         $notification->send();

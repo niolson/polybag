@@ -114,9 +114,9 @@ class PickBatchShipmentsRelationManager extends RelationManager
 
                         if ($allPicked) {
                             app(PickBatchService::class)->complete($batch);
-                            Notification::make()->success()->title('All items picked — batch completed.')->send();
+                            Notification::make()->success()->title('All Items Picked — Batch Completed')->send();
                         } else {
-                            Notification::make()->success()->title(($record->tote_code ?? $record->shipment->shipment_reference ?? 'Shipment').' marked picked.')->send();
+                            Notification::make()->success()->title(($record->tote_code ?? $record->shipment->shipment_reference ?? 'Shipment').' Marked Picked')->send();
                         }
 
                         $this->dispatch('pick-batch-updated');

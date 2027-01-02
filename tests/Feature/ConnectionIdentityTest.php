@@ -212,7 +212,7 @@ it('keeps the grant but makes a new connection inactive when another active one 
 
     $response->assertRedirect(route('filament.app.resources.data-sources.edit', $new->id))
         ->assertSessionHas('oauth_notification.status', 'warning')
-        ->assertSessionHas('oauth_notification.title', 'Amazon connected, but this connection was made inactive.')
+        ->assertSessionHas('oauth_notification.title', 'Amazon Connected — Saved Inactive')
         ->assertSessionHas('oauth_notification.body', 'Another active connection, Seller Main, already reads this seller account. Add marketplaces to it instead. Delete this connection, or deactivate the other one.')
         ->assertSessionMissing('offer_product_catalog_sync');
 
@@ -255,7 +255,7 @@ it('says a connection that was already inactive stays inactive', function (): vo
     Saloon::fake([]);
 
     receiveAmazonGrant($this, $inactive, 'A1SELLER')
-        ->assertSessionHas('oauth_notification.title', 'Amazon connected, but this connection stays inactive.');
+        ->assertSessionHas('oauth_notification.title', 'Amazon Connected — Stays Inactive');
 
     expect($inactive->fresh()->active)->toBeFalse();
 });
@@ -266,7 +266,7 @@ it('connects normally when only an inactive connection holds the seller', functi
     Saloon::fake([GetMarketplaceParticipations::class => MockResponse::make(['payload' => []])]);
 
     receiveAmazonGrant($this, $new, 'A1SELLER')
-        ->assertSessionHas('oauth_notification.title', 'Amazon connected, but no supported marketplaces were found.');
+        ->assertSessionHas('oauth_notification.title', 'Amazon Connected — No Supported Marketplaces');
 
     expect($new->fresh()->active)->toBeTrue();
     Saloon::assertSent(GetMarketplaceParticipations::class);
@@ -298,7 +298,7 @@ it('warns how many open shipments a removed marketplace leaves, and leaves them 
         ->fillForm(['settings.marketplace_ids' => ['ATVPDKIKX0DER']])
         ->call('save')
         ->assertHasNoFormErrors()
-        ->assertNotified('2 open shipments from a removed marketplace');
+        ->assertNotified('2 Open Shipments From a Removed Marketplace');
 
     expect($connection->fresh()->amazonMarketplaceIds())->toBe(['ATVPDKIKX0DER'])
         ->and($openInCanada->every(fn (Shipment $shipment): bool => $shipment->fresh()->status === ShipmentStatus::Open))->toBeTrue();

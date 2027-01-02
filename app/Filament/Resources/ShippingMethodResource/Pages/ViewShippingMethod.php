@@ -21,7 +21,7 @@ class ViewShippingMethod extends ViewRecord
     {
         return [
             Action::make('testRules')
-                ->label('Test rules')
+                ->label('Test Rules')
                 ->icon(Heroicon::OutlinedBeaker)
                 ->color('gray')
                 ->url(fn (): string => TestShippingRules::getUrl(['shipping_method_id' => $this->getRecord()->getKey()]))

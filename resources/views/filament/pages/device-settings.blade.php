@@ -503,7 +503,7 @@
                     console.error('QZ Tray error:', error);
 
                     if (error.message && error.message.includes('Unable to connect')) {
-                        updateQzStatus(false, 'QZ Tray not running. Please install and start QZ Tray.');
+                        updateQzStatus(false, 'QZ Tray not running. Install and start QZ Tray.');
                     } else {
                         console.error('QZ connection error:', error);
                         updateQzStatus(false, 'Could not reach the label printing app. Check that it is running, then try again.');

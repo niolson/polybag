@@ -277,7 +277,7 @@ describe('Scan & Pack', function (): void {
         $shipment->forceFill(['on_hold' => false, 'hold_reason' => null])->save();
 
         $page->callMountedAction()
-            ->assertNotified('Nothing to release')
+            ->assertNotified('Nothing to Release')
             ->assertDispatched('pack-floor-block-updated', blocked: false, title: null, message: null)
             ->assertDontSeeHtml('data-testid="shipment-floor-block"');
     });
@@ -292,7 +292,7 @@ describe('Scan & Pack', function (): void {
         $shipment->forceFill(['status' => ShipmentStatus::Cancelled])->save();
 
         $page->callMountedAction()
-            ->assertNotified('Nothing to release')
+            ->assertNotified('Nothing to Release')
             ->assertNotDispatched('pack-floor-block-updated');
     });
 
@@ -480,7 +480,7 @@ describe('Ship', function (): void {
         $package->shipment->forceFill(['on_hold' => false, 'hold_reason' => null])->save();
 
         $page->callMountedAction()
-            ->assertNotified('Nothing to release')
+            ->assertNotified('Nothing to Release')
             ->assertDontSeeHtml('data-testid="rates-held"');
 
         expect($page->get('rateOptions'))->toHaveCount(1);

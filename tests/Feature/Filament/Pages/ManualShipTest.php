@@ -252,7 +252,7 @@ it('auto ships nothing while the label printer is reported offline', function ()
             'length' => 6,
         ])
         ->call('ship')
-        ->assertNotified('Label printer is offline')
+        ->assertNotified('Label Printer Is Offline')
         ->assertNoRedirect();
 
     // Refused before anything was made, so the form can simply be submitted again.

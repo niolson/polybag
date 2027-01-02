@@ -51,7 +51,7 @@ class OAuthService
             return null;
         }
 
-        return "Guided OAuth needs the hosted OAuth broker, which is not configured. {$alternative} See docs/self-hosting.md.";
+        return "Guided OAuth is not available on this installation. {$alternative} See docs/self-hosting.md.";
     }
 
     /**
@@ -265,11 +265,11 @@ class OAuthService
             $sellingPartnerId = $data['extra']['selling_partner_id'] ?? null;
 
             if (empty($refreshToken)) {
-                throw new RuntimeException('No Amazon refresh token received from broker.');
+                throw new RuntimeException('No Amazon refresh token was returned. Start the connection again.');
             }
 
             if (empty($sellingPartnerId)) {
-                throw new RuntimeException('No Amazon selling partner ID received from broker.');
+                throw new RuntimeException('No Amazon selling partner ID was returned. Start the connection again.');
             }
 
             $importSource->mergeSecret('refresh_token', $refreshToken);
@@ -278,7 +278,7 @@ class OAuthService
             $accessToken = $data['access_token'] ?? null;
 
             if (empty($accessToken)) {
-                throw new RuntimeException('No access token received from broker.');
+                throw new RuntimeException('No access token was returned. Start the connection again.');
             }
 
             $importSource->mergeSecret('oauth_access_token', $accessToken);
@@ -439,7 +439,7 @@ class OAuthService
 
         $accessToken = $data['access_token'] ?? null;
         if (empty($accessToken)) {
-            throw new RuntimeException('No access token received from broker.');
+            throw new RuntimeException('No access token was returned. Start connecting the account again.');
         }
 
         $account->mergeSecret('oauth_token', $accessToken);
@@ -478,12 +478,12 @@ class OAuthService
         $refreshToken = $account->secret('refresh_token');
 
         if (empty($refreshToken)) {
-            throw new RuntimeException("No refresh token stored for account {$account->id}. Please reconnect.");
+            throw new RuntimeException("No refresh token stored for account {$account->id}. Reconnect it.");
         }
 
         $refreshExpiresAt = $account->secret('refresh_token_expires_at');
         if ($refreshExpiresAt && now()->greaterThan($refreshExpiresAt)) {
-            throw new RuntimeException("Refresh token expired for account {$account->id}. Please reconnect.");
+            throw new RuntimeException("Refresh token expired for account {$account->id}. Reconnect it.");
         }
 
         $data = $this->refreshToken($providerKey, $refreshToken);

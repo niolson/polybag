@@ -106,7 +106,7 @@ class ViewLabelBatch extends ViewRecord
                 ->icon('heroicon-o-printer')
                 ->color('gray')
                 ->requiresConfirmation()
-                ->modalHeading('Reprint every label in this batch')
+                ->modalHeading('Reprint Every Label in This Batch')
                 ->modalDescription(fn (): string => 'This reprints all '.$this->record->printableItems()->count()
                     .' labels, including ones already printed.')
                 ->visible(fn (): bool => $this->record->isComplete() && $this->record->printedCount() > 0)

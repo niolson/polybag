@@ -268,7 +268,7 @@ class PrintPackSlips extends Page implements HasTable
             ->deferFilters(false)
             ->toolbarActions([
                 BulkAction::make('printSelected')
-                    ->label('Print selected')
+                    ->label('Print Selected')
                     ->icon('heroicon-o-printer')
                     ->visible(fn (): bool => $this->activeTab() === PackSlipQueueTab::NotPrinted)
                     ->action(fn (EloquentCollection $records) => $this->print(
@@ -293,7 +293,7 @@ class PrintPackSlips extends Page implements HasTable
                         $run = app(PackSlipQueue::class)->run($records->modelKeys());
 
                         if ($run->count() === 0) {
-                            Notification::make()->warning()->title('No Pack Slips To Print')->send();
+                            Notification::make()->warning()->title('No Pack Slips to Print')->send();
 
                             return;
                         }
@@ -307,7 +307,7 @@ class PrintPackSlips extends Page implements HasTable
                             ->body('Mark them as printed there once they are on paper.')
                             ->actions([
                                 Action::make('open')
-                                    ->label('Open again')
+                                    ->label('Open Again')
                                     ->url($url, shouldOpenInNewTab: true),
                             ])
                             ->send();
@@ -328,22 +328,22 @@ class PrintPackSlips extends Page implements HasTable
     {
         return [
             Action::make('printNext')
-                ->label(fn (): string => 'Print next '.$this->user()->pack_slip_batch_size)
+                ->label(fn (): string => 'Print Next '.$this->user()->pack_slip_batch_size)
                 ->icon('heroicon-o-printer')
                 ->hidden(fn (): bool => $this->activeTab() === PackSlipQueueTab::Printed)
                 ->action(fn () => $this->print(app(PackSlipQueue::class)->run(
                     app(PackSlipQueue::class)->next($this->user()->pack_slip_batch_size, $this->queueFilters()),
                 ))),
             Action::make('batchSize')
-                ->label('Batch size')
+                ->label('Batch Size')
                 ->icon('heroicon-o-adjustments-horizontal')
                 ->color('gray')
                 ->hidden(fn (): bool => $this->activeTab() === PackSlipQueueTab::Printed)
                 ->fillForm(fn (): array => ['pack_slip_batch_size' => $this->user()->pack_slip_batch_size])
                 ->schema([
                     TextInput::make('pack_slip_batch_size')
-                        ->label('Batch size')
-                        ->helperText('How many pack slips "Print next" takes. Remembered for you.')
+                        ->label('Batch Size')
+                        ->helperText('How many pack slips "Print Next" takes. Remembered for you.')
                         ->integer()
                         ->minValue(1)
                         ->maxValue(1000)
@@ -359,7 +359,7 @@ class PrintPackSlips extends Page implements HasTable
     private function print(PackSlipRun $run): void
     {
         if ($run->count() === 0) {
-            Notification::make()->warning()->title('No Pack Slips To Print')->send();
+            Notification::make()->warning()->title('No Pack Slips to Print')->send();
 
             return;
         }

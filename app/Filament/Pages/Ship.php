@@ -456,7 +456,7 @@ class Ship extends Page
         try {
             $options = $this->prepareCachedRates();
         } catch (LockTimeoutException) {
-            $this->notifyWarning('Rates Are Being Refreshed', 'Please wait a moment and try again.');
+            $this->notifyWarning('Rates Are Being Refreshed', 'Wait a moment and try again.');
 
             return;
         }
@@ -466,11 +466,11 @@ class Ship extends Page
         }
 
         foreach ($options->exclusions as $exclusion) {
-            $this->notifyWarning($exclusion['carrier'].' excluded', $exclusion['reason']);
+            $this->notifyWarning($exclusion['carrier'].' Excluded', $exclusion['reason']);
         }
 
         if ($this->showsCannedAmazonRates($options)) {
-            $this->notifyWarning('Amazon sandbox rates', self::CANNED_AMAZON_RATES_NOTICE);
+            $this->notifyWarning('Amazon Sandbox Rates', self::CANNED_AMAZON_RATES_NOTICE);
         }
 
         $this->applyRateOptions($options);
@@ -709,7 +709,7 @@ class Ship extends Page
         if (! $this->takeRateRefresh()) {
             $this->notifyWarning(
                 'Slow Down',
-                'Too many rate refreshes. Please wait '.RateLimiter::availableIn($this->rateRefreshThrottleKey()).'s and try again.',
+                'Too many rate refreshes. Wait '.RateLimiter::availableIn($this->rateRefreshThrottleKey()).'s and try again.',
             );
 
             return;
@@ -725,7 +725,7 @@ class Ship extends Page
         try {
             $options = $this->prepareCachedRates();
         } catch (LockTimeoutException) {
-            $this->notifyWarning('Rates Are Being Refreshed', 'Please wait a moment and try again.');
+            $this->notifyWarning('Rates Are Being Refreshed', 'Wait a moment and try again.');
 
             return;
         }
@@ -932,7 +932,7 @@ class Ship extends Page
         }
 
         if (! $blindOffer && ($this->selectedRateIndex === null || ! isset($this->rateOptions[$this->selectedRateIndex]))) {
-            $this->notifyError('No Rate Selected', 'Please select a shipping rate.');
+            $this->notifyError('No Rate Selected', 'Select a shipping rate.');
 
             return;
         }
@@ -998,7 +998,7 @@ class Ship extends Page
 
             $this->purchaseError = [
                 'title' => $result->title ?? 'Shipping Error',
-                'message' => $result->message ?? 'An unexpected error occurred. Please try again.',
+                'message' => $result->message ?? 'An unexpected error occurred. Try again.',
             ];
             $this->notifyError($this->purchaseError['title'], $this->purchaseError['message']);
             // A label bought but not recorded is also sent to the bell; show it now, not at the next poll.

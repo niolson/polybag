@@ -47,7 +47,7 @@ class ShippingMethodResource extends Resource
                     ->columns(2)
                     ->schema([
                         Forms\Components\TextInput::make('commitment_days')
-                            ->label('Default delivery commitment')
+                            ->label('Default Delivery Commitment')
                             ->numeric()
                             ->minValue(1)
                             ->suffix('business days')
@@ -58,7 +58,7 @@ class ShippingMethodResource extends Resource
                         // on-time rate always outranks a late one whenever
                         // there is a due-by date (RateSelector::classify()).
                         Forms\Components\Radio::make('excludes_late_rates')
-                            ->label('If no rate arrives on time (automation)')
+                            ->label('If No Rate Arrives on Time (Automation)')
                             ->boolean(
                                 trueLabel: 'Leave for a person to ship',
                                 falseLabel: 'Buy the cheapest late rate',
@@ -101,7 +101,7 @@ class ShippingMethodResource extends Resource
                 Tables\Columns\TextColumn::make('name')
                     ->searchable(),
                 Tables\Columns\TextColumn::make('commitment_days')
-                    ->label('Delivery commitment (business days)')
+                    ->label('Delivery Commitment (Business Days)')
                     ->numeric()
                     ->sortable(),
                 Tables\Columns\IconColumn::make('active')

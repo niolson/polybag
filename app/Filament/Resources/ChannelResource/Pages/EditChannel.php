@@ -19,7 +19,7 @@ class EditChannel extends EditRecord
                 ->before(function (Actions\DeleteAction $action): void {
                     if (Shipment::where('channel_id', $this->record->id)->exists()) {
                         Notification::make()
-                            ->title('Cannot delete channel')
+                            ->title('Cannot Delete Channel')
                             ->body('This channel is referenced by existing shipments.')
                             ->danger()
                             ->send();

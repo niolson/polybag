@@ -120,7 +120,7 @@ class ViewPickBatch extends ViewRecord
                 ->action(function (): void {
                     app(PickBatchService::class)->complete($this->record);
 
-                    Notification::make()->success()->title('Batch marked as picked.')->send();
+                    Notification::make()->success()->title('Batch Marked as Picked')->send();
 
                     $this->record->refresh();
                     $this->dispatch('pick-batch-updated');
@@ -138,7 +138,7 @@ class ViewPickBatch extends ViewRecord
                 ->action(function (): void {
                     app(PickBatchService::class)->cancel($this->record);
 
-                    Notification::make()->success()->title('Pick batch cancelled.')->send();
+                    Notification::make()->success()->title('Pick Batch Cancelled')->send();
 
                     $this->record->refresh();
                     $this->dispatch('pick-batch-updated');

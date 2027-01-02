@@ -582,7 +582,7 @@ class ShipmentResource extends Resource
                                 ),
                                 // Read and removed by EditShipment before the save (`shipment-holds/04`).
                                 Forms\Components\Checkbox::make('release_hold_after_saving')
-                                    ->label('Release hold after saving')
+                                    ->label('Release Hold After Saving')
                                     ->default(true)
                                     ->visible(fn (?Shipment $record): bool => $record?->hasActiveHold() === true
                                         && (auth()->user()?->can('hold', $record) ?? false))
@@ -1034,7 +1034,7 @@ class ShipmentResource extends Resource
                     ->action(function (Collection $records, array $data): void {
                         if ($records->count() > 100) {
                             Notification::make()
-                                ->title('Too many shipments selected')
+                                ->title('Too Many Shipments Selected')
                                 ->body('Batch Ship is limited to 100 shipments at a time. You selected '.$records->count().'.')
                                 ->danger()
                                 ->send();
@@ -1048,7 +1048,7 @@ class ShipmentResource extends Resource
 
                         if ($validation->allIneligible()) {
                             Notification::make()
-                                ->title('No eligible shipments')
+                                ->title('No Eligible Shipments')
                                 ->body('None of the selected shipments are eligible for batch shipping.')
                                 ->danger()
                                 ->send();
@@ -1072,7 +1072,7 @@ class ShipmentResource extends Resource
                         if ($skipped->isNotEmpty()) {
                             $skippedCount = $skipped->count();
                             Notification::make()
-                                ->title("{$skippedCount} shipment(s) skipped")
+                                ->title("{$skippedCount} ".str('Shipment')->plural($skippedCount).' Skipped')
                                 ->body($skipped->map(fn ($item): string => "{$item['shipment']->shipment_reference}: {$item['reason']}")->join("\n"))
                                 ->warning()
                                 ->persistent()
@@ -1113,7 +1113,7 @@ class ShipmentResource extends Resource
                         } catch (DomainException $exception) {
                             Notification::make()
                                 ->warning()
-                                ->title('Select shipments for one client')
+                                ->title('Select Shipments for One Client')
                                 ->body($exception->getMessage())
                                 ->send();
 
@@ -1123,7 +1123,7 @@ class ShipmentResource extends Resource
                         if ($batch === null) {
                             Notification::make()
                                 ->warning()
-                                ->title('No eligible shipments')
+                                ->title('No Eligible Shipments')
                                 ->body($keptOffFloor > 0
                                     ? "{$keptOffFloor} ".str('shipment')->plural($keptOffFloor).' on hold or awaiting address validation. Release them to pick them.'
                                     : 'Only open shipments with pending picking status that are not on hold or awaiting address validation can be added to a pick batch.')
@@ -1135,7 +1135,7 @@ class ShipmentResource extends Resource
                         if ($keptOffFloor > 0) {
                             Notification::make()
                                 ->warning()
-                                ->title("{$keptOffFloor} ".str('shipment')->plural($keptOffFloor).' left out')
+                                ->title("{$keptOffFloor} ".str('Shipment')->plural($keptOffFloor).' Left Out')
                                 ->body('On hold or awaiting address validation. Release them to pick them.')
                                 ->send();
                         }

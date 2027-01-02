@@ -328,7 +328,7 @@ class ProductResource extends Resource
     private static function markMediaBulkAction(bool $isMedia): Actions\BulkAction
     {
         return Actions\BulkAction::make($isMedia ? 'mark-media' : 'mark-not-media')
-            ->label($isMedia ? 'Mark as media' : 'Mark as not media')
+            ->label($isMedia ? 'Mark as Media' : 'Mark as Not Media')
             ->icon($isMedia ? 'heroicon-o-book-open' : 'heroicon-o-x-circle')
             ->requiresConfirmation()
             ->modalDescription($isMedia
@@ -336,7 +336,7 @@ class ProductResource extends Resource
                 : 'Packages containing these products will no longer be offered USPS Media Mail.')
             ->authorizeIndividualRecords('update')
             ->action(fn (Collection $records) => $records->each->update(['is_media' => $isMedia]))
-            ->successNotificationTitle($isMedia ? 'Marked as media' : 'Marked as not media')
+            ->successNotificationTitle($isMedia ? 'Marked as Media' : 'Marked as Not Media')
             ->deselectRecordsAfterCompletion();
     }
 

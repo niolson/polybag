@@ -980,8 +980,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
 
             if (! $response->successful()) {
                 return TrackShipmentResponse::failure(
-                    collect($response->json('errors', []))->pluck('message')->filter()->join(' ')
-                    ?: 'FedEx tracking request failed.',
+                    'FedEx could not return tracking right now. Try again in a moment.',
                     ['raw' => $response->json()],
                 );
             }
@@ -1037,7 +1036,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
                 'error' => $e->getMessage(),
             ]);
 
-            return TrackShipmentResponse::failure('Unable to fetch FedEx tracking information.');
+            return TrackShipmentResponse::failure('Could not reach FedEx. Try again in a moment.');
         }
     }
 

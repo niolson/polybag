@@ -79,7 +79,7 @@ it('refuses to delete a mapped service with a message naming the mapping', funct
 
     Livewire::test(EditCarrierService::class, ['record' => $mapping->carrier_service_id])
         ->callAction(DeleteAction::class)
-        ->assertNotified('Cannot delete carrier service');
+        ->assertNotified('Cannot Delete Carrier Service');
 
     expect(CarrierService::whereKey($mapping->carrier_service_id)->exists())->toBeTrue();
 });
@@ -100,7 +100,7 @@ it('refuses to delete a carrier whose service a mapping names', function (): voi
 
     Livewire::test(EditCarrier::class, ['record' => $carrier->id])
         ->callAction(DeleteAction::class)
-        ->assertNotified('Cannot delete carrier');
+        ->assertNotified('Cannot Delete Carrier');
 
     expect(Carrier::whereKey($carrier->id)->exists())->toBeTrue();
 });

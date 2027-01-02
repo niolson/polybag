@@ -201,7 +201,7 @@ it('buys nothing while the label printer is reported offline, then buys once it 
         ->set('selectedRateIndex', 0)
         ->set('labelPrinterProblem', 'Zebra ZP 450 is offline')
         ->call('ship')
-        ->assertNotified('Label printer is offline')
+        ->assertNotified('Label Printer Is Offline')
         ->assertNotDispatched('print-label');
 
     expect($purchases)->toBe(0)

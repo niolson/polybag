@@ -227,7 +227,7 @@ class SetupWizard extends Page
             ->description('Define your box sizes')
             ->schema([
                 Forms\Components\Toggle::make('prepopulate_box_sizes')
-                    ->label('Load common box sizes')
+                    ->label('Load Common Box Sizes')
                     ->helperText('Adds 13 common box, poly mailer and padded mailer sizes. You can edit, deactivate or remove them later.')
                     ->default(false),
                 Forms\Components\Placeholder::make('box_size_notice')
@@ -356,7 +356,7 @@ class SetupWizard extends Page
                     ->description('Shipping methods define how orders are fulfilled (e.g. Standard Ground, Priority, Express).')
                     ->schema([
                         Forms\Components\Toggle::make('prepopulate_shipping_methods')
-                            ->label('Load recommended starter shipping methods')
+                            ->label('Load Recommended Starter Shipping Methods')
                             ->helperText('Adds a starter set of common shipping methods mapped to supported carrier services. You can edit or remove them later.')
                             ->default(false)
                             ->columnSpanFull(),
@@ -378,7 +378,7 @@ class SetupWizard extends Page
                                     ->required()
                                     ->maxLength(255),
                                 Forms\Components\TextInput::make('commitment_days')
-                                    ->label('Default delivery commitment')
+                                    ->label('Default Delivery Commitment')
                                     ->suffix('business days')
                                     ->numeric()
                                     ->nullable(),
@@ -826,8 +826,8 @@ class SetupWizard extends Page
         if (empty($boxSizes) && ! BoxSize::active()->exists()) {
             Notification::make()
                 ->info()
-                ->title('No box sizes configured')
-                ->body('You can add box sizes later under Shipping Config → Box Sizes, or enter dimensions manually when shipping.')
+                ->title('No Box Sizes Configured')
+                ->body('You can add box sizes later under Shipping Setup → Box Sizes, or enter dimensions manually when shipping.')
                 ->send();
         }
     }
@@ -1095,7 +1095,7 @@ class SetupWizard extends Page
 
         Notification::make()
             ->info()
-            ->title('Setup wizard skipped')
+            ->title('Setup Wizard Skipped')
             ->body('You can configure these settings anytime from the menus on the left.')
             ->send();
 
@@ -1115,7 +1115,7 @@ class SetupWizard extends Page
 
         Notification::make()
             ->success()
-            ->title('Setup complete!')
+            ->title('Setup Complete')
             ->body($hasIncomplete
                 ? 'Activate your carrier accounts to start shipping.'
                 : 'Configure your printer and scale on the Workstation Settings page when ready.')

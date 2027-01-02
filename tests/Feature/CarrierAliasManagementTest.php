@@ -59,7 +59,7 @@ it('prevents deleting a carrier snapshotted by a shipped package', function (): 
 
     Livewire::test(EditCarrier::class, ['record' => $carrier->id])
         ->callAction(DeleteAction::class)
-        ->assertNotified('Cannot delete carrier');
+        ->assertNotified('Cannot Delete Carrier');
 
     expect($carrier->fresh())->not->toBeNull();
 });

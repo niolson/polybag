@@ -703,7 +703,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
         $key = $offer?->purchase_context[self::PURCHASE_CONTEXT_KEY] ?? null;
 
         if ($offer === null || ! is_string($key) || $key === '') {
-            return ShipResponse::failure('No idempotency key was recorded for the earlier purchase attempt, so USPS cannot be asked about it; settled as not bought.');
+            return ShipResponse::failure('PolyBag cannot ask USPS about the earlier attempt, so it is treated as not bought.');
         }
 
         if ($this->purchasingAccountChanged($offer)) {
@@ -873,9 +873,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
 
             if (! $response->successful()) {
                 return TrackShipmentResponse::failure(
-                    data_get($rawResponse, 'error.message')
-                        ?? data_get($rawResponse, 'message')
-                        ?? 'USPS tracking request failed.',
+                    'USPS could not return tracking right now. Try again in a moment.',
                     ['raw' => $rawResponse],
                 );
             }
@@ -929,9 +927,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
             ]);
 
             return TrackShipmentResponse::failure(
-                data_get($rawResponse, 'error.message')
-                    ?? data_get($rawResponse, 'message')
-                    ?? 'USPS tracking request failed. Try again in a moment.',
+                'USPS could not return tracking right now. Try again in a moment.',
                 ['raw' => $rawResponse],
             );
         } catch (\Throwable $e) {
@@ -940,7 +936,7 @@ class UspsAdapter implements DeclaresSellableServices, DirectCarrierAdapter, Lim
                 'error' => $e->getMessage(),
             ]);
 
-            return TrackShipmentResponse::failure('Unable to fetch USPS tracking information.');
+            return TrackShipmentResponse::failure('Could not reach USPS. Try again in a moment.');
         }
     }
 

@@ -24,7 +24,7 @@ class EditShippingMethod extends EditRecord
             // Test rules action); keep EditRecord header actions Admin-only so
             // AuthorizationTest's per-action policy check stays intact.
             Actions\Action::make('testRules')
-                ->label('Test rules')
+                ->label('Test Rules')
                 ->icon(Heroicon::OutlinedBeaker)
                 ->color('gray')
                 ->url(fn (): string => TestShippingRules::getUrl(['shipping_method_id' => $this->getRecord()->getKey()]))
@@ -33,7 +33,7 @@ class EditShippingMethod extends EditRecord
                 ->before(function (Actions\DeleteAction $action): void {
                     if (Shipment::where('shipping_method_id', $this->record->id)->exists()) {
                         Notification::make()
-                            ->title('Cannot delete shipping method')
+                            ->title('Cannot Delete Shipping Method')
                             ->body('This shipping method is referenced by existing shipments.')
                             ->danger()
                             ->send();
@@ -49,7 +49,7 @@ class EditShippingMethod extends EditRecord
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()
-                            ->title('Cannot delete shipping method')
+                            ->title('Cannot Delete Shipping Method')
                             ->body("The shipping rule “{$rule->name}” applies only to this method. Change the rule first.")
                             ->danger()
                             ->send();

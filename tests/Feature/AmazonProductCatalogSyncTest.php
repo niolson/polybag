@@ -1053,7 +1053,7 @@ describe('the action', function (): void {
         Livewire::test(EditDataSource::class, ['record' => $dataSource->id])
             ->assertActionVisible('sync_product_catalog')
             ->callAction('sync_product_catalog')
-            ->assertNotified('Catalog sync queued');
+            ->assertNotified('Catalog Sync Queued');
 
         expect(amazonCatalogRun($dataSource)->status)->toBe(ProductCatalogSyncStatus::Running);
     });

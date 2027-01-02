@@ -94,7 +94,7 @@ it('keeps the connection and lands on its edit page when OAuth cannot start', fu
         ->fillForm(newShopifyConnection())
         ->call('create')
         ->assertHasNoFormErrors()
-        ->assertNotified('Cannot connect Shopify')
+        ->assertNotified('Cannot Connect Shopify')
         ->assertRedirect(DataSourceResource::getUrl('edit', [
             'record' => DataSource::where('name', 'Shopify Store')->firstOrFail(),
         ]));
@@ -175,7 +175,7 @@ it('says which credentials to enter without the broker', function (): void {
 
     Livewire::test(CreateDataSource::class)
         ->fillForm(newShopifyConnection())
-        ->assertSee('Guided OAuth needs the hosted OAuth broker, which is not configured.')
+        ->assertSee('Guided OAuth is not available on this installation.')
         ->assertSee('Enter the store&#039;s own Shopify app Client ID and Client Secret below.', escape: false)
         ->assertDontSee('you will be sent to Shopify')
         ->assertActionHasLabel(createFormAction('create'), 'Create');

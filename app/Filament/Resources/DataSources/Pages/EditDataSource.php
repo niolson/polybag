@@ -105,14 +105,14 @@ class EditDataSource extends EditRecord
                     default => null,
                 })
                 ->requiresConfirmation()
-                ->modalHeading('Run import now?')
+                ->modalHeading('Run Import Now?')
                 ->modalDescription('Fetch new shipments from this connection in the background. You will receive a notification when it finishes.')
                 ->action(function (): void {
                     RunDataSourceImportJob::dispatch($this->record->id, auth()->id());
 
                     Notification::make()
                         ->info()
-                        ->title('Import queued')
+                        ->title('Import Queued')
                         ->body("You'll be notified when \"{$this->record->name}\" finishes importing.")
                         ->send();
                 }),
@@ -130,7 +130,7 @@ class EditDataSource extends EditRecord
                     default => null,
                 })
                 ->requiresConfirmation()
-                ->modalHeading('Sync product catalog?')
+                ->modalHeading('Sync Product Catalog?')
                 ->modalDescription(fn (): string => $this->dataSource()->isAmazon()
                     ? 'Add every listing of this Amazon seller account, whatever its status, to Products, and update the ones already there, in the background. A listing\'s weight replaces PolyBag\'s; a listing with no weight leaves PolyBag\'s value, and a Product keeps the name it has. Afterwards, barcodes and part numbers are looked up in Amazon\'s catalog for Products missing one, and only fill blanks. Listed Products are marked active. Nothing is deleted, and nothing is written to Amazon.'
                     : 'Add every variant of this store\'s active products to Products, and update the ones already there, in the background. The store\'s weight, barcodes, part number and customs fields replace PolyBag\'s; a field blank in the store leaves PolyBag\'s value, and a Product keeps the name it has. Listed Products are marked active. Nothing is deleted, and nothing is written to the store.')
@@ -145,9 +145,9 @@ class EditDataSource extends EditRecord
                     if ($run === null) {
                         // Something may have changed since the page was drawn.
                         [$title, $body] = match (true) {
-                            ! ProductCatalogSync::writesProducts() => ['Catalog sync is off', 'Imports are now set not to create or update Products (SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS).'],
-                            ! $dataSource->syncsProductCatalog() => ['This connection cannot sync its catalog', $dataSource->productCatalogSetupMissing() ?? 'It is inactive. Activate it to sync its product catalog.'],
-                            default => ['A catalog sync is already running', 'The last run is shown under Product Catalog on this connection.'],
+                            ! ProductCatalogSync::writesProducts() => ['Catalog Sync Is Off', 'Imports are now set not to create or update Products (SHIPMENT_IMPORT_AUTO_UPDATE_PRODUCTS).'],
+                            ! $dataSource->syncsProductCatalog() => ['Connection Cannot Sync Catalog', $dataSource->productCatalogSetupMissing() ?? 'It is inactive. Activate it to sync its product catalog.'],
+                            default => ['Catalog Sync Already Running', 'The last run is shown under Product Catalog on this connection.'],
                         };
 
                         Notification::make()->warning()->title($title)->body($body)->send();
@@ -157,7 +157,7 @@ class EditDataSource extends EditRecord
 
                     Notification::make()
                         ->info()
-                        ->title('Catalog sync queued')
+                        ->title('Catalog Sync Queued')
                         ->body($run->resumedFromPage !== null
                             ? "It carries on from page {$run->resumedFromPage}, where the last sync stopped. Its progress is shown under Product Catalog on this connection."
                             : 'Its progress is shown under Product Catalog on this connection. Order imports keep running between its steps.')
@@ -181,7 +181,7 @@ class EditDataSource extends EditRecord
                     try {
                         $url = app(OAuthService::class)->initiateAuthorizationForDataSource('shopify', $this->record);
                     } catch (RuntimeException $e) {
-                        Notification::make()->danger()->title('Cannot connect Shopify')->body($e->getMessage())->send();
+                        Notification::make()->danger()->title('Cannot Connect Shopify')->body($e->getMessage())->send();
 
                         return;
                     }
@@ -197,10 +197,10 @@ class EditDataSource extends EditRecord
                 ->visible(fn (): bool => $this->record->source_type === ShopifySource::class && app(OAuthService::class)->isDataSourceConnected($this->record))
                 ->requiresConfirmation()
                 ->modalHeading('Disconnect Shopify OAuth')
-                ->modalDescription('This will remove the OAuth access token. The connection will fall back to the custom access token or client credentials flow.')
+                ->modalDescription('This removes the OAuth sign-in. The connection will fall back to the app credentials saved below, if configured.')
                 ->action(function (): void {
                     app(OAuthService::class)->disconnectDataSource('shopify', $this->record);
-                    Notification::make()->success()->title('Shopify disconnected.')->send();
+                    Notification::make()->success()->title('Shopify Disconnected')->send();
                     $this->redirect(static::getUrl(['record' => $this->record->id]));
                 }),
 
@@ -233,7 +233,7 @@ class EditDataSource extends EditRecord
                     $dataSource = $this->dataSource();
 
                     app(OAuthService::class)->disconnectDataSource('sp-api', $dataSource);
-                    Notification::make()->success()->title('Amazon disconnected.')->send();
+                    Notification::make()->success()->title('Amazon Disconnected')->send();
                     $this->redirect(static::getUrl(['record' => $dataSource->id]));
                 }),
 
@@ -254,31 +254,31 @@ class EditDataSource extends EditRecord
                     if (! $result->succeeded) {
                         Notification::make()
                             ->warning()
-                            ->title('Amazon marketplace refresh failed')
+                            ->title('Amazon Marketplace Refresh Failed')
                             ->body($result->error)
                             ->send();
                     } elseif ($result->unavailableMarketplaceIds !== []) {
                         Notification::make()
                             ->warning()
-                            ->title('Selected Amazon marketplace was not returned')
+                            ->title('Selected Amazon Marketplace Not Returned')
                             ->body('Not returned: '.AmazonMarketplace::names($result->unavailableMarketplaceIds).'. The marketplace selection was preserved. Review it before changing imports.')
                             ->send();
                     } elseif ($result->marketplaces === []) {
                         Notification::make()
                             ->warning()
-                            ->title('No supported Amazon marketplaces found')
+                            ->title('No Supported Amazon Marketplaces Found')
                             ->body('Check that the seller account is registered in a marketplace PolyBag supports, then try connecting again.')
                             ->send();
                     } elseif ($result->selectionRequired) {
                         Notification::make()
                             ->warning()
-                            ->title('Amazon marketplaces refreshed')
+                            ->title('Amazon Marketplaces Refreshed')
                             ->body('Choose its marketplaces before importing.')
                             ->send();
                     } else {
                         Notification::make()
                             ->success()
-                            ->title('Amazon marketplaces refreshed')
+                            ->title('Amazon Marketplaces Refreshed')
                             ->send();
                     }
 
@@ -302,7 +302,7 @@ class EditDataSource extends EditRecord
 
                         Notification::make()
                             ->success()
-                            ->title('Shopify locations synchronized')
+                            ->title('Shopify Locations Synchronized')
                             ->body("Found {$result['synced']} active locations; {$result['deactivated']} previously known locations marked inactive; {$result['auto_mapped']} auto-mapped.")
                             ->send();
 
@@ -310,7 +310,7 @@ class EditDataSource extends EditRecord
                     } catch (Throwable $exception) {
                         Notification::make()
                             ->danger()
-                            ->title('Shopify location sync failed')
+                            ->title('Shopify Location Sync Failed')
                             ->body($exception->getMessage())
                             ->send();
                     }
@@ -404,7 +404,7 @@ class EditDataSource extends EditRecord
         if ($preservedConflicts > 0) {
             Notification::make()
                 ->warning()
-                ->title('Packed shipments preserved')
+                ->title('Packed Shipments Preserved')
                 ->body($preservedConflicts.' '.Str::plural('shipment', $preservedConflicts).' already '.($preservedConflicts === 1 ? 'has' : 'have').' a package and '.($preservedConflicts === 1 ? 'was' : 'were').' not moved to the new mapping. Resolve open location conflicts manually; shipped history remains unchanged.')
                 ->send();
         }
@@ -438,7 +438,7 @@ class EditDataSource extends EditRecord
         if (! $dataSource->offAmazonShippingScopes()->exists()) {
             Notification::make()
                 ->warning()
-                ->title('No assignment for Amazon Shipping')
+                ->title('No Assignment for Amazon Shipping')
                 ->body('This connection offers Amazon Shipping for orders from other channels but has no assignment, so no order will use it. Add one below.')
                 ->persistent()
                 ->send();
@@ -463,7 +463,7 @@ class EditDataSource extends EditRecord
 
         Notification::make()
             ->warning()
-            ->title($open.' open '.Str::plural('shipment', $open).' from a removed marketplace')
+            ->title($open.' Open '.Str::plural('Shipment', $open).' From a Removed Marketplace')
             ->body('Orders from '.AmazonMarketplace::names($removed).' are no longer imported. Their open shipments stay open and can still be packed and shipped, but one cancelled on Amazon will not be closed here. Close those by hand.')
             ->persistent()
             ->send();
@@ -504,7 +504,7 @@ class EditDataSource extends EditRecord
         $message = 'Amazon SP-API connections give access to customer PII, so Multi-Factor Authentication must be required for all users before this connection can be active. Enable it in App Settings → Security first.';
 
         Notification::make()
-            ->title('Multi-Factor Authentication required')
+            ->title('Multi-Factor Authentication Required')
             ->body($message)
             ->danger()
             ->send();

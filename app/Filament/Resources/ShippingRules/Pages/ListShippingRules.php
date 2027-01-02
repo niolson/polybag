@@ -25,7 +25,7 @@ class ListShippingRules extends ListRecords
     {
         return [
             Action::make('testRules')
-                ->label('Test rules')
+                ->label('Test Rules')
                 ->icon(Heroicon::OutlinedBeaker)
                 ->color('gray')
                 ->url(fn (): string => TestShippingRules::getUrl())

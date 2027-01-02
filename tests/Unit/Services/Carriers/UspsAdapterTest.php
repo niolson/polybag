@@ -629,7 +629,7 @@ it('returns failure when USPS tracking API errors', function (): void {
     $response = $this->adapter->trackShipment($package);
 
     expect($response->success)->toBeFalse()
-        ->and($response->message)->toBe('Tracking number not found');
+        ->and($response->message)->toBe('USPS could not return tracking right now. Try again in a moment.');
 });
 
 it('handles non-json USPS tracking errors without crashing', function (): void {
@@ -650,7 +650,7 @@ it('handles non-json USPS tracking errors without crashing', function (): void {
     $response = $this->adapter->trackShipment($package);
 
     expect($response->success)->toBeFalse()
-        ->and($response->message)->toContain('USPS tracking request failed')
+        ->and($response->message)->toBe('USPS could not return tracking right now. Try again in a moment.')
         ->and(data_get($response->details, 'raw.body'))->toContain('Application Error');
 });
 
@@ -2786,7 +2786,7 @@ it('settles an offer spent before any key was recorded, since USPS cannot be ask
 
     expect($response)->not->toBeNull()
         ->and($response->success)->toBeFalse()
-        ->and($response->errorMessage)->toContain('cannot be asked');
+        ->and($response->errorMessage)->toContain('cannot ask USPS');
     Saloon::assertNothingSent();
 });
 

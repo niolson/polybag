@@ -19,7 +19,7 @@ class EditProduct extends EditRecord
                 ->before(function (Actions\DeleteAction $action): void {
                     if (ShipmentItem::where('product_id', $this->record->id)->exists()) {
                         Notification::make()
-                            ->title('Cannot delete product')
+                            ->title('Cannot Delete Product')
                             ->body('This product is referenced by existing shipments.')
                             ->danger()
                             ->send();

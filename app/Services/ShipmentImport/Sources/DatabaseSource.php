@@ -930,9 +930,16 @@ class DatabaseSource implements ClosesRecordsClosedAtSource, DataSourceInterface
             return;
         }
 
-        foreach (['host', 'user', 'key', 'host_key'] as $required) {
+        $sshFieldNames = [
+            'host' => 'SSH host',
+            'user' => 'SSH user',
+            'key' => 'SSH key',
+            'host_key' => 'SSH host key',
+        ];
+
+        foreach ($sshFieldNames as $required => $fieldName) {
             if (empty($sshConfig[$required])) {
-                throw new InvalidArgumentException("SSH tunnel config missing: ssh.{$required}");
+                throw new InvalidArgumentException("The SSH tunnel is missing its {$fieldName}.");
             }
         }
 

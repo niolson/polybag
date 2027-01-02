@@ -25,7 +25,7 @@ class CarrierForm
                     ->helperText('Shown in PolyBag instead of the name. Labels, exports and carrier requests keep the name.'),
                 Toggle::make('active')
                     ->default(true)
-                    ->helperText('Disabled carriers will not be used for rate shopping.'),
+                    ->helperText('Inactive carriers are not used when getting rates.'),
             ]);
     }
 }

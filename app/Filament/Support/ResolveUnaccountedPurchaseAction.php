@@ -96,7 +96,7 @@ class ResolveUnaccountedPurchaseAction
                 Forms\Components\Hidden::make('has_report_printer')->default(false),
                 View::make('filament.components.batch-ship-local-storage'),
             ])
-            ->modalHeading(fn (Package $record): string => 'Ask '.self::sourceName(self::offersFor($record)->first()).' again')
+            ->modalHeading(fn (Package $record): string => 'Ask '.self::sourceName(self::offersFor($record)->first()).' Again')
             ->modalDescription(function (Package $record): string {
                 $source = self::sourceName(self::offersFor($record)->first());
 
@@ -122,35 +122,35 @@ class ResolveUnaccountedPurchaseAction
 
                 match (true) {
                     $result === null && $labelWasVoided => Notification::make()
-                        ->title('Label was voided')
+                        ->title('Label Was Voided')
                         ->body("{$source} says the label was voided, so the package can be bought again.")
                         ->success()
                         ->send(),
                     $result === null => Notification::make()
-                        ->title('Nothing was bought')
+                        ->title('Nothing Was Bought')
                         ->body("{$source} says no label exists, so the package can be bought again.")
                         ->success()
                         ->send(),
                     $result->success => Notification::make()
-                        ->title('Label found')
+                        ->title('Label Found')
                         ->body("The package is shipped on {$record->tracking_number}. Print the label from this page.")
                         ->success()
                         ->send(),
                     $result->title !== PackageShippingResult::UNFINISHED_PURCHASE => Notification::make()
-                        ->title($result->title ?? 'Still unresolved')
+                        ->title($result->title ?? 'Still Unresolved')
                         ->body($result->message)
                         ->warning()
                         ->send(),
                     ($reason = self::unrecoverableReason(self::offersFor($record)->first())) !== null => Notification::make()
-                        ->title("{$source} cannot send this label again")
+                        ->title("{$source} Cannot Send This Label Again")
                         ->body(self::offersFor($record)->first()?->isBlindPurchase()
-                            ? "{$reason} Record what you found instead."
-                            : "{$reason} Void or keep the label instead.")
+                            ? "{$reason} Use Record What I Found instead."
+                            : "{$reason} Use Void or Keep the Label instead.")
                         ->warning()
                         ->send(),
                     default => Notification::make()
-                        ->title("Still no answer from {$source}")
-                        ->body("Try again later, or look the package up in your {$source} account and use Record what I found.")
+                        ->title("Still No Answer From {$source}")
+                        ->body("Try again later, or look the package up in your {$source} account and use Record What I Found.")
                         ->warning()
                         ->send(),
                 };
@@ -184,9 +184,9 @@ class ResolveUnaccountedPurchaseAction
 
         return Action::make('recordWhatWasFound')
             ->label(fn (Package $record): string => match (true) {
-                $blind($record) => 'Record what I found',
-                $confirmed($record) => 'Void or keep the label',
-                default => 'Record what I found',
+                $blind($record) => 'Record What I Found',
+                $confirmed($record) => 'Void or Keep the Label',
+                default => 'Record What I Found',
             })
             ->icon('heroicon-o-pencil-square')
             ->color('gray')
@@ -194,8 +194,8 @@ class ResolveUnaccountedPurchaseAction
             // bought again.
             ->visible(fn (Package $record): bool => self::isManager() && self::offersFor($record)->isNotEmpty())
             ->modalHeading(fn (Package $record): string => match (true) {
-                $confirmed($record) => self::sourceName(self::offersFor($record)->first()).' sold this label',
-                default => 'Record what you found',
+                $confirmed($record) => self::sourceName(self::offersFor($record)->first()).' Sold This Label',
+                default => 'Record What You Found',
             })
             ->modalDescription(function (Package $record) use ($confirmed, $blind): string {
                 $source = self::sourceName(self::offersFor($record)->first());
@@ -229,7 +229,7 @@ class ResolveUnaccountedPurchaseAction
                     ->required()
                     ->live(),
                 Forms\Components\TextInput::make('tracking_number')
-                    ->label('Tracking number')
+                    ->label('Tracking Number')
                     ->default(fn (Package $record, Get $get): ?string => self::knownTrackingNumber($offer($record, $get)))
                     // What the source confirmed is not for retyping.
                     ->readOnly(fn (Package $record, Get $get): bool => $confirmed($record, $get)
@@ -279,13 +279,13 @@ class ResolveUnaccountedPurchaseAction
                         if ($outcome === self::LABEL_EXISTS) {
                             $shipped = $resolver->recordShopifyLabel($offer, $user, $note);
                             Notification::make()
-                                ->title('Label kept')
+                                ->title('Label Kept')
                                 ->body("The package is shipped on {$shipped->tracking_number}.")
                                 ->success()
                                 ->send();
                         } else {
                             $resolver->recordNothingBought($offer, $user, $note, (bool) ($data['confirm_admin_checked'] ?? false));
-                            Notification::make()->title('Recorded: no label')->body('The package can be bought again.')->success()->send();
+                            Notification::make()->title('Recorded: No Label')->body('The package can be bought again.')->success()->send();
                         }
                     } elseif ($outcome === self::VOID_LABEL) {
                         self::notifyVoid($resolver->recordLabelAndVoid($offer, $trackingNumber, $user, $note));
@@ -293,10 +293,10 @@ class ResolveUnaccountedPurchaseAction
                         self::notifyVoid($resolver->recordLabelAlreadyVoided($offer, $trackingNumber, $user, $note));
                     } elseif ($outcome === self::LABEL_EXISTS) {
                         $resolver->recordLabel($offer, $trackingNumber, $user, $note);
-                        Notification::make()->title('Label kept')->body('The package is shipped on this label.')->success()->send();
+                        Notification::make()->title('Label Kept')->body('The package is shipped on this label.')->success()->send();
                     } else {
                         $resolver->recordNothingBought($offer, $user, $note);
-                        Notification::make()->title('Recorded: no label')->body('The package can be bought again.')->success()->send();
+                        Notification::make()->title('Recorded: No Label')->body('The package can be bought again.')->success()->send();
                     }
                 } catch (PurchaseNotResolvableException $e) {
                     if ($e->requiresAdminConfirmation) {

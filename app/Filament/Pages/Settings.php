@@ -465,7 +465,7 @@ class Settings extends Page
                                         ->description('Settings for carrier API requests')
                                         ->schema([
                                             TextInput::make('carrier_api_timeout')
-                                                ->label('Request Timeout (seconds)')
+                                                ->label('Request Timeout (Seconds)')
                                                 ->helperText('Maximum time to wait for a response from carrier APIs (USPS, FedEx, UPS). Default is 15 seconds.')
                                                 ->numeric()
                                                 ->minValue(5)
@@ -491,7 +491,7 @@ class Settings extends Page
                                                 ->helperText('Checked once for each new or changed address. Validation never releases a hold: a person does.'),
                                             Toggle::make('address_validation_google_enabled')
                                                 ->label('Enable Google Address Validation Fallback')
-                                                ->helperText('When enabled, Google Address Validation is used for shipments USPS cannot validate (no US account/license, or non-US addresses). Billed to PolyBag, not this tenant — leave off unless you want this fallback.')
+                                                ->helperText('When enabled, Google Address Validation is used for shipments USPS cannot validate (no US account/license, or non-US addresses). Billed to PolyBag, not this installation — leave off unless you want this fallback.')
                                                 ->default(false),
                                         ])
                                         ->columns(1),
@@ -523,7 +523,7 @@ class Settings extends Page
                                             TextInput::make('client.company_name')
                                                 ->label('Company Name')
                                                 ->maxLength(255)
-                                                ->helperText('Name shown in the return address on pack slips. Defaults to company name if blank.')
+                                                ->helperText('Name shown in the return address on pack slips. Defaults to the company name on the Company tab if blank.')
                                                 ->columnSpanFull(),
                                             Textarea::make('client.custom_message')
                                                 ->label('Custom Message')
@@ -623,15 +623,15 @@ class Settings extends Page
                                                 ->default(false),
                                             Toggle::make('google_sso_enabled')
                                                 ->label('Google SSO')
-                                                ->helperText('Show "Sign in with Google" button on the login page. Requires Google OAuth credentials in .env (or broker configured).')
+                                                ->helperText('Show "Sign in with Google" button on the login page. Requires Google OAuth credentials in .env, or hosted sign-in.')
                                                 ->default(false),
                                             Toggle::make('azure_sso_enabled')
                                                 ->label('Azure / Microsoft Entra SSO')
-                                                ->helperText('Show "Sign in with Microsoft" button on the login page. Requires Azure credentials in .env (or broker configured).')
+                                                ->helperText('Show "Sign in with Microsoft" button on the login page. Requires Azure credentials in .env, or hosted sign-in.')
                                                 ->live()
                                                 ->default(false),
                                             TagsInput::make('trusted_azure_tids')
-                                                ->label('Allowed Entra tenant IDs')
+                                                ->label('Allowed Entra Tenant IDs')
                                                 ->helperText(fn (): string => 'Only users from a Microsoft Entra tenant (directory) listed here can sign in with Microsoft. Add the GUID of your own tenant, found under Entra ID → Overview.'
                                                     .(SsoLoginService::configuredAzureTenant() ? ' The tenant in AZURE_TENANT_ID is always allowed.' : ''))
                                                 ->placeholder('00000000-0000-0000-0000-000000000000')
@@ -640,7 +640,7 @@ class Settings extends Page
                                                 ->visible(fn (Get $get): bool => (bool) $get('azure_sso_enabled'))
                                                 ->columnSpanFull(),
                                             Toggle::make('trust_idp_mfa')
-                                                ->label('Trust Entra MFA (skip app challenge)')
+                                                ->label('Trust Entra MFA (Skip App Challenge)')
                                                 ->helperText('When a user signs in via Microsoft Entra SSO and Entra asserts MFA was performed, skip this app\'s own MFA challenge instead of double-prompting. Only makes sense for tenants that enforce MFA (Conditional Access). Leave off otherwise — a login is never admitted on a missing assertion.')
                                                 ->visible(fn (Get $get): bool => (bool) $get('azure_sso_enabled'))
                                                 ->default(false),
@@ -695,7 +695,7 @@ class Settings extends Page
                                                 ->default(7)
                                                 ->suffix('days'),
                                             TextInput::make('pii_retention_days')
-                                                ->label('PII Retention (default)')
+                                                ->label('PII Retention (Default)')
                                                 ->helperText('Days to keep recipient PII (name, address, phone, email, tax ID) after a shipment ships or is cancelled. Open shipments are never purged. Per-channel overrides can be set on each channel. Set to 0 to disable.')
                                                 ->numeric()
                                                 ->minValue(0)
@@ -745,8 +745,9 @@ class Settings extends Page
                 $country = (string) ($data['location']['country'] ?? 'US');
                 $result = PhoneParserService::parse($phone, $country);
                 if (! $result->isValid()) {
-                    $message = "Enter a valid phone number for {$country}. If the phone number belongs to a different country, use international format, such as +14155550132.";
-                    Notification::make()->title('Invalid phone number')->body($message)->danger()->send();
+                    $countryName = \Locale::getDisplayRegion('-'.$country, 'en') ?: $country;
+                    $message = "Enter a valid phone number for {$countryName}. If the phone number belongs to a different country, use international format, such as +14155550132.";
+                    Notification::make()->title('Invalid Phone Number')->body($message)->danger()->send();
                     $this->addError('data.location.phone', $message);
                     $this->revealValidationError();
 
@@ -830,7 +831,7 @@ class Settings extends Page
             $message = 'Multi-Factor Authentication cannot be disabled while an active Amazon SP-API connection exists — it gives access to customer PII. Deactivate the Amazon connection first (Integrations → Connections).';
 
             Notification::make()
-                ->title('Cannot disable Multi-Factor Authentication')
+                ->title('Cannot Disable Multi-Factor Authentication')
                 ->body($message)
                 ->danger()
                 ->send();

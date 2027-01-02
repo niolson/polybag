@@ -683,7 +683,7 @@ class ManualShip extends Page implements HasForms
             // Neither field is required on its own, so say so beside both.
             $this->addError('data.first_name', 'Enter a name or a company.');
             $this->addError('data.company', 'Enter a name or a company.');
-            $this->notifyError('Missing Info', 'Please enter a name or company.');
+            $this->notifyError('Missing Info', 'Enter a name or company.');
 
             return false;
         }

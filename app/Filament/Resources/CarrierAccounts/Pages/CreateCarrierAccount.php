@@ -133,7 +133,7 @@ class CreateCarrierAccount extends CreateRecord
         } else {
             Notification::make()
                 ->warning()
-                ->title('No global scope assigned')
+                ->title('No Global Scope Assigned')
                 ->body('Another account is already the global default for this carrier. Open the account after saving and use its Assignments section to assign it to specific locations.')
                 ->persistent()
                 ->send();
@@ -174,7 +174,7 @@ class CreateCarrierAccount extends CreateRecord
         } catch (RuntimeException $e) {
             Notification::make()
                 ->danger()
-                ->title("Cannot connect {$carrierName}")
+                ->title("Cannot Connect {$carrierName}")
                 ->body($e->getMessage())
                 ->send();
 

@@ -86,7 +86,7 @@ class PackagesRelationManager extends RelationManager
                     ->before(function (Actions\DeleteAction $action, $record): void {
                         if ($record->status === PackageStatus::Shipped) {
                             Notification::make()
-                                ->title('Cannot delete package')
+                                ->title('Cannot Delete Package')
                                 ->body('This package has been shipped. Void the label first.')
                                 ->danger()
                                 ->send();
@@ -96,7 +96,7 @@ class PackagesRelationManager extends RelationManager
 
                         if (app(OfferStore::class)->hasUnresolvedPurchase($record)) {
                             Notification::make()
-                                ->title('Cannot delete package')
+                                ->title('Cannot Delete Package')
                                 ->body('A label purchase for this package has not been accounted for, so a label may exist. Settle it on the package page first.')
                                 ->danger()
                                 ->send();
@@ -114,8 +114,8 @@ class PackagesRelationManager extends RelationManager
                     ->before(function (Actions\DeleteBulkAction $action, Collection $records): void {
                         if ($records->contains(fn (Package $record): bool => $record->status === PackageStatus::Shipped)) {
                             Notification::make()
-                                ->title('Cannot delete packages')
-                                ->body('At least one selected package has been shipped. Void its label first before deleting.')
+                                ->title('Cannot Delete Packages')
+                                ->body('At least one selected package has been shipped. Void the label first.')
                                 ->danger()
                                 ->send();
 
@@ -126,7 +126,7 @@ class PackagesRelationManager extends RelationManager
 
                         if ($records->contains(fn (Package $record): bool => $offers->hasUnresolvedPurchase($record))) {
                             Notification::make()
-                                ->title('Cannot delete packages')
+                                ->title('Cannot Delete Packages')
                                 ->body('A label purchase for at least one selected package has not been accounted for, so a label may exist. Settle it on the package page first.')
                                 ->danger()
                                 ->send();

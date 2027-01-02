@@ -175,7 +175,7 @@ it('tells the packer on the Ship page why Shopify Shipping is missing', function
 
     Livewire::test(Ship::class, ['package_id' => $package->id])
         ->assertSet('blindPurchaseOffers', [])
-        ->assertNotified('Shopify Shipping excluded');
+        ->assertNotified('Shopify Shipping Excluded');
 });
 
 it('offers Shopify Shipping for a development store in demo', function (): void {

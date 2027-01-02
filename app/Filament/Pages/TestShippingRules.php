@@ -178,7 +178,7 @@ class TestShippingRules extends Page implements HasForms
                     ->description('Switch between a real open Shipment and hypothetical package values. Your inputs stay filled as you tweak values to compare outcomes.')
                     ->schema([
                         ToggleButtons::make('mode')
-                            ->label('Input mode')
+                            ->label('Input Mode')
                             ->options([
                                 self::MODE_SHIPMENT => 'Test an open Shipment',
                                 self::MODE_HYPOTHETICAL => 'Enter hypothetical package',
@@ -195,7 +195,7 @@ class TestShippingRules extends Page implements HasForms
                             }),
                         Select::make('shipment_id')
                             ->label('Open Shipment')
-                            ->placeholder('Search by order reference, recipient, city, or postal code…')
+                            ->placeholder('Search by shipment reference, recipient, city, or postal code…')
                             ->searchable()
                             ->options(fn (): array => $this->recentOpenShipmentOptions())
                             ->getSearchResultsUsing(fn (string $search): array => $this->searchOpenShipments($search))
@@ -388,7 +388,7 @@ class TestShippingRules extends Page implements HasForms
                     ])
                     ->footerActions([
                         Action::make('simulate')
-                            ->label('Test rules')
+                            ->label('Test Rules')
                             ->icon(Heroicon::OutlinedPlay)
                             ->action(fn () => $this->simulate()),
                     ]),
@@ -406,7 +406,7 @@ class TestShippingRules extends Page implements HasForms
 
             Notification::make()
                 ->warning()
-                ->title('Choose an open Shipment')
+                ->title('Choose an Open Shipment')
                 ->body('Select an open Shipment or switch to hypothetical package inputs.')
                 ->send();
 

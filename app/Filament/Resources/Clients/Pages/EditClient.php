@@ -26,7 +26,7 @@ class EditClient extends EditRecord
 
                     if ($rule instanceof ShippingRule) {
                         Notification::make()
-                            ->title('Cannot delete client')
+                            ->title('Cannot Delete Client')
                             ->body("The shipping rule “{$rule->name}” applies only to this client. Change the rule first.")
                             ->danger()
                             ->send();

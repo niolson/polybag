@@ -30,7 +30,7 @@ class EditUser extends EditRecord
                     app(MfaResetService::class)->resetAppAuthentication($record);
 
                     Notification::make()
-                        ->title('Authenticator app reset')
+                        ->title('Authenticator App Reset')
                         ->success()
                         ->send();
                 }),
@@ -46,7 +46,7 @@ class EditUser extends EditRecord
                     app(MfaResetService::class)->resetEmailAuthentication($record);
 
                     Notification::make()
-                        ->title('Email code authentication reset')
+                        ->title('Email Code Authentication Reset')
                         ->success()
                         ->send();
                 }),
@@ -57,7 +57,7 @@ class EditUser extends EditRecord
 
                     if ($hasPackages || $hasBatches) {
                         Notification::make()
-                            ->title('Cannot delete user')
+                            ->title('Cannot Delete User')
                             ->body('This user has shipping history. Turn off Active instead.')
                             ->danger()
                             ->send();

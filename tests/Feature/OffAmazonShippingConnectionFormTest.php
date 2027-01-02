@@ -62,7 +62,7 @@ describe('turning the opt-in on', function (): void {
             ->fillForm(['offers_off_amazon_shipping' => true])
             ->call('save')
             ->assertHasNoFormErrors()
-            ->assertNotified('Amazon Shipping is enabled');
+            ->assertNotified('Amazon Shipping Enabled');
 
         $connection->refresh();
         $scope = $connection->offAmazonShippingScopes()->sole();
@@ -100,7 +100,7 @@ describe('turning the opt-in on', function (): void {
             ->fillForm(['offers_off_amazon_shipping' => true])
             ->call('save')
             ->assertHasNoFormErrors()
-            ->assertNotified('No assignment for Amazon Shipping');
+            ->assertNotified('No Assignment for Amazon Shipping');
 
         expect($connection->refresh()->offers_off_amazon_shipping)->toBeTrue()
             ->and($connection->offAmazonShippingScopes()->count())->toBe(0);
@@ -118,7 +118,7 @@ describe('turning the opt-in on', function (): void {
             ->fillForm(['offers_off_amazon_shipping' => true])
             ->call('save')
             ->assertHasNoFormErrors()
-            ->assertNotified('Amazon Shipping is not set up on this account');
+            ->assertNotified('Amazon Shipping Not Set Up');
 
         expect($connection->refresh()->offers_off_amazon_shipping)->toBeTrue()
             ->and($connection->off_amazon_shipping_status)->toBe(OffAmazonShippingStatus::NotSetUp);
@@ -133,7 +133,7 @@ describe('turning the opt-in on', function (): void {
             ->fillForm(['offers_off_amazon_shipping' => true])
             ->call('save')
             ->assertHasNoFormErrors()
-            ->assertNotified('Amazon Shipping account not checked');
+            ->assertNotified('Amazon Shipping Account Not Checked');
 
         expect($connection->refresh()->offers_off_amazon_shipping)->toBeTrue()
             ->and($connection->off_amazon_shipping_status)->toBe(OffAmazonShippingStatus::Unknown);
@@ -167,7 +167,7 @@ describe('turning the opt-in on', function (): void {
             ])
             ->call('create')
             ->assertHasNoFormErrors()
-            ->assertNotified('Amazon Shipping is enabled');
+            ->assertNotified('Amazon Shipping Enabled');
 
         $connection = DataSource::where('name', 'Amazon Shipping only')->sole();
 
@@ -186,7 +186,7 @@ it('checks again from the header action', function (): void {
     Livewire::test(EditDataSource::class, ['record' => $connection->id])
         ->assertActionVisible('check_off_amazon_shipping')
         ->callAction('check_off_amazon_shipping')
-        ->assertNotified('Amazon Shipping is enabled');
+        ->assertNotified('Amazon Shipping Enabled');
 
     expect($connection->refresh()->off_amazon_shipping_status)->toBe(OffAmazonShippingStatus::Enabled);
 });

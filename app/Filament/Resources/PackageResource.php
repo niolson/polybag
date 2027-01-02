@@ -670,13 +670,13 @@ class PackageResource extends Resource
                         ->authorize('voidLabel')
                         ->modalHeading('Record Void')
                         ->modalDescription('Only for a label already voided with the carrier or postage source. PolyBag will return the package to unshipped without asking the source to void it, so a label that is still live stays billed.')
-                        ->modalSubmitActionLabel('Record void')
+                        ->modalSubmitActionLabel('Record Void')
                         ->visible(fn (Package $record): bool => $record->status === PackageStatus::Shipped
                             && ! $record->isShopifyShipped())
                         ->action(function (Package $record): void {
                             LabelVoidNotification::send(
                                 app(PackageLabelWorkflow::class)->recordVoid($record, auth()->user()),
-                                successTitle: 'Void recorded',
+                                successTitle: 'Void Recorded',
                             );
                         }),
                 ]),

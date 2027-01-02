@@ -47,7 +47,7 @@ class CarrierServiceResource extends Resource
                     ->maxLength(255),
                 Forms\Components\Toggle::make('active')
                     ->default(true)
-                    ->helperText('Disabled services will not be used for rate shopping.'),
+                    ->helperText('Inactive services are not used when getting rates.'),
                 Forms\Components\Toggle::make('can_ship_to_po_boxes')
                     ->label('Can Ship to PO Boxes')
                     ->default(false)

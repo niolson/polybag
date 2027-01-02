@@ -51,13 +51,16 @@ class OAuthCallbackController extends Controller
                     ? redirect()->route('filament.app.resources.carrier-accounts.edit', $account->id)
                     : redirect()->route('filament.app.pages.settings'));
 
+            $prefix = $account && ! $importSource ? 'Carrier Account Not Connected' : 'Connection Failed';
+
             return $redirect->with('oauth_notification', [
                 'status' => 'danger',
                 // The query string is anyone's to write, so only a standard OAuth
                 // error code is shown; the provider's description goes to the log.
                 'title' => preg_match('/^[a-z_]{1,64}$/', (string) $request->input('error'))
-                    ? "Connection failed ({$request->input('error')}). Details are in the log."
-                    : 'Connection failed. Details are in the log.',
+                    ? "{$prefix} ({$request->input('error')})"
+                    : $prefix,
+                'body' => 'Details are in the log.',
             ]);
         }
 
@@ -72,7 +75,8 @@ class OAuthCallbackController extends Controller
 
             return $redirect->with('oauth_notification', [
                 'status' => 'danger',
-                'title' => 'Connection failed: no transfer code received.',
+                'title' => $account && ! $importSource ? 'Carrier Account Not Connected' : 'Connection Failed',
+                'body' => 'No transfer code was received. Start again.',
             ]);
         }
 
@@ -86,8 +90,8 @@ class OAuthCallbackController extends Controller
                     $conflictingConnection !== null => [
                         'status' => 'warning',
                         'title' => $wasActive
-                            ? 'Amazon connected, but this connection was made inactive.'
-                            : 'Amazon connected, but this connection stays inactive.',
+                            ? 'Amazon Connected — Saved Inactive'
+                            : 'Amazon Connected — Stays Inactive',
                         // A connection with history cannot be deleted (`connection-identity/02`).
                         'body' => $importSource->accountConflictMessage($conflictingConnection).($importSource->hasShippingHistory()
                             ? ' Leave this connection inactive, or deactivate the other one.'
@@ -112,7 +116,7 @@ class OAuthCallbackController extends Controller
                     ->route('filament.app.resources.carrier-accounts.edit', $account->id)
                     ->with('oauth_notification', [
                         'status' => 'success',
-                        'title' => $this->providerDisplayName($provider).' connected successfully.',
+                        'title' => $this->providerDisplayName($provider).' Connected',
                     ]);
             }
 
@@ -120,7 +124,8 @@ class OAuthCallbackController extends Controller
             return redirect()->route('filament.app.pages.settings')
                 ->with('oauth_notification', [
                     'status' => 'danger',
-                    'title' => 'Connection failed: no carrier account or connection to connect.',
+                    'title' => 'Connection Failed',
+                    'body' => 'No carrier account or connection to connect.',
                 ]);
         } catch (\Throwable $e) {
             logger()->error("OAuth receive failed for {$provider}", [
@@ -132,7 +137,8 @@ class OAuthCallbackController extends Controller
                     ->route('filament.app.resources.data-sources.edit', $importSource->id)
                     ->with('oauth_notification', [
                         'status' => 'danger',
-                        'title' => 'Connection failed: '.$e->getMessage(),
+                        'title' => 'Connection Failed',
+                        'body' => $e->getMessage(),
                     ]);
             }
 
@@ -142,7 +148,8 @@ class OAuthCallbackController extends Controller
 
             return $redirectRoute->with('oauth_notification', [
                 'status' => 'danger',
-                'title' => 'Connection failed: '.$e->getMessage(),
+                'title' => $account ? 'Carrier Account Not Connected' : 'Connection Failed',
+                'body' => $e->getMessage(),
             ]);
         }
     }
@@ -178,7 +185,7 @@ class OAuthCallbackController extends Controller
 
             return [
                 'status' => 'warning',
-                'title' => 'Shopify connected, but its locations could not be retrieved.',
+                'title' => 'Shopify Connected — Locations Not Retrieved',
                 'body' => $e->getMessage().' Use Sync Shopify Locations to try again.',
             ];
         }
@@ -192,8 +199,8 @@ class OAuthCallbackController extends Controller
         if ($unmapped->isNotEmpty()) {
             return [
                 'status' => 'warning',
-                'title' => 'Shopify connected. Map its locations before importing.',
-                'body' => 'Not yet mapped or ignored: '.$unmapped->implode(', ').'.',
+                'title' => 'Shopify Connected — Map Locations',
+                'body' => 'Map these locations before importing: '.$unmapped->implode(', ').'.',
             ];
         }
 
@@ -202,13 +209,14 @@ class OAuthCallbackController extends Controller
 
             return [
                 'status' => 'success',
-                'title' => "Shopify connected. {$mapped?->name} was mapped to {$mapped?->location?->name} automatically.",
+                'title' => 'Shopify Connected',
+                'body' => "{$mapped?->name} was mapped to {$mapped?->location?->name} automatically.",
             ];
         }
 
         return [
             'status' => 'success',
-            'title' => 'Shopify connected successfully.',
+            'title' => 'Shopify Connected',
         ];
     }
 
@@ -220,14 +228,14 @@ class OAuthCallbackController extends Controller
         if ($provider !== 'sp-api' || $discoveryResult === null) {
             return [
                 'status' => 'success',
-                'title' => $this->providerDisplayName($provider).' connected successfully.',
+                'title' => $this->providerDisplayName($provider).' Connected',
             ];
         }
 
         if (! $discoveryResult->succeeded) {
             return [
                 'status' => 'warning',
-                'title' => 'Amazon connected, but marketplaces could not be retrieved.',
+                'title' => 'Amazon Connected — Marketplaces Not Retrieved',
                 'body' => $discoveryResult->error ?? 'Use Refresh Amazon Marketplaces to try again.',
             ];
         }
@@ -235,7 +243,7 @@ class OAuthCallbackController extends Controller
         if ($discoveryResult->unavailableMarketplaceIds !== []) {
             return [
                 'status' => 'warning',
-                'title' => 'Amazon connected, but a selected marketplace was not returned.',
+                'title' => 'Amazon Connected — Marketplace Not Returned',
                 'body' => 'Not returned: '.AmazonMarketplace::names($discoveryResult->unavailableMarketplaceIds).'. The marketplace selection was preserved. Review it before changing imports.',
             ];
         }
@@ -243,7 +251,7 @@ class OAuthCallbackController extends Controller
         if ($discoveryResult->marketplaces === []) {
             return [
                 'status' => 'warning',
-                'title' => 'Amazon connected, but no supported marketplaces were found.',
+                'title' => 'Amazon Connected — No Supported Marketplaces',
                 'body' => 'PolyBag currently supports Amazon retail marketplaces in North America.',
             ];
         }
@@ -251,7 +259,8 @@ class OAuthCallbackController extends Controller
         if ($discoveryResult->selectionRequired) {
             return [
                 'status' => 'warning',
-                'title' => 'Amazon connected. Choose its marketplaces before importing.',
+                'title' => 'Amazon Connected',
+                'body' => 'Choose its marketplaces before importing.',
             ];
         }
 
@@ -260,13 +269,14 @@ class OAuthCallbackController extends Controller
         if (count($discoveryResult->marketplaces) === 1 && $marketplace !== null) {
             return [
                 'status' => 'success',
-                'title' => "Amazon connected. {$marketplace->label()} ({$marketplace->countryCode()}) was selected automatically.",
+                'title' => 'Amazon Connected',
+                'body' => "{$marketplace->label()} ({$marketplace->countryCode()}) was selected automatically.",
             ];
         }
 
         return [
             'status' => 'success',
-            'title' => 'Amazon connected successfully.',
+            'title' => 'Amazon Connected',
         ];
     }
 }

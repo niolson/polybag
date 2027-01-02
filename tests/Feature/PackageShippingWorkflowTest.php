@@ -20,6 +20,7 @@ use App\Enums\PostageSource;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
 use App\Enums\ShippingRuleSoldThrough;
+use App\Exceptions\Carriers\CarrierException;
 use App\Exceptions\Carriers\UnclassifiablePackagingException;
 use App\Exceptions\NoActiveCarrierServicesException;
 use App\Exceptions\PackageDraftIncompleteException;
@@ -669,7 +670,29 @@ it('reports a generic error when shipping raises an unexpected exception', funct
 
     expect($result->success)->toBeFalse()
         ->and($result->title)->toBe('Shipping Error')
-        ->and($result->message)->toBe('An unexpected error occurred. Please try again.');
+        ->and($result->message)->toBe('An unexpected error occurred. Try again.');
+});
+
+it('titles a carrier exception during purchase as Shipping Error rather than Package State Changed', function (): void {
+    $package = createWorkflowPackage();
+    $rate = new RateResponse('MockCarrier', 'GROUND', 'Ground', 7.25, '3 days');
+
+    $adapter = Mockery::mock(CarrierAdapterInterface::class);
+    $adapter->shouldReceive('packagingRequirementFor')->andReturn(PackagingRequirement::shipperPackaging());
+    $adapter->shouldReceive('createShipment')
+        ->once()
+        ->andThrow(new CarrierException('MockCarrier', 'MockCarrier account is inactive.'));
+
+    app(CarrierRegistry::class)->registerInstance('MockCarrier', $adapter);
+
+    $result = app(PackageShippingWorkflow::class)->ship(
+        $package,
+        new PackageShippingRequest(selectedRate: quotedDirectly($package, $rate)),
+    );
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Shipping Error')
+        ->and($result->message)->toBe('MockCarrier account is inactive.');
 });
 
 it('auto ships through rate shopping', function (): void {

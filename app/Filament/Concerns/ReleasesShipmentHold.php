@@ -75,7 +75,7 @@ trait ReleasesShipmentHold
                 $shipment->refresh();
 
                 Notification::make()
-                    ->title($changed ? 'Released' : 'Nothing to release')
+                    ->title($changed ? 'Released' : 'Nothing to Release')
                     ->body(match (true) {
                         ! $changed => 'Someone else changed this first. Check it and try again.',
                         $shipment->activeFloorBlockReason() !== null => 'It is still awaiting address validation: release the validation gate too, or wait for validation to answer.',
