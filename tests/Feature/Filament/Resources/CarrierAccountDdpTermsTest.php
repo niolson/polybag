@@ -25,7 +25,7 @@ it('lets an Admin accept the terms, recording who and when', function (): void {
         ->assertSee('Not accepted')
         ->assertSee('https://zonos.com/docs/legal/usps-terms-of-service')
         ->callAction('usps_accept_ddp_terms', ['accepted' => true])
-        ->assertNotified('USPS DDP terms accepted for this account.');
+        ->assertNotified('USPS DDP Terms Accepted');
 
     $account = $this->account->fresh();
 
@@ -92,7 +92,7 @@ it('lets an Admin withdraw acceptance, and no one else', function (): void {
 
     Livewire::test(EditCarrierAccount::class, ['record' => $this->account->id])
         ->callAction('usps_withdraw_ddp_terms')
-        ->assertNotified('USPS DDP terms withdrawn for this account.');
+        ->assertNotified('USPS DDP Terms Withdrawn');
 
     expect($this->account->fresh()->hasAcceptedDdpTerms())->toBeFalse()
         ->and($this->account->fresh()->ddp_terms_accepted_by)->toBeNull();

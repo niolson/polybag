@@ -522,7 +522,7 @@ describe('Ship page', function (): void {
 
         $component = Livewire::test(Ship::class, ['package_id' => externalPackage($this->shopify)->id]);
 
-        $component->assertNotified('Amazon Shipping excluded');
+        $component->assertNotified('Amazon Shipping Excluded');
         expect($component->get('rateOptions'))->toBe([]);
     });
 });

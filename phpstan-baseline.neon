@@ -1016,12 +1016,6 @@ parameters:
 			path: app/Services/Carriers/FedexAdapter.php
 
 		-
-			message: '#^Expression on left side of \?\? is not nullable\.$#'
-			identifier: nullCoalesce.expr
-			count: 1
-			path: app/Services/Carriers/UpsAdapter.php
-
-		-
 			message: '#^PHPDoc tag @var for constant App\\Services\\Carriers\\UpsAdapter\:\:SERVICE_NAMES with type array\<string, string\> is not subtype of value array\{''01''\: ''UPS Next Day Air'', ''02''\: ''UPS 2nd Day Air'', ''03''\: ''UPS Ground'', ''07''\: ''UPS Worldwide…'', ''08''\: ''UPS Worldwide…'', 11\: ''UPS Standard'', 12\: ''UPS 3 Day Select'', 13\: ''UPS Next Day Air…'', \.\.\.\}\.$#'
 			identifier: classConstant.phpDocType
 			count: 1

@@ -31,10 +31,15 @@ class EditCarrierAccount extends EditRecord
         parent::mount($record);
 
         if ($notification = session('oauth_notification')) {
-            Notification::make()
+            $message = Notification::make()
                 ->{$notification['status']}()
-                ->title($notification['title'])
-                ->send();
+                ->title($notification['title']);
+
+            if (filled($notification['body'] ?? null)) {
+                $message->body($notification['body']);
+            }
+
+            $message->send();
         }
     }
 
@@ -80,7 +85,7 @@ class EditCarrierAccount extends EditRecord
                 ->modalDescription('This will remove the OAuth access token. You can reconnect anytime, or the app will fall back to client credentials if configured.')
                 ->action(function (): void {
                     app(OAuthService::class)->disconnectAccount($this->record, 'usps');
-                    Notification::make()->success()->title('USPS disconnected.')->send();
+                    Notification::make()->success()->title('USPS Disconnected')->send();
                     $this->redirect(static::getUrl(['record' => $this->carrierAccountRecord()->id]));
                 }),
 
@@ -90,7 +95,7 @@ class EditCarrierAccount extends EditRecord
                 ->color('gray')
                 ->visible(fn (): bool => $this->carrierAccountRecord()->carrier?->name === Carrier::USPS && ! $this->carrierAccountRecord()->hasAcceptedDdpTerms())
                 ->authorize(fn (): bool => Gate::allows('acceptDdpTerms', $this->carrierAccountRecord()))
-                ->modalHeading('Accept USPS prepaid-duties terms')
+                ->modalHeading('Accept USPS Prepaid-Duties Terms')
                 ->modalDescription(new HtmlString(
                     'Sending USPS a label with prepaid duties and taxes (DDP) is agreement to the provider\'s '
                     .'<a href="'.e(CarrierAccountForm::DDP_TERMS_URL).'" target="_blank" rel="noopener noreferrer" class="text-primary-600 underline">terms of service</a>. '
@@ -102,7 +107,7 @@ class EditCarrierAccount extends EditRecord
                         ->accepted()
                         ->required(),
                 ])
-                ->modalSubmitActionLabel('Accept terms')
+                ->modalSubmitActionLabel('Accept Terms')
                 ->action(function (): void {
                     $user = auth()->user();
 
@@ -111,7 +116,7 @@ class EditCarrierAccount extends EditRecord
                     }
 
                     $this->carrierAccountRecord()->recordDdpTermsAcceptance($user);
-                    Notification::make()->success()->title('USPS DDP terms accepted for this account.')->send();
+                    Notification::make()->success()->title('USPS DDP Terms Accepted')->send();
                     $this->redirect(static::getUrl(['record' => $this->carrierAccountRecord()->id]));
                 }),
 
@@ -129,7 +134,7 @@ class EditCarrierAccount extends EditRecord
                     }
 
                     $this->carrierAccountRecord()->withdrawDdpTermsAcceptance();
-                    Notification::make()->success()->title('USPS DDP terms withdrawn for this account.')->send();
+                    Notification::make()->success()->title('USPS DDP Terms Withdrawn')->send();
                     $this->redirect(static::getUrl(['record' => $this->carrierAccountRecord()->id]));
                 }),
 
@@ -168,7 +173,7 @@ class EditCarrierAccount extends EditRecord
                 ->modalDescription('This will remove the OAuth access token. You can reconnect anytime, or the app will fall back to client credentials if configured.')
                 ->action(function (): void {
                     app(OAuthService::class)->disconnectAccount($this->record, 'ups');
-                    Notification::make()->success()->title('UPS disconnected.')->send();
+                    Notification::make()->success()->title('UPS Disconnected')->send();
                     $this->redirect(static::getUrl(['record' => $this->carrierAccountRecord()->id]));
                 }),
 

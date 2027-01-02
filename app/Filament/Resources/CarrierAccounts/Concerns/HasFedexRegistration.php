@@ -111,7 +111,7 @@ trait HasFedexRegistration
             );
             Notification::make()
                 ->success()
-                ->title('PIN request accepted by FedEx.')
+                ->title('PIN Request Accepted')
                 ->body('Delivery may take a few minutes. Avoid repeated requests because FedEx limits attempts across all methods.')
                 ->send();
         } catch (FedexRegistrationMaxRetriesException $e) {
@@ -569,7 +569,7 @@ trait HasFedexRegistration
 
                 $this->record->save();
 
-                Notification::make()->success()->title('FedEx account disconnected.')->send();
+                Notification::make()->success()->title('FedEx Account Disconnected')->send();
                 $this->redirect(static::getUrl(['record' => $this->record->id]));
             });
     }

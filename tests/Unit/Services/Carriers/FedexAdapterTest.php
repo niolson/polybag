@@ -1620,6 +1620,25 @@ it('reads a FedEx estimated delivery date by its type, not its position', functi
     expect($response->estimatedDeliveryAt?->toIso8601String())->toBe('2026-04-11T20:00:00+00:00');
 });
 
+it('returns a plain failure message when FedEx tracking API errors', function (?string $brokerUrl): void {
+    config(['services.oauth.broker_url' => $brokerUrl]);
+
+    Saloon::fake([
+        '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+        TrackShipment::class => MockResponse::make([
+            'errors' => [
+                ['code' => 'TRACKING.TRACKINGNUMBER.NOTFOUND', 'message' => 'Raw carrier tracking error'],
+            ],
+        ], 404),
+    ]);
+
+    $package = Package::factory()->fedex()->create(['carrier' => 'FedEx', 'carrier_account_id' => CarrierAccount::query()->value('id'), 'tracking_number' => '794644790138']);
+    $response = $this->adapter->trackShipment($package);
+
+    expect($response->success)->toBeFalse()
+        ->and($response->message)->toBe('FedEx could not return tracking right now. Try again in a moment.');
+})->with(['direct' => [null], 'broker' => ['https://broker.example.test']]);
+
 it('maps package-level special services and declared value into the ship request', function (): void {
     Saloon::fake([
         '*oauth*' => MockResponse::make(['access_token' => 'test_token', 'token_type' => 'Bearer', 'expires_in' => 3600]),

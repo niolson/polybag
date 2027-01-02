@@ -146,7 +146,7 @@ class DevSettings extends Page
 
         Notification::make()
             ->success()
-            ->title('Dev settings saved')
+            ->title('Dev Settings Saved')
             ->send();
     }
 }

@@ -1,8 +1,8 @@
 <x-filament-panels::page>
     <div class="mx-auto max-w-md">
         <x-filament::section>
-            <x-slot name="heading">Your password has expired</x-slot>
-            <x-slot name="description">Please choose a new password to continue.</x-slot>
+            <x-slot name="heading">Your Password Has Expired</x-slot>
+            <x-slot name="description">Choose a new password to continue.</x-slot>
 
             <form wire:submit="changePassword" class="space-y-4">
                 {{ $this->form }}

@@ -7,6 +7,7 @@ use App\Enums\AuditAction;
 use App\Enums\PackageStatus;
 use App\Enums\Role;
 use App\Enums\VoidReason;
+use App\Exceptions\Carriers\CarrierException;
 use App\Models\AuditLog;
 use App\Models\Package;
 use App\Models\User;
@@ -232,7 +233,7 @@ it('refuses label reprint when the package is not shipped', function (): void {
     $result = app(PackageLabelWorkflow::class)->labelForReprint($package, $user);
 
     expect($result->success)->toBeFalse()
-        ->and($result->title)->toBe('No Label To Print');
+        ->and($result->title)->toBe('No Label to Print');
 });
 
 it('refuses label reprint when the shipped package has no stored label file', function (): void {
@@ -448,4 +449,23 @@ it('drops the label identifiers a source recorded only when the void is recorded
     $package->fresh()->clearShipping(VoidReason::Operator);
 
     expect($package->fresh()->metadata)->toBe(['unrelated' => 'kept']);
+});
+
+it('titles a carrier exception during void as Void Failed rather than Package Changed', function (): void {
+    $package = Package::factory()->shipped()->create([
+        'carrier' => 'USPS',
+        'tracking_number' => '9400111899223456789012',
+    ]);
+
+    $adapter = Mockery::mock(DirectCarrierAdapter::class);
+    $adapter->shouldReceive('cancelShipment')
+        ->once()
+        ->andThrow(new CarrierException('USPS', 'The account that bought this label was deleted.'));
+    app(CarrierRegistry::class)->registerInstance('USPS', $adapter);
+
+    $result = app(PackageLabelWorkflow::class)->voidLabel($package, User::factory()->manager()->create());
+
+    expect($result->success)->toBeFalse()
+        ->and($result->title)->toBe('Void Failed')
+        ->and($result->message)->toBe('The account that bought this label was deleted.');
 });

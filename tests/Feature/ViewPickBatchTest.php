@@ -334,7 +334,7 @@ it('confirms Mark Picked with a notification naming the tote, and shows the row 
         'pageClass' => ViewPickBatch::class,
     ])
         ->callAction(TestAction::make('markPicked')->table($first))
-        ->assertNotified('T001 marked picked.')
+        ->assertNotified('T001 Marked Picked')
         ->assertTableColumnStateNotSet('picked_at', null, $first)
         ->assertActionHidden(TestAction::make('markPicked')->table($first));
 

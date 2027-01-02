@@ -84,7 +84,8 @@ it('maps a store with one location to the only PolyBag location on connect', fun
     $response = receiveShopifyConnect($this, [['id' => 'gid://shopify/Location/1', 'name' => 'Main']]);
 
     $default = Location::getDefault();
-    $response->assertSessionHas('oauth_notification.title', "Shopify connected. Main was mapped to {$default->name} automatically.");
+    $response->assertSessionHas('oauth_notification.title', 'Shopify Connected')
+        ->assertSessionHas('oauth_notification.body', "Main was mapped to {$default->name} automatically.");
     expect($this->dataSource->locations()->sole()->location_id)->toBe($default->id);
 });
 
@@ -95,7 +96,7 @@ it('names the locations left to map when a store has several', function (): void
     ]);
 
     $response->assertSessionHas('oauth_notification.status', 'warning');
-    $response->assertSessionHas('oauth_notification.body', 'Not yet mapped or ignored: Edmonds, London.');
+    $response->assertSessionHas('oauth_notification.body', 'Map these locations before importing: Edmonds, London.');
     expect($this->dataSource->locations()->whereNotNull('location_id')->exists())->toBeFalse();
 });
 
@@ -117,7 +118,7 @@ it('keeps the connection when its locations cannot be read on connect', function
         ->get('/oauth/shopify/receive?transfer_code=abc123');
 
     $response->assertSessionHas('oauth_notification.status', 'warning');
-    $response->assertSessionHas('oauth_notification.title', 'Shopify connected, but its locations could not be retrieved.');
+    $response->assertSessionHas('oauth_notification.title', 'Shopify Connected — Locations Not Retrieved');
     expect($this->dataSource->refresh()->secret('oauth_access_token'))->toBe('shpat_live_token');
 });
 
@@ -167,7 +168,8 @@ it('handles error redirect from broker', function (): void {
 
     $response->assertRedirect(route('filament.app.pages.settings'));
     $response->assertSessionHas('oauth_notification.status', 'danger');
-    $response->assertSessionHas('oauth_notification.title', 'Connection failed (access_denied). Details are in the log.');
+    $response->assertSessionHas('oauth_notification.title', 'Connection Failed (access_denied)')
+        ->assertSessionHas('oauth_notification.body', 'Details are in the log.');
 });
 
 it('handles missing transfer code', function (): void {
@@ -250,7 +252,21 @@ it('uses the Amazon display name for carrier account callbacks', function (): vo
         ->get('/oauth/sp-api/receive?transfer_code=amazon-transfer');
 
     $response->assertRedirect(route('filament.app.resources.carrier-accounts.edit', $account->id));
-    $response->assertSessionHas('oauth_notification.title', 'Amazon connected successfully.');
+    $response->assertSessionHas('oauth_notification.title', 'Amazon Connected');
+});
+
+it('titles a failed carrier account OAuth callback as Carrier Account Not Connected', function (): void {
+    $user = User::factory()->admin()->create();
+    $account = CarrierAccount::factory()->create();
+
+    $response = $this->actingAs($user)
+        ->withSession(['oauth_account_id.ups' => $account->id])
+        ->get('/oauth/ups/receive?error=access_denied&error_description=User+denied+access');
+
+    $response->assertRedirect(route('filament.app.resources.carrier-accounts.edit', $account->id));
+    $response->assertSessionHas('oauth_notification.status', 'danger')
+        ->assertSessionHas('oauth_notification.title', 'Carrier Account Not Connected (access_denied)')
+        ->assertSessionHas('oauth_notification.body', 'Details are in the log.');
 });
 
 it('disconnects and clears a data source OAuth connection', function (): void {
@@ -319,7 +335,8 @@ it('stores an Amazon refresh token and selling partner from the broker', functio
         ->get('/oauth/sp-api/receive?transfer_code=amazon-transfer');
 
     $response->assertRedirect(route('filament.app.resources.data-sources.edit', $source->id));
-    $response->assertSessionHas('oauth_notification.title', 'Amazon connected. Amazon.com (US) was selected automatically.');
+    $response->assertSessionHas('oauth_notification.title', 'Amazon Connected')
+        ->assertSessionHas('oauth_notification.body', 'Amazon.com (US) was selected automatically.');
     // A newly connected seller account is offered a catalog sync once (`product-catalog-sync/04`).
     $response->assertSessionHas('offer_product_catalog_sync', $source->id);
 
@@ -367,7 +384,7 @@ it('keeps Amazon connected when post-OAuth marketplace discovery fails', functio
 
     $response->assertRedirect(route('filament.app.resources.data-sources.edit', $source->id));
     $response->assertSessionHas('oauth_notification.status', 'warning');
-    $response->assertSessionHas('oauth_notification.title', 'Amazon connected, but marketplaces could not be retrieved.');
+    $response->assertSessionHas('oauth_notification.title', 'Amazon Connected — Marketplaces Not Retrieved');
 
     $source->refresh();
     expect($source->secret('refresh_token'))->toBe('amazon-refresh-token')
@@ -419,7 +436,7 @@ it('preserves an existing marketplace omitted during Amazon reconnection', funct
         ->get('/oauth/sp-api/receive?transfer_code=amazon-transfer');
 
     $response->assertSessionHas('oauth_notification.status', 'warning');
-    $response->assertSessionHas('oauth_notification.title', 'Amazon connected, but a selected marketplace was not returned.');
+    $response->assertSessionHas('oauth_notification.title', 'Amazon Connected — Marketplace Not Returned');
     expect($source->fresh()->settings['marketplace_ids'])->toBe(['A1F83G8C2ARO7P']);
 });
 
@@ -448,7 +465,8 @@ it('rejects an Amazon broker response without a selling partner ID', function ()
         ->get('/oauth/sp-api/receive?transfer_code=amazon-transfer');
 
     $response->assertRedirect(route('filament.app.resources.data-sources.edit', $source->id));
-    $response->assertSessionHas('oauth_notification.title', 'Connection failed: No Amazon selling partner ID received from broker.');
+    $response->assertSessionHas('oauth_notification.title', 'Connection Failed')
+        ->assertSessionHas('oauth_notification.body', 'No Amazon selling partner ID was returned. Start the connection again.');
 
     expect($source->refresh()->secret('refresh_token'))->toBeNull();
 });
@@ -462,7 +480,8 @@ it('returns an Amazon denial to the originating data source', function (): void 
         ->get('/oauth/sp-api/receive?error=access_denied&error_description=User+denied+access');
 
     $response->assertRedirect(route('filament.app.resources.data-sources.edit', $source->id));
-    $response->assertSessionHas('oauth_notification.title', 'Connection failed (access_denied). Details are in the log.');
+    $response->assertSessionHas('oauth_notification.title', 'Connection Failed (access_denied)')
+        ->assertSessionHas('oauth_notification.body', 'Details are in the log.');
 });
 
 it('disconnects an Amazon OAuth data source and removes its refresh token', function (): void {

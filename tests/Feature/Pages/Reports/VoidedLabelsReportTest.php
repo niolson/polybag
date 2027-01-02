@@ -123,7 +123,7 @@ it('counts the labels whose postage was never reported beside the total it leave
 
     Livewire::test(VoidedLabelsReport::class)
         ->assertSee('$17.00')
-        ->assertSee('Postage not reported');
+        ->assertSee('Postage Not Reported');
 });
 
 it('narrows to one client in multi-client mode', function (): void {

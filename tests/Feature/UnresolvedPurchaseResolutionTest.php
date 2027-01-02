@@ -286,7 +286,7 @@ it('keeps a confirmed label from the package page, prefilled with the tracking n
         ->fillForm(['outcome' => 'label_exists'])
         ->callMountedAction()
         ->assertHasNoActionErrors()
-        ->assertNotified('Label kept')
+        ->assertNotified('Label Kept')
         ->assertDontSee('Unfinished Label Purchase');
 
     expect($package->fresh()->tracking_number)->toBe('9200190380793700250067')
@@ -301,7 +301,7 @@ it('records that there is no label, freeing the package', function (): void {
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
         ->callAction(recordWhatWasFound(), data: ['outcome' => 'nothing_bought'])
-        ->assertNotified('Recorded: no label');
+        ->assertNotified('Recorded: No Label');
 
     expect(ShippingOffer::query()->unaccounted()->count())->toBe(0);
 });
@@ -369,7 +369,7 @@ it('asks the carrier again from the package page, passing this workstation\'s la
 
     Livewire::test(ViewPackage::class, ['record' => $usps->package_id])
         ->callAction(askAgain(), data: ['label_format' => 'zpl', 'label_dpi' => '300'])
-        ->assertNotified('Still no answer from USPS');
+        ->assertNotified('Still No Answer From USPS');
 });
 
 it('stops offering ask again once the source said it will never send the label, and says why', function (): void {
@@ -402,7 +402,7 @@ it('says so when asking again finds the source will never send the label', funct
 
     Livewire::test(ViewPackage::class, ['record' => $usps->package_id])
         ->callAction(askAgain())
-        ->assertNotified('USPS cannot send this label again');
+        ->assertNotified('USPS Cannot Send This Label Again');
 });
 
 it('tells the operator when asking again settled the purchase', function (): void {
@@ -415,7 +415,7 @@ it('tells the operator when asking again settled the purchase', function (): voi
 
     Livewire::test(ViewPackage::class, ['record' => $usps->package_id])
         ->callAction(askAgain())
-        ->assertNotified('Nothing was bought');
+        ->assertNotified('Nothing Was Bought');
 });
 
 // --- Finding them ------------------------------------------------------------------
@@ -671,7 +671,7 @@ it('shows an unanswered Shopify purchase in the unified callout, counts it in Ex
         ->assertActionHidden(askAgain())
         ->assertActionVisible(recordWhatWasFound())
         ->callAction(recordWhatWasFound(), ['note' => 'Order is unfulfilled in the admin.'])
-        ->assertNotified('Recorded: no label');
+        ->assertNotified('Recorded: No Label');
 
     expect(ShippingOffer::query()->unaccounted()->count())->toBe(0)
         ->and(app(OfferStore::class)->hasUnresolvedPurchase($package->fresh()))->toBeFalse()
@@ -834,7 +834,7 @@ it('lets a manager record a printed Shopify label from the package page without 
             'note' => 'Printed in Shopify admin',
         ])
         ->assertHasNoActionErrors()
-        ->assertNotified('Label kept');
+        ->assertNotified('Label Kept');
 
     $package->refresh();
 
@@ -880,7 +880,7 @@ it('requires explicit confirmation on the package page to clear a confirmed Shop
             'note' => 'Store closed, verified no active label',
         ])
         ->assertHasNoActionErrors()
-        ->assertNotified('Recorded: no label');
+        ->assertNotified('Recorded: No Label');
 
     expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
 });
@@ -922,7 +922,7 @@ it('reveals the confirmation checkbox after Shopify reports a deleted fulfillmen
         ])
         ->callMountedAction()
         ->assertHasNoActionErrors()
-        ->assertNotified('Recorded: no label');
+        ->assertNotified('Recorded: No Label');
 
     expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
 });
@@ -992,7 +992,7 @@ it('says the label was voided when asking again about a purchase that was still 
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
         ->callAction(askAgain())
-        ->assertNotified('Label was voided');
+        ->assertNotified('Label Was Voided');
 
     expect($offer->refresh()->purchase_failed_at)->not->toBeNull()
         ->and($package->fresh()->status)->toBe(PackageStatus::Unshipped);
@@ -1008,7 +1008,7 @@ it('says nothing was bought when asking again about a purchase Shopify failed', 
 
     Livewire::test(ViewPackage::class, ['record' => $package->id])
         ->callAction(askAgain())
-        ->assertNotified('Nothing was bought');
+        ->assertNotified('Nothing Was Bought');
 });
 
 it('asks Shopify about an old purchase before calling it pending or requiring confirmation', function (): void {
@@ -1035,7 +1035,7 @@ it('asks Shopify about an old purchase before calling it pending or requiring co
         ->fillForm(['confirm_admin_checked' => true])
         ->callMountedAction()
         ->assertHasNoActionErrors()
-        ->assertNotified('Recorded: no label');
+        ->assertNotified('Recorded: No Label');
 
     expect($offer->refresh()->purchase_failed_at)->not->toBeNull();
 });

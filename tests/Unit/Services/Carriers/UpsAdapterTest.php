@@ -436,7 +436,7 @@ it('returns failure when UPS tracking API errors', function (): void {
     $response = $this->adapter->trackShipment($package);
 
     expect($response->success)->toBeFalse()
-        ->and($response->message)->toBe('Tracking number not found');
+        ->and($response->message)->toBe('UPS could not return tracking right now. Try again in a moment.');
 });
 
 it('handles non-json UPS tracking errors without crashing', function (): void {
@@ -457,7 +457,7 @@ it('handles non-json UPS tracking errors without crashing', function (): void {
     $response = $this->adapter->trackShipment($package);
 
     expect($response->success)->toBeFalse()
-        ->and($response->message)->toContain('Response')
+        ->and($response->message)->toBe('UPS could not return tracking right now. Try again in a moment.')
         ->and(data_get($response->details, 'raw.body'))->toContain('Service unavailable');
 });
 

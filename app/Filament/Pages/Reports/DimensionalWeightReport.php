@@ -229,7 +229,7 @@ class DimensionalWeightReport extends Page implements HasTable
             ])
             ->recordActions([
                 Action::make('view_dim_labels')
-                    ->label('View DIM labels')
+                    ->label('View DIM Labels')
                     ->icon('heroicon-o-magnifying-glass')
                     ->color('gray')
                     ->visible(fn (array $record): bool => $record['dim_labels'] > 0)

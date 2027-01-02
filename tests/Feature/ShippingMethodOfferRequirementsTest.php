@@ -412,7 +412,7 @@ it('saves the on-time requirement from the shipping method form, which no longer
         ->assertFormFieldDoesNotExist('otdr_protection_orders')
         ->assertFormFieldDoesNotExist('is_expedited')
         ->assertSeeText('Delivery Deadline')
-        ->assertSeeText('If no rate arrives on time (automation)')
+        ->assertSeeText('If No Rate Arrives on Time (Automation)')
         ->assertSeeText('Buy the cheapest late rate')
         ->fillForm(['excludes_late_rates' => 0])
         ->call('save')

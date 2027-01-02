@@ -243,7 +243,7 @@ describe('View Shipment', function (): void {
 
         $page->setActionData(['hold_reason' => 'My reason'])
             ->callMountedAction()
-            ->assertNotified('Nothing changed');
+            ->assertNotified('Nothing Changed');
 
         expect($shipment->fresh()->hold_reason)->toBe('Placed by someone else');
     });
@@ -260,7 +260,7 @@ describe('View Shipment', function (): void {
         Shipment::query()->whereKey($shipment->id)->update(['on_hold' => false, 'hold_reason' => null]);
 
         $page->callMountedAction()
-            ->assertNotified('Nothing to release');
+            ->assertNotified('Nothing to Release');
 
         expect($shipment->fresh()->awaiting_validation)->toBeTrue();
     });

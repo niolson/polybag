@@ -94,7 +94,7 @@ it('refuses to bulk-delete a shipped package from the relation manager', functio
     ])
         ->selectTableRecords([$shipped, $unshipped])
         ->callAction(TestAction::make(DeleteBulkAction::class)->table()->bulk())
-        ->assertNotified('Cannot delete packages');
+        ->assertNotified('Cannot Delete Packages');
 
     expect(Package::query()->whereKey([$shipped->id, $unshipped->id])->count())->toBe(2)
         ->and($shipped->labels()->count())->toBe(1);
@@ -124,7 +124,7 @@ it('refuses to delete a package with an unaccounted label purchase', function ()
 
     Livewire::test(EditPackage::class, ['record' => $package->id])
         ->callAction(DeleteAction::class)
-        ->assertNotified('Cannot delete package');
+        ->assertNotified('Cannot Delete Package');
 
     expect(Package::find($package->id))->not->toBeNull();
 });
@@ -136,7 +136,7 @@ it('refuses to delete a shipment whose package has an unaccounted label purchase
 
     Livewire::test(EditShipment::class, ['record' => $shipment->id])
         ->callAction(DeleteAction::class)
-        ->assertNotified('Cannot delete shipment');
+        ->assertNotified('Cannot Delete Shipment');
 
     expect(Shipment::find($shipment->id))->not->toBeNull();
 });
@@ -154,9 +154,9 @@ it('refuses to delete a package with an unaccounted label purchase from the rela
     $bulk
         ? $component->selectTableRecords([$package])
             ->callAction(TestAction::make(DeleteBulkAction::class)->table()->bulk())
-            ->assertNotified('Cannot delete packages')
+            ->assertNotified('Cannot Delete Packages')
         : $component->callAction(TestAction::make(DeleteAction::class)->table($package))
-            ->assertNotified('Cannot delete package');
+            ->assertNotified('Cannot Delete Package');
 
     expect(Package::find($package->id))->not->toBeNull();
 })->with(['row action' => false, 'bulk action' => true]);

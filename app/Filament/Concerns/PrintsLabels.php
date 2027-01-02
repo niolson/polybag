@@ -34,7 +34,7 @@ trait PrintsLabels
             return false;
         }
 
-        $this->notifyError('Label printer is offline', "{$this->labelPrinterProblem}. Reconnect it, then buy the label. No label was bought.");
+        $this->notifyError('Label Printer Is Offline', "{$this->labelPrinterProblem}. Reconnect it, then buy the label. No label was bought.");
 
         return true;
     }
@@ -84,7 +84,7 @@ trait PrintsLabels
     {
         if (app(SettingsService::class)->get('suppress_printing', false)) {
             Notification::make()
-                ->title('Label printing suppressed (sandbox mode)')
+                ->title('Label Printing Suppressed (Sandbox Mode)')
                 ->info()
                 ->send();
 

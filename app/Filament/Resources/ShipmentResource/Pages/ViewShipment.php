@@ -114,10 +114,10 @@ class ViewShipment extends ViewRecord
                 // modal itself must be gated, not only the confirmation.
                 ->modal(fn (): bool => $this->slipWouldLoseToteCode())
                 ->requiresConfirmation(fn (): bool => $this->slipWouldLoseToteCode())
-                ->modalHeading('Print without the tote code?')
+                ->modalHeading('Print Without the Tote Code?')
                 ->modalDescription(fn (): string => 'This Shipment is in pick batch #'.$this->shipment()->activePickBatch()?->id
                     .'. A slip printed here has no tote code; print the batch\'s pack slips for one that does.')
-                ->modalSubmitActionLabel('Print without tote')
+                ->modalSubmitActionLabel('Print Without Tote')
                 ->action(function (): void {
                     try {
                         $jobs = app(PackSlipRenderer::class)->printJobs(PackSlipRun::forShipment($this->shipment()->id), auth()->user());
@@ -185,9 +185,9 @@ class ViewShipment extends ViewRecord
 
                 Notification::make()
                     ->title(match (true) {
-                        ! $changed => 'Nothing changed',
-                        $updating => 'Hold updated',
-                        default => 'Shipment put on hold',
+                        ! $changed => 'Nothing Changed',
+                        $updating => 'Hold Updated',
+                        default => 'Shipment Put on Hold',
                     })
                     ->body($changed ? null : 'The hold was unchanged, or someone else changed it first. Check it and try again.')
                     ->status($changed ? 'success' : 'warning')

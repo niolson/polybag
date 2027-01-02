@@ -115,7 +115,7 @@ class DataSourceForm
                         ->label('Import Orders')
                         ->default(true)
                         ->live()
-                        ->helperText('Turn off for a connection that only buys postage or receives tracking. Orders already imported from it keep their postage and write-back.'),
+                        ->helperText('Turn off for a connection that only buys postage or receives tracking. Orders already imported from it keep their postage and tracking export.'),
 
                     Select::make('schedule_interval')
                         ->label('Import Schedule')
@@ -145,7 +145,7 @@ class DataSourceForm
                         ->default(false)
                         ->helperText(fn (Get $get): string => $get('source_type') === AmazonSource::class
                             ? 'Buys labels on this Amazon account. When on, Amazon is asked for rates wherever an order\'s shipping method allows Amazon Buy Shipping, and the shipping method decides what auto-ship and batch ship may buy.'
-                            : 'Buys labels on this Shopify account. Shopify Shipping reaches USPS Connect eCommerce rates without an account of our own, but reports no price or service, and no carrier until the label comes back. Its labels cannot be voided from PolyBag. When on, it is offered wherever an order\'s shipping method allows Shopify, and auto-ship and batch ship buy it only when a shipping rule selects it or it is the shipping method\'s sole eligible choice.')
+                            : 'Buys labels on this Shopify account. Shopify Shipping reaches USPS Connect eCommerce rates without your own USPS account, but reports no price or service, and no carrier until the label comes back. Its labels cannot be voided from PolyBag. When on, it is offered wherever an order\'s shipping method allows Shopify, and auto-ship and batch ship buy it only when a shipping rule selects it or it is the shipping method\'s sole eligible choice.')
                         ->columnSpanFull(),
 
                     Placeholder::make('demo_development_store')
@@ -182,20 +182,20 @@ class DataSourceForm
                     TextInput::make('settings.client_id')
                         ->label('App Client ID')
                         ->password()
-                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_id')) ? 'Configured (leave empty to keep)' : 'Not configured — broker credentials used if available')
+                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_id')) ? 'Configured (leave empty to keep)' : 'Not configured — shared OAuth connection used if available')
                         ->afterStateHydrated(fn ($component) => $component->state(null))
                         ->dehydrated(fn ($state): bool => filled($state))
-                        ->helperText('The Shopify app Client ID for this store. Required unless a hosted OAuth broker supplies it.')
+                        ->helperText('The Shopify app Client ID for this store. Required unless connected through guided OAuth.')
                         ->live(onBlur: true)
                         ->visible(self::showsAppCredentials(...)),
 
                     TextInput::make('settings.client_secret')
                         ->label('App Client Secret')
                         ->password()
-                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_secret')) ? 'Configured (leave empty to keep)' : 'Not configured — broker credentials used if available')
+                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_secret')) ? 'Configured (leave empty to keep)' : 'Not configured — shared OAuth connection used if available')
                         ->afterStateHydrated(fn ($component) => $component->state(null))
                         ->dehydrated(fn ($state): bool => filled($state))
-                        ->helperText('The Shopify app Client Secret for this store. Required unless a hosted OAuth broker supplies it.')
+                        ->helperText('The Shopify app Client Secret for this store. Required unless connected through guided OAuth.')
                         ->visible(self::showsAppCredentials(...)),
                 ])
                 ->visible(fn (Get $get): bool => $get('source_type') === ShopifySource::class)
@@ -263,7 +263,7 @@ class DataSourceForm
                         ->default(false),
 
                     Select::make('settings.'.DataSource::SHIP_DATE_CARRIER_SETTING)
-                        ->label("Date Shopify's choice as")
+                        ->label("Date Shopify's Choice As")
                         ->options(fn (): array => Carrier::query()
                             ->active()
                             ->orderBy('name')
@@ -397,26 +397,26 @@ class DataSourceForm
                         ->afterStateHydrated(fn ($component) => $component->state(null))
                         ->dehydrated(fn ($state): bool => filled($state))
                         ->required(fn (?DataSource $record): bool => ! $record?->exists && ! app(OAuthService::class)->isBrokerConfigured())
-                        ->helperText('Required when no hosted OAuth broker is configured. Otherwise leave it empty and connect through Amazon.')
+                        ->helperText('Required when guided OAuth is not available. Otherwise leave it empty and connect through Amazon.')
                         ->live(onBlur: true)
                         ->visible(self::showsAppCredentials(...)),
 
                     TextInput::make('settings.client_id')
                         ->label('App Client ID')
                         ->password()
-                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_id')) ? 'Configured (leave empty to keep)' : 'Not configured — broker credentials used if available')
+                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_id')) ? 'Configured (leave empty to keep)' : 'Not configured — shared OAuth connection used if available')
                         ->afterStateHydrated(fn ($component) => $component->state(null))
                         ->dehydrated(fn ($state): bool => filled($state))
-                        ->helperText('Your own SP-API application credentials. Required when no hosted OAuth broker is configured — see docs/self-hosting.md.')
+                        ->helperText('Your own SP-API application credentials. Required when guided OAuth is not available — see docs/self-hosting.md.')
                         ->visible(self::showsAppCredentials(...)),
 
                     TextInput::make('settings.client_secret')
                         ->label('App Client Secret')
                         ->password()
-                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_secret')) ? 'Configured (leave empty to keep)' : 'Not configured — broker credentials used if available')
+                        ->placeholder(fn (?DataSource $record): string => filled($record?->secret('client_secret')) ? 'Configured (leave empty to keep)' : 'Not configured — shared OAuth connection used if available')
                         ->afterStateHydrated(fn ($component) => $component->state(null))
                         ->dehydrated(fn ($state): bool => filled($state))
-                        ->helperText('Your own SP-API application credentials. Required when no hosted OAuth broker is configured — see docs/self-hosting.md.')
+                        ->helperText('Your own SP-API application credentials. Required when guided OAuth is not available — see docs/self-hosting.md.')
                         ->visible(self::showsAppCredentials(...)),
                 ])
                 ->visible(fn (Get $get): bool => $get('source_type') === AmazonSource::class)
@@ -464,14 +464,14 @@ class DataSourceForm
                 ->description('Buy Amazon Shipping labels through this connection for orders that did not come from Amazon — Shopify, database, or manually created orders. Amazon orders always use the connection they came from.')
                 ->schema([
                     Toggle::make('offers_off_amazon_shipping')
-                        ->label('Offer Amazon Shipping for orders from other channels')
+                        ->label('Offer Amazon Shipping for Orders From Other Channels')
                         ->default(false)
                         ->live()
                         ->helperText('Independent of order import. When turned on, PolyBag checks with Amazon that the account can ship these orders.')
                         ->columnSpanFull(),
 
                     Placeholder::make('off_amazon_shipping_check')
-                        ->label('Amazon Shipping account check')
+                        ->label('Amazon Shipping Account Check')
                         ->content(fn (?DataSource $record): HtmlString => self::renderOffAmazonShippingCheck($record))
                         ->visible(fn (Get $get, ?DataSource $record): bool => (bool) $record?->exists && (bool) $get('offers_off_amazon_shipping'))
                         ->columnSpanFull(),
@@ -572,7 +572,7 @@ class DataSourceForm
                     Toggle::make('settings.db_trust_server_certificate')
                         ->label('Trust Server Certificate')
                         ->default(false)
-                        ->helperText('Required for a server using a self-signed certificate, which is common on-premise. Skips certificate validation.')
+                        ->helperText('Required for a server using a self-signed certificate, which is common on-premises. Skips certificate validation.')
                         ->visible(fn (Get $get): bool => $get('settings.db_driver') === 'sqlsrv'),
 
                     TextInput::make('settings.db_database')
@@ -608,12 +608,12 @@ class DataSourceForm
 
                                 Notification::make()
                                     ->success()
-                                    ->title('Connection successful')
+                                    ->title('Connection Successful')
                                     ->send();
                             } catch (Throwable $e) {
                                 Notification::make()
                                     ->danger()
-                                    ->title('Connection failed')
+                                    ->title('Connection Failed')
                                     ->body($e->getMessage().' Check the host, port, database name, username and password, then try again.')
                                     ->send();
                             } finally {
@@ -655,7 +655,7 @@ class DataSourceForm
                         ->nullable()
                         ->rows(3)
                         ->rule(RawSqlGuard::rule(RawSqlGuard::READ, 'Custom Shipments Query'))
-                        ->helperText('Optional. Overrides table + filters. Leave blank to use table-based query. ⚠️ Runs verbatim against the configured database — must be a single SELECT statement.')
+                        ->helperText('Optional. Overrides the table setting above. Leave blank to use the table-based query. ⚠️ Runs verbatim against the configured database — must be a single SELECT statement.')
                         ->dehydrateStateUsing(fn (?string $state): ?string => $state ? str_replace("\u{00A0}", ' ', $state) : $state)
                         ->columnSpanFull()
                         ->visible(self::importsOrders(...)),
@@ -709,7 +709,7 @@ class DataSourceForm
                         ->icon(Heroicon::CheckCircle)
                         ->color('gray')
                         ->visible(self::importsOrders(...))
-                        ->modalHeading('Query preview')
+                        ->modalHeading('Query Preview')
                         ->modalDescription('Runs the read queries against the configured database and shows the first rows, raw and mapped. The write queries are parse-checked only — a preview never writes.')
                         ->modalWidth('7xl')
                         ->modalSubmitAction(false)
@@ -1079,7 +1079,7 @@ class DataSourceForm
             }
         } catch (Throwable $e) {
             Notification::make()
-                ->title('Could not list Shopify metafields')
+                ->title('Could Not List Shopify Metafields')
                 ->body($e->getMessage().' You can still type a metafield with the + button.')
                 ->danger()
                 ->send();

@@ -262,7 +262,7 @@ class EndOfDay extends Page implements HasTable
             ->size(Size::Small)
             ->color('gray')
             ->requiresConfirmation()
-            ->modalHeading(fn (array $arguments): string => 'End '.($this->summaryFor($arguments)['label'] ?? 'the').' shipping day?')
+            ->modalHeading(fn (array $arguments): string => 'End '.($this->summaryFor($arguments)['label'] ?? 'the').' Shipping Day?')
             ->modalDescription(function (array $arguments): string {
                 $summary = $this->summaryFor($arguments);
 

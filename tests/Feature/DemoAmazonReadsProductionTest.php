@@ -701,8 +701,8 @@ it('says on the ship page that Amazon sandbox rates are canned, in demo only', f
     expect(collect($component->get('rateOptions'))->pluck('serviceName')->all())->toContain('Amazon Shipping Ground');
 
     $noted
-        ? $component->assertNotified('Amazon sandbox rates')
-        : $component->assertNotNotified('Amazon sandbox rates');
+        ? $component->assertNotified('Amazon Sandbox Rates')
+        : $component->assertNotNotified('Amazon Sandbox Rates');
 })->with([
     'demo' => ['demo', true],
     'production' => ['production', false],

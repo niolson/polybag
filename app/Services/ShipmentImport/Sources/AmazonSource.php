@@ -655,7 +655,7 @@ class AmazonSource implements ClosesRecordsClosedAtSource, DataSourceInterface, 
 
         if (empty($amazonOrderId)) {
             throw new InvalidArgumentException(
-                "Cannot export package for shipment {$shipmentReference}: no Amazon order ID in metadata."
+                "Cannot export package for shipment {$shipmentReference}: no Amazon order ID on the shipment. Re-import the order."
             );
         }
 

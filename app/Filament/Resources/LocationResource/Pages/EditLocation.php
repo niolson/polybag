@@ -28,7 +28,7 @@ class EditLocation extends EditRecord
                         || Shipment::where('location_id', $locationId)->exists()
                         || DataSourceLocation::where('location_id', $locationId)->exists()) {
                         Notification::make()
-                            ->title('Cannot delete location')
+                            ->title('Cannot Delete Location')
                             ->body('This location is referenced by existing shipments, packages, or Connection location mappings. Deactivate it instead.')
                             ->danger()
                             ->send();
@@ -79,10 +79,11 @@ class EditLocation extends EditRecord
             return;
         }
 
-        $message = "Enter a valid phone number for {$country}. If the phone number belongs to a different country, use international format, such as +14155550132.";
+        $countryName = \Locale::getDisplayRegion('-'.$country, 'en') ?: $country;
+        $message = "Enter a valid phone number for {$countryName}. If the phone number belongs to a different country, use international format, such as +14155550132.";
 
         Notification::make()
-            ->title('Invalid phone number')
+            ->title('Invalid Phone Number')
             ->body($message)
             ->danger()
             ->send();

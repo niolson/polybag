@@ -135,7 +135,7 @@ class ViewPackage extends ViewRecord
                     ->authorize('update')
                     ->url(fn (): string => PackageResource::getUrl('edit', ['record' => $this->record])),
             ])
-                ->label('More actions')
+                ->label('More Actions')
                 ->icon('heroicon-o-ellipsis-vertical')
                 ->color('gray')
                 ->button()

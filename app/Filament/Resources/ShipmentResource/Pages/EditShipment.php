@@ -57,7 +57,7 @@ class EditShipment extends EditRecord
                 ->before(function (Actions\DeleteAction $action): void {
                     if ($this->record->packages()->where('status', PackageStatus::Shipped)->exists()) {
                         Notification::make()
-                            ->title('Cannot delete shipment')
+                            ->title('Cannot Delete Shipment')
                             ->body('This shipment has shipped packages. Void the label first.')
                             ->danger()
                             ->send();
@@ -69,7 +69,7 @@ class EditShipment extends EditRecord
 
                     if ($this->shipment()->packages->contains(fn (Package $package): bool => $offers->hasUnresolvedPurchase($package))) {
                         Notification::make()
-                            ->title('Cannot delete shipment')
+                            ->title('Cannot Delete Shipment')
                             ->body('A label purchase for one of this shipment\'s packages has not been accounted for, so a label may exist. Settle it on the package page first.')
                             ->danger()
                             ->send();
@@ -200,7 +200,7 @@ class EditShipment extends EditRecord
         // No validator to ask is not an outage: such an address is never validated.
         if ($unanswered && app(AddressValidationPlan::class)->validatorsFor($shipment) !== []) {
             Notification::make()
-                ->title('Address saved, but not validated')
+                ->title('Address Saved, Not Validated')
                 ->body(implode(' ', array_filter([
                     'Address validation could not be reached.',
                     $released ? 'The hold was released.' : null,
@@ -216,7 +216,7 @@ class EditShipment extends EditRecord
 
         if ($shipment->hasActiveHold()) {
             Notification::make()
-                ->title('On hold')
+                ->title('On Hold')
                 ->body($shipment->hold_reason ?: 'This shipment is on hold.')
                 ->warning()
                 ->send();

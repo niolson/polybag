@@ -21,7 +21,7 @@ class EditPackage extends EditRecord
                 ->before(function (Actions\DeleteAction $action): void {
                     if ($this->record->status === PackageStatus::Shipped) {
                         Notification::make()
-                            ->title('Cannot delete package')
+                            ->title('Cannot Delete Package')
                             ->body('This package has been shipped. Void the label first.')
                             ->danger()
                             ->send();
@@ -31,7 +31,7 @@ class EditPackage extends EditRecord
 
                     if ($this->record instanceof Package && app(OfferStore::class)->hasUnresolvedPurchase($this->record)) {
                         Notification::make()
-                            ->title('Cannot delete package')
+                            ->title('Cannot Delete Package')
                             ->body('A label purchase for this package has not been accounted for, so a label may exist. Settle it on the package page first.')
                             ->danger()
                             ->send();

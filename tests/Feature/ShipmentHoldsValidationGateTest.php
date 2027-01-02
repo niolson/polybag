@@ -540,7 +540,7 @@ it('warns when validation cannot be reached after an address edit, and keeps the
         ->fillForm(['address1' => '1 Corrected Way'])
         ->call('save')
         ->assertHasNoFormErrors()
-        ->assertNotified('Address saved, but not validated');
+        ->assertNotified('Address Saved, Not Validated');
 
     $fresh = $shipment->fresh();
     expect($fresh->on_hold)->toBeFalse()
@@ -558,7 +558,7 @@ it('stops a Shipment out of attempts waiting when validation cannot be reached a
         ->fillForm(['address1' => '1 Corrected Way'])
         ->call('save')
         ->assertHasNoFormErrors()
-        ->assertNotified('Address saved, but not validated');
+        ->assertNotified('Address Saved, Not Validated');
 
     expect($shipment->fresh()->awaiting_validation)->toBeFalse();
 });
@@ -572,7 +572,7 @@ it('does not warn after an edit to an address no validator may check', function 
         ->fillForm(['address1' => '1 Corrected Way'])
         ->call('save')
         ->assertHasNoFormErrors()
-        ->assertNotNotified('Address saved, but not validated');
+        ->assertNotNotified('Address Saved, Not Validated');
 
     expect($shipment->fresh()->awaiting_validation)->toBeFalse();
 });

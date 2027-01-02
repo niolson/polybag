@@ -41,10 +41,11 @@ class CreateLocation extends CreateRecord
             return;
         }
 
-        $message = "Enter a valid phone number for {$country}. If the phone number belongs to a different country, use international format, such as +14155550132.";
+        $countryName = \Locale::getDisplayRegion('-'.$country, 'en') ?: $country;
+        $message = "Enter a valid phone number for {$countryName}. If the phone number belongs to a different country, use international format, such as +14155550132.";
 
         Notification::make()
-            ->title('Invalid phone number')
+            ->title('Invalid Phone Number')
             ->body($message)
             ->danger()
             ->send();

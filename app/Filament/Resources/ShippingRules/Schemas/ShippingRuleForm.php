@@ -63,10 +63,10 @@ class ShippingRuleForm
                 $lockedGroup !== null
                     ? Hidden::make('group')
                         ->default($lockedGroup->value)
-                    : Section::make('Rule type')
+                    : Section::make('Rule Type')
                         ->schema([
                             ToggleButtons::make('group')
-                                ->label('Rule type')
+                                ->label('Rule Type')
                                 ->hiddenLabel()
                                 ->options(collect(ShippingRuleGroup::cases())
                                     ->mapWithKeys(fn (ShippingRuleGroup $group): array => [$group->value => $group->getLabel()])
@@ -102,7 +102,7 @@ class ShippingRuleForm
                     ->description('Choose which packages this rule applies to.')
                     ->schema([
                         Select::make('shippingMethods')
-                            ->label('Shipping methods')
+                            ->label('Shipping Methods')
                             ->relationship('shippingMethods', 'name', fn (EloquentBuilder $query) => $query->orderBy('name'))
                             ->multiple()
                             ->preload()
@@ -249,11 +249,11 @@ class ShippingRuleForm
                 Section::make('Summary & Name')
                     ->schema([
                         TextEntry::make('live_summary')
-                            ->label('Live summary')
+                            ->label('Live Summary')
                             ->state(fn (Get $get): string => self::liveSummary($get))
                             ->columnSpanFull(),
                         TextInput::make('name')
-                            ->label('Rule name')
+                            ->label('Rule Name')
                             ->maxLength(255)
                             ->placeholder(fn (Get $get): string => self::suggestedNameFromGet($get))
                             ->helperText('Optional — leave blank to auto-name from the summary above. Decline reasons name the rule.'),

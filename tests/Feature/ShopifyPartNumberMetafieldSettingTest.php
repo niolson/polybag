@@ -146,7 +146,7 @@ describe('choices', function (): void {
 
         Notification::assertNotified(
             Notification::make()
-                ->title('Could not list Shopify metafields')
+                ->title('Could Not List Shopify Metafields')
                 ->body('Reconnect Shopify with the read_products scope to list its metafields. You can still type a metafield with the + button.')
                 ->danger(),
         );

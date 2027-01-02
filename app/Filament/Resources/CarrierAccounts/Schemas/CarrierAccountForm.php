@@ -140,7 +140,7 @@ class CarrierAccountForm
                         TextEntry::make('usps_pricing_tier')
                             ->label('Pricing Tier')
                             ->state(fn (?CarrierAccount $record): HtmlString => static::renderUspsPricingTier($record))
-                            ->helperText('Use the "Test USPS Connection" action above to check whether this account has negotiated (CONTRACT) rates.')
+                            ->helperText('Use the "Test USPS Connection" action above to check whether this account has contract rates.')
                             ->columnSpanFull(),
                         TextInput::make('credentials.crid')
                             ->label('CRID')
@@ -229,7 +229,7 @@ class CarrierAccountForm
                     ->collapsible(),
 
                 Section::make('Advanced / API App Credentials')
-                    ->description('Your own FedEx developer app credentials. Hosted installs normally leave these empty and use the shared broker credentials; self-hosted installs fill them in — see docs/self-hosting.md.')
+                    ->description('Your own FedEx developer app credentials. Hosted installs normally leave these empty and use the shared OAuth connection; self-hosted installs fill them in — see docs/self-hosting.md.')
                     ->schema([
                         TextInput::make('fedex_adv_api_key')
                             ->label('Production API Key')
@@ -361,7 +361,7 @@ class CarrierAccountForm
                 .' — USPS DDP rates are offered on this account. The '.$link.'.');
         }
 
-        return new HtmlString('<span class="text-gray-400 dark:text-gray-500">Not accepted</span> — USPS DDP rates are not offered on this account until an Admin accepts the '.$link.' using the "Accept USPS DDP terms" action above.');
+        return new HtmlString('<span class="text-gray-400 dark:text-gray-500">Not accepted</span> — USPS DDP rates are not offered on this account until an Admin accepts the '.$link.' using the "Accept USPS DDP Terms" action above.');
     }
 
     /**

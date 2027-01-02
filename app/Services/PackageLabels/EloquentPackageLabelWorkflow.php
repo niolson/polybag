@@ -9,6 +9,7 @@ use App\DataTransferObjects\PrintRequest;
 use App\Enums\AuditAction;
 use App\Enums\PackageStatus;
 use App\Enums\VoidReason;
+use App\Exceptions\Carriers\CarrierException;
 use App\Models\AuditLog;
 use App\Models\Package;
 use App\Models\User;
@@ -62,6 +63,8 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
             if (! $response->success) {
                 return LabelVoidResult::failure('Void Failed', $response->message ?? 'The label was not voided.');
             }
+        } catch (CarrierException $e) {
+            return LabelVoidResult::failure('Void Failed', $e->getMessage());
         } catch (\RuntimeException $e) {
             return LabelVoidResult::failure('Package Changed', 'Someone else changed this package. Refresh the page and try again.');
         } catch (RequestException) {
@@ -140,7 +143,7 @@ class EloquentPackageLabelWorkflow implements PackageLabelWorkflow
     public function labelForReprint(Package $package, User $user): LabelReprintResult
     {
         if ($package->status !== PackageStatus::Shipped) {
-            return LabelReprintResult::failure('No Label To Print', 'This package has not been shipped.');
+            return LabelReprintResult::failure('No Label to Print', 'This package has not been shipped.');
         }
 
         if (! $package->label_data) {

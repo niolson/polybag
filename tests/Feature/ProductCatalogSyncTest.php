@@ -1073,7 +1073,7 @@ describe('the action', function (): void {
         Livewire::test(EditDataSource::class, ['record' => $dataSource->id])
             ->assertActionVisible('sync_product_catalog')
             ->callAction('sync_product_catalog')
-            ->assertNotified('Catalog sync queued')
+            ->assertNotified('Catalog Sync Queued')
             ->assertActionDisabled('sync_product_catalog')
             ->assertSee('Running, started');
 
@@ -1090,7 +1090,7 @@ describe('the action', function (): void {
 
         $staleRecord = $dataSource->fresh();
 
-        $firstTab->callAction('sync_product_catalog')->assertNotified('Catalog sync queued');
+        $firstTab->callAction('sync_product_catalog')->assertNotified('Catalog Sync Queued');
         $runId = catalogRun($dataSource)->runId;
 
         // The second tab's button, drawn before the first started, calls the

@@ -35,6 +35,7 @@ use App\Enums\PackageStatus;
 use App\Enums\PostageSource;
 use App\Enums\Role;
 use App\Enums\ShipmentStatus;
+use App\Exceptions\Carriers\CarrierException;
 use App\Exceptions\Carriers\ShopifyLabelPurchaseException;
 use App\Exceptions\Carriers\UnclassifiablePackagingException;
 use App\Exceptions\Carriers\UnreadablePurchaseResponseException;
@@ -1139,6 +1140,14 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             ]);
 
             return PackageShippingResult::unexpectedError();
+        } catch (CarrierException $e) {
+            logger()->warning('Carrier exception while buying postage', [
+                'carrier' => $e->carrier,
+                'package_id' => $package->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return PackageShippingResult::failed('Shipping Error', $e->getMessage());
         } catch (\RuntimeException $e) {
             return PackageShippingResult::stateConflict($e->getMessage());
         } catch (\Exception $e) {
@@ -1147,7 +1156,7 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
                 'error' => $e->getMessage(),
             ]);
 
-            return PackageShippingResult::failed('Shipping Error', 'An unexpected error occurred. Please try again.');
+            return PackageShippingResult::failed('Shipping Error', 'An unexpected error occurred. Try again.');
         }
     }
 
@@ -1244,13 +1253,23 @@ class EloquentPackageShippingWorkflow implements PackageShippingWorkflow
             logger()->error('AutoShip database error', ['package_id' => $package->id, 'error' => $e->getMessage()]);
 
             return PackageShippingResult::unexpectedError();
+        } catch (CarrierException $e) {
+            logger()->warning('AutoShip carrier exception', [
+                'carrier' => $e->carrier,
+                'package_id' => $package->id,
+                'error' => $e->getMessage(),
+            ]);
+            $result = PackageShippingResult::failed('Shipping Error', $e->getMessage());
+            $this->cleanupPackage($package, $request, $result);
+
+            return $result;
         } catch (\RuntimeException $e) {
             logger()->warning('AutoShip race condition', ['package_id' => $package->id, 'error' => $e->getMessage()]);
 
             return PackageShippingResult::stateConflict($e->getMessage());
         } catch (\Exception $e) {
             logger()->error('AutoShip error', ['package_id' => $package->id, 'error' => $e->getMessage()]);
-            $result = PackageShippingResult::failed('Auto Ship Error', 'An unexpected error occurred. Please try again.');
+            $result = PackageShippingResult::failed('Auto Ship Error', 'An unexpected error occurred. Try again.');
             $this->cleanupPackage($package, $request, $result);
 
             return $result;

@@ -143,7 +143,7 @@ class PasswordPolicyService
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($user): void {
             if ($user !== null && is_string($value) && $this->isPasswordReused($user, $value)) {
-                $fail('You cannot reuse a recent password. Please choose a different one.');
+                $fail('You cannot reuse a recent password. Choose a different one.');
             }
         };
     }

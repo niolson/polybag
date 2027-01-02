@@ -155,7 +155,7 @@ describe('pick batches', function (): void {
 
         Livewire::test(ListShipments::class)
             ->callTableBulkAction('create-picking-batch', [$ready, $held])
-            ->assertNotified('1 shipment left out');
+            ->assertNotified('1 Shipment Left Out');
 
         expect(idsOf(PickBatch::sole()->shipments))->toBe([$ready->id]);
     });
@@ -168,9 +168,9 @@ describe('pick batches', function (): void {
             ->callTableBulkAction('create-picking-batch', [$held])
             ->assertNotified(Notification::make()
                 ->warning()
-                ->title('No eligible shipments')
+                ->title('No Eligible Shipments')
                 ->body('1 shipment on hold or awaiting address validation. Release them to pick them.'))
-            ->assertNotNotified('1 shipment left out');
+            ->assertNotNotified('1 Shipment Left Out');
 
         expect(PickBatch::count())->toBe(0);
     });
@@ -182,7 +182,7 @@ describe('pick batches', function (): void {
 
         Livewire::test(ListShipments::class)
             ->callTableBulkAction('create-picking-batch', [$ready, $heldAndBatched])
-            ->assertNotNotified('1 shipment left out');
+            ->assertNotNotified('1 Shipment Left Out');
 
         expect(idsOf(PickBatch::sole()->shipments))->toBe([$ready->id]);
     });
@@ -234,7 +234,7 @@ describe('pack slip queue', function (): void {
         $heldSince->forceFill(['on_hold' => true, 'hold_reason' => 'Address issue'])->save();
 
         $page->callAction(TestAction::make('viewSelected')->table()->bulk())
-            ->assertNotified('No Pack Slips To Print')
+            ->assertNotified('No Pack Slips to Print')
             ->assertNotNotified('Pack Slips Opened in a New Tab');
     });
 

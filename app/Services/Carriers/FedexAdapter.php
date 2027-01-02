@@ -980,8 +980,7 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
 
             if (! $response->successful()) {
                 return TrackShipmentResponse::failure(
-                    collect($response->json('errors', []))->pluck('message')->filter()->join(' ')
-                    ?: 'FedEx tracking request failed.',
+                    'FedEx could not return tracking right now. Try again in a moment.',
                     ['raw' => $response->json()],
                 );
             }
@@ -1031,13 +1030,25 @@ class FedexAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, S
             ]);
 
             return TrackShipmentResponse::failure($e->getMessage());
+        } catch (RequestException $e) {
+            $rawResponse = $this->decodeJsonSafely($e->getResponse());
+
+            Log::channel('fedex-validation')->info('TRACK RESPONSE', [
+                'status' => $e->getResponse()->status(),
+                'body' => $rawResponse,
+            ]);
+
+            return TrackShipmentResponse::failure(
+                'FedEx could not return tracking right now. Try again in a moment.',
+                ['raw' => $rawResponse],
+            );
         } catch (\Throwable $e) {
             Log::channel('fedex-validation')->error('FedEx trackShipment error', [
                 'tracking_number' => $package->tracking_number,
                 'error' => $e->getMessage(),
             ]);
 
-            return TrackShipmentResponse::failure('Unable to fetch FedEx tracking information.');
+            return TrackShipmentResponse::failure('Could not reach FedEx. Try again in a moment.');
         }
     }
 

@@ -420,7 +420,7 @@ it('refuses to delete a service, carrier, method, or client referenced by a Guar
         ->callAction(DeleteAction::class)
         ->assertNotified(
             Notification::make()
-                ->title('Cannot delete carrier service')
+                ->title('Cannot Delete Carrier Service')
                 ->body('The shipping rule “No OnTrac” on Standard names this service. Change the rule, or deactivate the service instead.')
                 ->danger(),
         );
@@ -429,7 +429,7 @@ it('refuses to delete a service, carrier, method, or client referenced by a Guar
         ->callAction(DeleteAction::class)
         ->assertNotified(
             Notification::make()
-                ->title('Cannot delete carrier')
+                ->title('Cannot Delete Carrier')
                 ->body('The shipping rule “No OnTrac” on Standard names this carrier or one of its services. Change the rule, or deactivate the carrier instead.')
                 ->danger(),
         );
@@ -438,7 +438,7 @@ it('refuses to delete a service, carrier, method, or client referenced by a Guar
         ->callAction(DeleteAction::class)
         ->assertNotified(
             Notification::make()
-                ->title('Cannot delete shipping method')
+                ->title('Cannot Delete Shipping Method')
                 ->body('The shipping rule “No OnTrac” applies only to this method. Change the rule first.')
                 ->danger(),
         );
@@ -447,7 +447,7 @@ it('refuses to delete a service, carrier, method, or client referenced by a Guar
         ->callAction(DeleteAction::class)
         ->assertNotified(
             Notification::make()
-                ->title('Cannot delete client')
+                ->title('Cannot Delete Client')
                 ->body('The shipping rule “No OnTrac” applies only to this client. Change the rule first.')
                 ->danger(),
         );
@@ -570,7 +570,7 @@ it('creates and edits Service Routing rules, appends new rules to bottom priorit
         ->callAction(DeleteAction::class)
         ->assertNotified(
             Notification::make()
-                ->title('Cannot delete shipping method')
+                ->title('Cannot Delete Shipping Method')
                 ->body('The shipping rule “Prefer Priority” applies only to this method. Change the rule first.')
                 ->danger(),
         );

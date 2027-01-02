@@ -93,7 +93,7 @@ it('goes to the edit page without the broker', function (string $carrierName, st
 
     Livewire::test(CreateCarrierAccount::class)
         ->fillForm(newCarrierAccount($carrier))
-        ->assertSee('Guided OAuth needs the hosted OAuth broker, which is not configured.')
+        ->assertSee('Guided OAuth is not available on this installation.')
         ->assertActionHasLabel(carrierCreateAction(), 'Create')
         ->call('create')
         ->assertHasNoFormErrors()
@@ -174,7 +174,7 @@ it('keeps the account and lands on its edit page when OAuth cannot start', funct
         ->fillForm(newCarrierAccount($carrier))
         ->call('create')
         ->assertHasNoFormErrors()
-        ->assertNotified('Cannot connect UPS')
+        ->assertNotified('Cannot Connect UPS')
         ->assertRedirect(editPageFor('UPS Account'));
 });
 
@@ -191,7 +191,7 @@ it('keeps the no-global-scope warning for the edit page the callback returns to'
 
     // A redirecting response leaves sent notifications in the session; the next
     // full page, the edit page the callback redirects to, shows them.
-    expect(sentNotifications()->map(fn (Notification $notification): ?string => $notification->getTitle()))->toContain('No global scope assigned');
+    expect(sentNotifications()->map(fn (Notification $notification): ?string => $notification->getTitle()))->toContain('No Global Scope Assigned');
 });
 
 it('offers no create another', function (): void {
@@ -256,5 +256,5 @@ it('answers Back with a redirect that leaves the create toasts for the edit page
         ->assertRedirect(editPageFor('USPS Account'));
 
     expect(sentNotifications()->map(fn (Notification $notification): ?string => $notification->getTitle()))
-        ->toContain('Created', 'No global scope assigned', 'USPS Account is not connected to USPS yet.');
+        ->toContain('Created', 'No Global Scope Assigned', 'USPS Account is not connected to USPS yet.');
 });

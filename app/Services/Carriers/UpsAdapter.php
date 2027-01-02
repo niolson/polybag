@@ -471,9 +471,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
 
             if (! $response->successful()) {
                 return TrackShipmentResponse::failure(
-                    data_get($rawResponse, 'response.errors.0.message')
-                        ?? data_get($rawResponse, 'errors.0.message')
-                        ?? 'UPS tracking request failed.',
+                    'UPS could not return tracking right now. Try again in a moment.',
                     ['raw' => $rawResponse],
                 );
             }
@@ -523,10 +521,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
             ]);
 
             return TrackShipmentResponse::failure(
-                data_get($rawResponse, 'response.errors.0.message')
-                    ?? data_get($rawResponse, 'errors.0.message')
-                    ?? $e->getMessage()
-                    ?? 'UPS tracking request failed.',
+                'UPS could not return tracking right now. Try again in a moment.',
                 ['raw' => $rawResponse],
             );
         } catch (\Throwable $e) {
@@ -535,7 +530,7 @@ class UpsAdapter implements DirectCarrierAdapter, LimitsAddressFieldLengths, Rec
                 'error' => $e->getMessage(),
             ]);
 
-            return TrackShipmentResponse::failure('Unable to fetch UPS tracking information.');
+            return TrackShipmentResponse::failure('Could not reach UPS. Try again in a moment.');
         }
     }
 

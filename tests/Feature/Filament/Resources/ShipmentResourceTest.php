@@ -192,7 +192,7 @@ it('batch ship skips a Shipment an overlapping run took, and batches the rest', 
 
     Livewire::test(ListShipments::class)
         ->callTableBulkAction('batch-ship', [$taken, $other], data: ['box_size_id' => $boxSize->id, 'label_format' => 'pdf', 'label_dpi' => null])
-        ->assertNotified('1 shipment(s) skipped')
+        ->assertNotified('1 Shipment Skipped')
         ->assertRedirect();
 
     expect(LabelBatch::sole()->items()->sole()->shipment_id)->toBe($other->id);
@@ -207,7 +207,7 @@ it('batch ship starts nothing when an overlapping run took every Shipment', func
 
     Livewire::test(ListShipments::class)
         ->callTableBulkAction('batch-ship', [$shipment], data: ['box_size_id' => BoxSize::factory()->create()->id, 'label_format' => 'pdf', 'label_dpi' => null])
-        ->assertNotified('1 shipment(s) skipped')
+        ->assertNotified('1 Shipment Skipped')
         ->assertNoRedirect();
 
     expect(LabelBatch::count())->toBe(0);

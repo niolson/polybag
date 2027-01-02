@@ -90,14 +90,14 @@ class DataSourcesTable
                         ? 'Connect Shopify before running imports.'
                         : null)
                     ->requiresConfirmation()
-                    ->modalHeading('Run import now?')
+                    ->modalHeading('Run Import Now?')
                     ->modalDescription('Fetch new shipments from this connection in the background. You will receive a notification when it finishes.')
                     ->action(function (DataSource $record): void {
                         RunDataSourceImportJob::dispatch($record->id, auth()->id());
 
                         Notification::make()
                             ->info()
-                            ->title('Import queued')
+                            ->title('Import Queued')
                             ->body("You'll be notified when \"{$record->name}\" finishes importing.")
                             ->send();
                     }),

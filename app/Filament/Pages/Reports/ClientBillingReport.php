@@ -297,7 +297,7 @@ class ClientBillingReport extends Page implements HasTable
                     ->columns(2)
                     ->default(),
                 Tables\Filters\Filter::make('unpriced_postage')
-                    ->label('Unpriced postage only')
+                    ->label('Unpriced Postage Only')
                     ->toggle()
                     ->query(fn ($query) => $query->where('pkg.uncosted_package_count', '>', 0)),
             ], layout: FiltersLayout::AboveContent)
